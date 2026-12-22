@@ -1,0 +1,2231 @@
+{
+ "build": {
+  "side": "west",
+  "gold": 6000,
+  "my_capital": "azuchi",
+  "enemy_capital": "odawara",
+  "rules": {
+   "max_days": 60,
+   "start_gold": 6000,
+   "max_armies": 5,
+   "max_squads": 6,
+   "squad_min": 10,
+   "squad_max": 100,
+   "battle_rounds": 8,
+   "front_limit": 6,
+   "base_food": 10,
+   "starve_loss": 0.08,
+   "starve_morale": 10,
+   "rest_home": 15,
+   "rest_field": 5,
+   "wounded_return": 0.25,
+   "repair": 5,
+   "captured_defense": 0.5,
+   "evade": {
+    "base": 0.5,
+    "speed": 0.15,
+    "stealth": 0.15,
+    "fog": 0.15,
+    "min": 0.1,
+    "max": 0.85
+   },
+   "wall_bonus": 0.3,
+   "dug_in": 0.9,
+   "crowding": [
+    1.0,
+    0.8,
+    0.6
+   ],
+   "equip_refund": 0.5,
+   "score_city": 100,
+   "score_army": 0.05,
+   "score_kill": 0.05
+  },
+  "catalog": {
+   "units": {
+    "peasant": {
+     "name": "農兵",
+     "cost": 2,
+     "melee": 5,
+     "ranged": 4,
+     "defense": 5,
+     "morale": 35,
+     "speed": 3,
+     "siege": 0.8,
+     "max_weight": 1,
+     "weapons": [
+      "polearm",
+      "bow"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {}
+    },
+    "ashigaru": {
+     "name": "足輕",
+     "cost": 4,
+     "melee": 8,
+     "ranged": 8,
+     "defense": 8,
+     "morale": 60,
+     "speed": 3,
+     "siege": 1.0,
+     "max_weight": 2,
+     "weapons": [
+      "polearm",
+      "blade",
+      "bow",
+      "gun"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {}
+    },
+    "archer": {
+     "name": "弓兵",
+     "cost": 6,
+     "melee": 6,
+     "ranged": 15,
+     "defense": 7,
+     "morale": 60,
+     "speed": 3,
+     "siege": 0.8,
+     "max_weight": 1,
+     "weapons": [
+      "bow",
+      "blade"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {}
+    },
+    "gunner": {
+     "name": "鐵砲眾",
+     "cost": 7,
+     "melee": 6,
+     "ranged": 15,
+     "defense": 7,
+     "morale": 60,
+     "speed": 3,
+     "siege": 0.8,
+     "max_weight": 1,
+     "weapons": [
+      "gun",
+      "blade"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {}
+    },
+    "ronin": {
+     "name": "浪人",
+     "cost": 5,
+     "melee": 15,
+     "ranged": 7,
+     "defense": 9,
+     "morale": 55,
+     "speed": 3,
+     "siege": 1.0,
+     "max_weight": 2,
+     "weapons": [
+      "polearm",
+      "blade",
+      "blunt"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {}
+    },
+    "sohei": {
+     "name": "僧兵",
+     "cost": 8,
+     "melee": 12,
+     "ranged": 9,
+     "defense": 10,
+     "morale": 90,
+     "speed": 3,
+     "siege": 0.8,
+     "max_weight": 2,
+     "weapons": [
+      "polearm",
+      "blunt",
+      "bow"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {
+      "fearless": true
+     }
+    },
+    "samurai": {
+     "name": "武士",
+     "cost": 10,
+     "melee": 16,
+     "ranged": 12,
+     "defense": 13,
+     "morale": 80,
+     "speed": 3,
+     "siege": 1.0,
+     "max_weight": 3,
+     "weapons": [
+      "polearm",
+      "blade",
+      "blunt",
+      "bow"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {}
+    },
+    "hatamoto": {
+     "name": "旗本",
+     "cost": 17,
+     "melee": 21,
+     "ranged": 14,
+     "defense": 17,
+     "morale": 100,
+     "speed": 3,
+     "siege": 1.0,
+     "max_weight": 3,
+     "weapons": [
+      "polearm",
+      "blade",
+      "blunt",
+      "bow"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {
+      "army_morale": 0.85
+     }
+    },
+    "cavalry": {
+     "name": "騎馬武者",
+     "cost": 13,
+     "melee": 15,
+     "ranged": 14,
+     "defense": 13,
+     "morale": 80,
+     "speed": 5,
+     "siege": 0.4,
+     "max_weight": 3,
+     "weapons": [
+      "polearm",
+      "blade",
+      "bow",
+      "gun"
+     ],
+     "tags": [
+      "mounted"
+     ],
+     "effects": {
+      "charge": 1.25
+     }
+    },
+    "ninja": {
+     "name": "忍者",
+     "cost": 10,
+     "melee": 11,
+     "ranged": 11,
+     "defense": 7,
+     "morale": 70,
+     "speed": 4,
+     "siege": 1.2,
+     "max_weight": 0,
+     "weapons": [
+      "blade",
+      "thrown"
+     ],
+     "tags": [
+      "foot",
+      "infiltrator"
+     ],
+     "effects": {
+      "stealth": true,
+      "army_scout": 1,
+      "flank": 1.2
+     }
+    },
+    "engineer": {
+     "name": "黑鍬眾",
+     "cost": 5,
+     "melee": 6,
+     "ranged": 8,
+     "defense": 8,
+     "morale": 55,
+     "speed": 3,
+     "siege": 4.0,
+     "max_weight": 1,
+     "weapons": [
+      "polearm",
+      "blade",
+      "thrown"
+     ],
+     "tags": [
+      "foot"
+     ],
+     "effects": {}
+    }
+   },
+   "weapons": {
+    "bamboo_spear": {
+     "name": "竹槍",
+     "class": "polearm",
+     "cost": 1,
+     "attack": 3,
+     "pierce": 0.0,
+     "weight": 0,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0,
+     "effects": {
+      "vs_mounted": 1.4
+     }
+    },
+    "yari": {
+     "name": "素槍",
+     "class": "polearm",
+     "cost": 3,
+     "attack": 7,
+     "pierce": 0.1,
+     "weight": 0,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0,
+     "effects": {
+      "vs_mounted": 1.7
+     }
+    },
+    "nagae_yari": {
+     "name": "長柄槍",
+     "class": "polearm",
+     "cost": 4,
+     "attack": 6,
+     "pierce": 0.1,
+     "weight": 1,
+     "rear_power": 0.7,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0,
+     "only": [
+      "foot"
+     ],
+     "effects": {
+      "vs_mounted": 1.9
+     }
+    },
+    "naginata": {
+     "name": "薙刀",
+     "class": "polearm",
+     "cost": 5,
+     "attack": 10,
+     "pierce": 0.1,
+     "weight": 1,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0,
+     "only": [
+      "foot"
+     ],
+     "effects": {
+      "vs_mounted": 1.2,
+      "vs_foot": 1.05
+     }
+    },
+    "bajo_yari": {
+     "name": "馬上槍",
+     "class": "polearm",
+     "cost": 5,
+     "attack": 9,
+     "pierce": 0.2,
+     "weight": 0,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0,
+     "only": [
+      "mounted"
+     ],
+     "effects": {
+      "charge": 1.2
+     }
+    },
+    "katana": {
+     "name": "打刀",
+     "class": "blade",
+     "cost": 4,
+     "attack": 9,
+     "pierce": 0.1,
+     "weight": 0,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0,
+     "effects": {
+      "vs_foot": 1.1
+     }
+    },
+    "tachi": {
+     "name": "太刀",
+     "class": "blade",
+     "cost": 5,
+     "attack": 10,
+     "pierce": 0.1,
+     "weight": 0,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0,
+     "effects": {
+      "flank": 1.15
+     }
+    },
+    "nodachi": {
+     "name": "野太刀",
+     "class": "blade",
+     "cost": 6,
+     "attack": 18,
+     "pierce": 0.2,
+     "weight": 1,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0,
+     "only": [
+      "foot"
+     ],
+     "effects": {
+      "melee_taken": 1.1,
+      "charge": 1.1
+     }
+    },
+    "kanabo": {
+     "name": "金碎棒",
+     "class": "blunt",
+     "cost": 6,
+     "attack": 11,
+     "pierce": 0.6,
+     "weight": 1,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 1,
+     "siege": 0.5,
+     "effects": {
+      "shock": 1
+     }
+    },
+    "hankyu": {
+     "name": "半弓",
+     "class": "bow",
+     "cost": 3,
+     "attack": 5,
+     "pierce": 0.0,
+     "weight": 0,
+     "rear_power": 1.0,
+     "vs_rear": 0.6,
+     "reload": 1,
+     "siege": 0,
+     "effects": {}
+    },
+    "yumi": {
+     "name": "和弓",
+     "class": "bow",
+     "cost": 5,
+     "attack": 8,
+     "pierce": 0.1,
+     "weight": 0,
+     "rear_power": 1.0,
+     "vs_rear": 0.7,
+     "reload": 1,
+     "siege": 0,
+     "effects": {}
+    },
+    "daikyu": {
+     "name": "大弓",
+     "class": "bow",
+     "cost": 7,
+     "attack": 12,
+     "pierce": 0.3,
+     "weight": 1,
+     "rear_power": 1.0,
+     "vs_rear": 0.8,
+     "reload": 1,
+     "siege": 0,
+     "only": [
+      "foot"
+     ],
+     "effects": {}
+    },
+    "tanegashima": {
+     "name": "火繩銃",
+     "class": "gun",
+     "cost": 8,
+     "attack": 56,
+     "pierce": 0.5,
+     "weight": 0,
+     "rear_power": 0.8,
+     "vs_rear": 0,
+     "reload": 2,
+     "siege": 0,
+     "only": [
+      "foot"
+     ],
+     "effects": {
+      "shock": 4
+     }
+    },
+    "bajozutsu": {
+     "name": "馬上筒",
+     "class": "gun",
+     "cost": 7,
+     "attack": 48,
+     "pierce": 0.4,
+     "weight": 0,
+     "rear_power": 0,
+     "vs_rear": 0,
+     "reload": 2,
+     "siege": 0,
+     "only": [
+      "mounted"
+     ],
+     "effects": {
+      "shock": 4
+     }
+    },
+    "ozutsu": {
+     "name": "大筒",
+     "class": "gun",
+     "cost": 14,
+     "attack": 85,
+     "pierce": 0.8,
+     "weight": 2,
+     "rear_power": 1.0,
+     "vs_rear": 0.6,
+     "reload": 3,
+     "siege": 4,
+     "only": [
+      "foot"
+     ],
+     "effects": {
+      "shock": 8
+     }
+    },
+    "shuriken": {
+     "name": "手裏劍",
+     "class": "thrown",
+     "cost": 3,
+     "attack": 7,
+     "pierce": 0.0,
+     "weight": 0,
+     "rear_power": 0,
+     "vs_rear": 0.8,
+     "reload": 1,
+     "siege": 0,
+     "effects": {
+      "morale_damage": 1.2
+     }
+    },
+    "horoku": {
+     "name": "焙烙玉",
+     "class": "thrown",
+     "cost": 6,
+     "attack": 44,
+     "pierce": 0.3,
+     "weight": 1,
+     "rear_power": 0,
+     "vs_rear": 0.5,
+     "reload": 2,
+     "siege": 2,
+     "effects": {
+      "shock": 6
+     }
+    }
+   },
+   "armors": {
+    "none": {
+     "name": "無甲",
+     "cost": 0,
+     "melee_def": 0,
+     "ranged_def": 0,
+     "weight": 0,
+     "effects": {}
+    },
+    "haraate": {
+     "name": "腹當",
+     "cost": 2,
+     "melee_def": 2,
+     "ranged_def": 2,
+     "weight": 0,
+     "effects": {}
+    },
+    "kusari": {
+     "name": "鎖帷子",
+     "cost": 4,
+     "melee_def": 5,
+     "ranged_def": 2,
+     "weight": 0,
+     "effects": {}
+    },
+    "domaru": {
+     "name": "胴丸",
+     "cost": 3,
+     "melee_def": 5,
+     "ranged_def": 4,
+     "weight": 1,
+     "effects": {}
+    },
+    "okegawa": {
+     "name": "桶側胴",
+     "cost": 5,
+     "melee_def": 6,
+     "ranged_def": 8,
+     "weight": 1,
+     "effects": {}
+    },
+    "oyoroi": {
+     "name": "大鎧",
+     "cost": 5,
+     "melee_def": 8,
+     "ranged_def": 8,
+     "weight": 2,
+     "effects": {
+      "bow_taken": 0.75
+     }
+    },
+    "tosei": {
+     "name": "當世具足",
+     "cost": 7,
+     "melee_def": 12,
+     "ranged_def": 10,
+     "weight": 2,
+     "effects": {}
+    },
+    "nanban": {
+     "name": "南蠻胴具足",
+     "cost": 9,
+     "melee_def": 13,
+     "ranged_def": 15,
+     "weight": 3,
+     "effects": {
+      "gun_taken": 0.7
+     }
+    }
+   },
+   "gears": {
+    "none": {
+     "name": "無",
+     "cost": 0,
+     "weight": 0,
+     "effects": {}
+    },
+    "hyoro": {
+     "name": "兵糧袋",
+     "cost": 1,
+     "weight": 0,
+     "effects": {
+      "army_food": 6
+     }
+    },
+    "nobori": {
+     "name": "軍旗",
+     "cost": 1,
+     "weight": 0,
+     "effects": {
+      "morale": 15
+     }
+    },
+    "kemuridama": {
+     "name": "煙玉",
+     "cost": 1,
+     "weight": 0,
+     "effects": {
+      "pursuit_taken": 0.2,
+      "flank": 1.15
+     }
+    },
+    "taketaba": {
+     "name": "竹束",
+     "cost": 2,
+     "weight": 1,
+     "only": [
+      "foot"
+     ],
+     "effects": {
+      "ranged_taken": 0.65
+     }
+    },
+    "bohosaku": {
+     "name": "馬防柵",
+     "cost": 2,
+     "weight": 1,
+     "only": [
+      "foot"
+     ],
+     "effects": {
+      "barricade": true
+     }
+    },
+    "jindaiko": {
+     "name": "陣太鼓",
+     "cost": 2,
+     "weight": 0,
+     "effects": {
+      "army_morale": 0.8
+     }
+    },
+    "hiya": {
+     "name": "火矢",
+     "cost": 2,
+     "weight": 0,
+     "classes": [
+      "bow"
+     ],
+     "effects": {
+      "morale_damage": 1.3,
+      "siege_mult": 2.0
+     }
+    },
+    "hayago": {
+     "name": "早合",
+     "cost": 3,
+     "weight": 0,
+     "classes": [
+      "gun"
+     ],
+     "effects": {
+      "dealt": 1.25
+     }
+    },
+    "kappa": {
+     "name": "桐油雨具",
+     "cost": 1,
+     "weight": 0,
+     "classes": [
+      "gun",
+      "bow",
+      "thrown"
+     ],
+     "effects": {
+      "no_rain": true
+     }
+    },
+    "hashigo": {
+     "name": "雲梯鉤繩",
+     "cost": 2,
+     "weight": 0,
+     "only": [
+      "foot"
+     ],
+     "effects": {
+      "siege_mult": 2.5
+     }
+    },
+    "kusuribako": {
+     "name": "藥箱",
+     "cost": 2,
+     "weight": 0,
+     "effects": {
+      "wounded": 0.25
+     }
+    },
+    "horo": {
+     "name": "母衣",
+     "cost": 2,
+     "weight": 0,
+     "only": [
+      "mounted"
+     ],
+     "effects": {
+      "ranged_taken": 0.7
+     }
+    },
+    "umayoroi": {
+     "name": "馬鎧",
+     "cost": 3,
+     "weight": 1,
+     "only": [
+      "mounted"
+     ],
+     "effects": {
+      "polearm_taken": 0.65,
+      "gun_taken": 0.85
+     }
+    }
+   },
+   "formations": {
+    "gyorin": {
+     "name": "魚鱗",
+     "effects": {
+      "melee_dealt": 1.12
+     }
+    },
+    "hoshi": {
+     "name": "鋒矢",
+     "effects": {
+      "charge_dealt": 1.25,
+      "melee_taken": 1.08
+     }
+    },
+    "kakuyoku": {
+     "name": "鶴翼",
+     "effects": {
+      "flank_dealt": 1.2,
+      "ranged_dealt": 1.08,
+      "melee_taken": 1.06
+     }
+    },
+    "ganko": {
+     "name": "雁行",
+     "effects": {
+      "ranged_dealt": 1.15,
+      "melee_dealt": 0.92
+     }
+    },
+    "hoen": {
+     "name": "方圓",
+     "effects": {
+      "taken": 0.88,
+      "dealt": 0.92,
+      "flank_taken": 0.7
+     }
+    },
+    "choda": {
+     "name": "長蛇",
+     "effects": {
+      "march": 1,
+      "dealt": 0.88
+     }
+    }
+   },
+   "weather": {
+    "sunny": {
+     "name": "晴",
+     "weight": 60,
+     "mods": {}
+    },
+    "rain": {
+     "name": "雨",
+     "weight": 22,
+     "mods": {
+      "gun": 0.3,
+      "thrown": 0.5,
+      "bow": 0.8
+     }
+    },
+    "fog": {
+     "name": "霧",
+     "weight": 18,
+     "mods": {
+      "gun": 0.7,
+      "bow": 0.6,
+      "thrown": 0.8,
+      "flank": 1.25
+     }
+    }
+   },
+   "terrain": {
+    "plain": {
+     "name": "平原",
+     "mods": {
+      "mounted": 1.1
+     }
+    },
+    "mountain": {
+     "name": "山地",
+     "mods": {
+      "mounted": 0.75,
+      "bow": 1.1,
+      "gun": 1.1
+     }
+    },
+    "river": {
+     "name": "河川",
+     "mods": {
+      "charge": 0.8
+     }
+    }
+   }
+  },
+  "cities": {
+   "azuchi": {
+    "id": "azuchi",
+    "name": "安土",
+    "x": 50,
+    "y": 150,
+    "owner": "me",
+    "income": 60,
+    "defense": 200.0,
+    "max_defense": 200,
+    "recruit_left": 120,
+    "terrain": "plain",
+    "trait": "castle",
+    "is_capital": true,
+    "neighbors": {
+     "kitanosho": 6,
+     "gifu": 6,
+     "kiyosu": 6
+    },
+    "visible": true
+   },
+   "kitanosho": {
+    "id": "kitanosho",
+    "name": "北之庄",
+    "x": 185,
+    "y": 55,
+    "owner": "neutral",
+    "income": 25,
+    "defense": 60.0,
+    "max_defense": 60,
+    "recruit_left": 60,
+    "terrain": "mountain",
+    "trait": "horse",
+    "is_capital": false,
+    "neighbors": {
+     "azuchi": 6,
+     "gifu": 5,
+     "kasugayama": 9
+    },
+    "visible": true
+   },
+   "gifu": {
+    "id": "gifu",
+    "name": "岐阜",
+    "x": 290,
+    "y": 150,
+    "owner": "neutral",
+    "income": 30,
+    "defense": 100.0,
+    "max_defense": 100,
+    "recruit_left": 60,
+    "terrain": "mountain",
+    "trait": "fort",
+    "is_capital": false,
+    "neighbors": {
+     "azuchi": 6,
+     "kitanosho": 5,
+     "kiyosu": 5,
+     "kawanakajima": 7
+    },
+    "visible": true
+   },
+   "kiyosu": {
+    "id": "kiyosu",
+    "name": "清洲",
+    "x": 185,
+    "y": 245,
+    "owner": "neutral",
+    "income": 40,
+    "defense": 60.0,
+    "max_defense": 60,
+    "recruit_left": 60,
+    "terrain": "river",
+    "trait": "market",
+    "is_capital": false,
+    "neighbors": {
+     "azuchi": 6,
+     "gifu": 5,
+     "hamamatsu": 9
+    },
+    "visible": true
+   },
+   "kawanakajima": {
+    "id": "kawanakajima",
+    "name": "川中島",
+    "x": 500,
+    "y": 150,
+    "owner": "neutral",
+    "income": 20,
+    "defense": 30.0,
+    "max_defense": 30,
+    "recruit_left": 40,
+    "terrain": "plain",
+    "trait": "crossing",
+    "is_capital": false,
+    "neighbors": {
+     "gifu": 7,
+     "kasugayama": 5,
+     "hamamatsu": 5,
+     "kofu": 7
+    },
+    "visible": true
+   },
+   "kasugayama": {
+    "id": "kasugayama",
+    "name": "春日山",
+    "x": 500,
+    "y": 50,
+    "owner": "neutral",
+    "income": 25,
+    "defense": 40.0,
+    "max_defense": 40,
+    "recruit_left": 40,
+    "terrain": "mountain",
+    "trait": "temple",
+    "is_capital": false,
+    "neighbors": {
+     "kitanosho": 9,
+     "kawanakajima": 5,
+     "umayabashi": 9
+    },
+    "visible": true
+   },
+   "hamamatsu": {
+    "id": "hamamatsu",
+    "name": "濱松",
+    "x": 500,
+    "y": 250,
+    "owner": "neutral",
+    "income": 30,
+    "defense": 40.0,
+    "max_defense": 40,
+    "recruit_left": 40,
+    "terrain": "river",
+    "trait": "gunsmith",
+    "is_capital": false,
+    "neighbors": {
+     "kiyosu": 9,
+     "kawanakajima": 5,
+     "sunpu": 9
+    },
+    "visible": true
+   },
+   "kofu": {
+    "id": "kofu",
+    "name": "甲府",
+    "x": 710,
+    "y": 150,
+    "owner": "neutral",
+    "income": 30,
+    "defense": 100.0,
+    "max_defense": 100,
+    "recruit_left": 60,
+    "terrain": "mountain",
+    "trait": "fort",
+    "is_capital": false,
+    "neighbors": {
+     "kawanakajima": 7,
+     "umayabashi": 5,
+     "sunpu": 5,
+     "odawara": 6
+    },
+    "visible": true
+   },
+   "umayabashi": {
+    "id": "umayabashi",
+    "name": "廐橋",
+    "x": 815,
+    "y": 55,
+    "owner": "neutral",
+    "income": 25,
+    "defense": 60.0,
+    "max_defense": 60,
+    "recruit_left": 60,
+    "terrain": "mountain",
+    "trait": "horse",
+    "is_capital": false,
+    "neighbors": {
+     "kasugayama": 9,
+     "kofu": 5,
+     "odawara": 6
+    },
+    "visible": true
+   },
+   "sunpu": {
+    "id": "sunpu",
+    "name": "駿府",
+    "x": 815,
+    "y": 245,
+    "owner": "neutral",
+    "income": 40,
+    "defense": 60.0,
+    "max_defense": 60,
+    "recruit_left": 60,
+    "terrain": "river",
+    "trait": "market",
+    "is_capital": false,
+    "neighbors": {
+     "hamamatsu": 9,
+     "kofu": 5,
+     "odawara": 6
+    },
+    "visible": true
+   },
+   "odawara": {
+    "id": "odawara",
+    "name": "小田原",
+    "x": 950,
+    "y": 150,
+    "owner": "enemy",
+    "income": 60,
+    "defense": 200.0,
+    "max_defense": 200,
+    "recruit_left": 120,
+    "terrain": "plain",
+    "trait": "castle",
+    "is_capital": true,
+    "neighbors": {
+     "kofu": 6,
+     "umayabashi": 6,
+     "sunpu": 6
+    },
+    "visible": true
+   }
+  },
+  "distance": {
+   "azuchi": {
+    "azuchi": 0,
+    "kitanosho": 6,
+    "gifu": 6,
+    "kiyosu": 6,
+    "kawanakajima": 13,
+    "kasugayama": 15,
+    "hamamatsu": 15,
+    "kofu": 20,
+    "umayabashi": 24,
+    "sunpu": 24,
+    "odawara": 26
+   },
+   "kitanosho": {
+    "azuchi": 6,
+    "kitanosho": 0,
+    "gifu": 5,
+    "kiyosu": 10,
+    "kawanakajima": 12,
+    "kasugayama": 9,
+    "hamamatsu": 17,
+    "kofu": 19,
+    "umayabashi": 18,
+    "sunpu": 24,
+    "odawara": 24
+   },
+   "gifu": {
+    "azuchi": 6,
+    "kitanosho": 5,
+    "gifu": 0,
+    "kiyosu": 5,
+    "kawanakajima": 7,
+    "kasugayama": 12,
+    "hamamatsu": 12,
+    "kofu": 14,
+    "umayabashi": 19,
+    "sunpu": 19,
+    "odawara": 20
+   },
+   "kiyosu": {
+    "azuchi": 6,
+    "kitanosho": 10,
+    "gifu": 5,
+    "kiyosu": 0,
+    "kawanakajima": 12,
+    "kasugayama": 17,
+    "hamamatsu": 9,
+    "kofu": 19,
+    "umayabashi": 24,
+    "sunpu": 18,
+    "odawara": 24
+   },
+   "kawanakajima": {
+    "azuchi": 13,
+    "kitanosho": 12,
+    "gifu": 7,
+    "kiyosu": 12,
+    "kawanakajima": 0,
+    "kasugayama": 5,
+    "hamamatsu": 5,
+    "kofu": 7,
+    "umayabashi": 12,
+    "sunpu": 12,
+    "odawara": 13
+   },
+   "kasugayama": {
+    "azuchi": 15,
+    "kitanosho": 9,
+    "gifu": 12,
+    "kiyosu": 17,
+    "kawanakajima": 5,
+    "kasugayama": 0,
+    "hamamatsu": 10,
+    "kofu": 12,
+    "umayabashi": 9,
+    "sunpu": 17,
+    "odawara": 15
+   },
+   "hamamatsu": {
+    "azuchi": 15,
+    "kitanosho": 17,
+    "gifu": 12,
+    "kiyosu": 9,
+    "kawanakajima": 5,
+    "kasugayama": 10,
+    "hamamatsu": 0,
+    "kofu": 12,
+    "umayabashi": 17,
+    "sunpu": 9,
+    "odawara": 15
+   },
+   "kofu": {
+    "azuchi": 20,
+    "kitanosho": 19,
+    "gifu": 14,
+    "kiyosu": 19,
+    "kawanakajima": 7,
+    "kasugayama": 12,
+    "hamamatsu": 12,
+    "kofu": 0,
+    "umayabashi": 5,
+    "sunpu": 5,
+    "odawara": 6
+   },
+   "umayabashi": {
+    "azuchi": 24,
+    "kitanosho": 18,
+    "gifu": 19,
+    "kiyosu": 24,
+    "kawanakajima": 12,
+    "kasugayama": 9,
+    "hamamatsu": 17,
+    "kofu": 5,
+    "umayabashi": 0,
+    "sunpu": 10,
+    "odawara": 6
+   },
+   "sunpu": {
+    "azuchi": 24,
+    "kitanosho": 24,
+    "gifu": 19,
+    "kiyosu": 18,
+    "kawanakajima": 12,
+    "kasugayama": 17,
+    "hamamatsu": 9,
+    "kofu": 5,
+    "umayabashi": 10,
+    "sunpu": 0,
+    "odawara": 6
+   },
+   "odawara": {
+    "azuchi": 26,
+    "kitanosho": 24,
+    "gifu": 20,
+    "kiyosu": 24,
+    "kawanakajima": 13,
+    "kasugayama": 15,
+    "hamamatsu": 15,
+    "kofu": 6,
+    "umayabashi": 6,
+    "sunpu": 6,
+    "odawara": 0
+   }
+  }
+ },
+ "command": {
+  "day": 7,
+  "max_days": 60,
+  "weather": "sunny",
+  "forecast": "sunny",
+  "me": {
+   "side": "west",
+   "name": "範例家",
+   "gold": 284,
+   "income": 135,
+   "capital": "azuchi",
+   "score": 712
+  },
+  "enemy": {
+   "side": "east",
+   "name": "天下布武",
+   "capital": "odawara"
+  },
+  "cities": {
+   "azuchi": {
+    "id": "azuchi",
+    "name": "安土",
+    "x": 50,
+    "y": 150,
+    "owner": "me",
+    "income": 60,
+    "defense": 200,
+    "max_defense": 200,
+    "recruit_left": 120,
+    "terrain": "plain",
+    "trait": "castle",
+    "is_capital": true,
+    "neighbors": {
+     "kitanosho": 6,
+     "gifu": 6,
+     "kiyosu": 6
+    },
+    "visible": true
+   },
+   "kitanosho": {
+    "id": "kitanosho",
+    "name": "北之庄",
+    "x": 185,
+    "y": 55,
+    "owner": "me",
+    "income": 25,
+    "defense": 40.0,
+    "max_defense": 60,
+    "recruit_left": 60,
+    "terrain": "mountain",
+    "trait": "horse",
+    "is_capital": false,
+    "neighbors": {
+     "azuchi": 6,
+     "gifu": 5,
+     "kasugayama": 9
+    },
+    "visible": true
+   },
+   "gifu": {
+    "id": "gifu",
+    "name": "岐阜",
+    "x": 290,
+    "y": 150,
+    "owner": "me",
+    "income": 30,
+    "defense": 65.0,
+    "max_defense": 100,
+    "recruit_left": 60,
+    "terrain": "mountain",
+    "trait": "fort",
+    "is_capital": false,
+    "neighbors": {
+     "azuchi": 6,
+     "kitanosho": 5,
+     "kiyosu": 5,
+     "kawanakajima": 7
+    },
+    "visible": true
+   },
+   "kiyosu": {
+    "id": "kiyosu",
+    "name": "清洲",
+    "x": 185,
+    "y": 245,
+    "owner": "neutral",
+    "income": 40,
+    "defense": 50.0,
+    "max_defense": 60,
+    "recruit_left": 60,
+    "terrain": "river",
+    "trait": "market",
+    "is_capital": false,
+    "neighbors": {
+     "azuchi": 6,
+     "gifu": 5,
+     "hamamatsu": 9
+    },
+    "visible": true
+   },
+   "kawanakajima": {
+    "id": "kawanakajima",
+    "name": "川中島",
+    "x": 500,
+    "y": 150,
+    "owner": "me",
+    "income": 20,
+    "defense": 20.0,
+    "max_defense": 30,
+    "recruit_left": 40,
+    "terrain": "plain",
+    "trait": "crossing",
+    "is_capital": false,
+    "neighbors": {
+     "gifu": 7,
+     "kasugayama": 5,
+     "hamamatsu": 5,
+     "kofu": 7
+    },
+    "visible": true
+   },
+   "kasugayama": {
+    "id": "kasugayama",
+    "name": "春日山",
+    "x": 500,
+    "y": 50,
+    "owner": "neutral",
+    "income": 25,
+    "defense": 40,
+    "max_defense": 40,
+    "recruit_left": 40,
+    "terrain": "mountain",
+    "trait": "temple",
+    "is_capital": false,
+    "neighbors": {
+     "kitanosho": 9,
+     "kawanakajima": 5,
+     "umayabashi": 9
+    },
+    "visible": true
+   },
+   "hamamatsu": {
+    "id": "hamamatsu",
+    "name": "濱松",
+    "x": 500,
+    "y": 250,
+    "owner": "neutral",
+    "income": 30,
+    "defense": 40,
+    "max_defense": 40,
+    "recruit_left": 40,
+    "terrain": "river",
+    "trait": "gunsmith",
+    "is_capital": false,
+    "neighbors": {
+     "kiyosu": 9,
+     "kawanakajima": 5,
+     "sunpu": 9
+    },
+    "visible": true
+   },
+   "kofu": {
+    "id": "kofu",
+    "name": "甲府",
+    "x": 710,
+    "y": 150,
+    "owner": "enemy",
+    "income": 30,
+    "defense": 55.0,
+    "max_defense": 100,
+    "recruit_left": 60,
+    "terrain": "mountain",
+    "trait": "fort",
+    "is_capital": false,
+    "neighbors": {
+     "kawanakajima": 7,
+     "umayabashi": 5,
+     "sunpu": 5,
+     "odawara": 6
+    },
+    "visible": true
+   },
+   "umayabashi": {
+    "id": "umayabashi",
+    "name": "廐橋",
+    "x": 815,
+    "y": 55,
+    "owner": "enemy",
+    "income": 25,
+    "defense": 40.0,
+    "max_defense": 60,
+    "recruit_left": 60,
+    "terrain": "mountain",
+    "trait": "horse",
+    "is_capital": false,
+    "neighbors": {
+     "kasugayama": 9,
+     "kofu": 5,
+     "odawara": 6
+    },
+    "visible": false
+   },
+   "sunpu": {
+    "id": "sunpu",
+    "name": "駿府",
+    "x": 815,
+    "y": 245,
+    "owner": "enemy",
+    "income": 40,
+    "defense": 50.0,
+    "max_defense": 60,
+    "recruit_left": 60,
+    "terrain": "river",
+    "trait": "market",
+    "is_capital": false,
+    "neighbors": {
+     "hamamatsu": 9,
+     "kofu": 5,
+     "odawara": 6
+    },
+    "visible": false
+   },
+   "odawara": {
+    "id": "odawara",
+    "name": "小田原",
+    "x": 950,
+    "y": 150,
+    "owner": "enemy",
+    "income": 60,
+    "defense": 200,
+    "max_defense": 200,
+    "recruit_left": 120,
+    "terrain": "plain",
+    "trait": "castle",
+    "is_capital": true,
+    "neighbors": {
+     "kofu": 6,
+     "umayabashi": 6,
+     "sunpu": 6
+    },
+    "visible": false
+   }
+  },
+  "distance": {
+   "azuchi": {
+    "azuchi": 0,
+    "kitanosho": 6,
+    "gifu": 6,
+    "kiyosu": 6,
+    "kawanakajima": 13,
+    "kasugayama": 15,
+    "hamamatsu": 15,
+    "kofu": 20,
+    "umayabashi": 24,
+    "sunpu": 24,
+    "odawara": 26
+   },
+   "kitanosho": {
+    "azuchi": 6,
+    "kitanosho": 0,
+    "gifu": 5,
+    "kiyosu": 10,
+    "kawanakajima": 12,
+    "kasugayama": 9,
+    "hamamatsu": 17,
+    "kofu": 19,
+    "umayabashi": 18,
+    "sunpu": 24,
+    "odawara": 24
+   },
+   "gifu": {
+    "azuchi": 6,
+    "kitanosho": 5,
+    "gifu": 0,
+    "kiyosu": 5,
+    "kawanakajima": 7,
+    "kasugayama": 12,
+    "hamamatsu": 12,
+    "kofu": 14,
+    "umayabashi": 19,
+    "sunpu": 19,
+    "odawara": 20
+   },
+   "kiyosu": {
+    "azuchi": 6,
+    "kitanosho": 10,
+    "gifu": 5,
+    "kiyosu": 0,
+    "kawanakajima": 12,
+    "kasugayama": 17,
+    "hamamatsu": 9,
+    "kofu": 19,
+    "umayabashi": 24,
+    "sunpu": 18,
+    "odawara": 24
+   },
+   "kawanakajima": {
+    "azuchi": 13,
+    "kitanosho": 12,
+    "gifu": 7,
+    "kiyosu": 12,
+    "kawanakajima": 0,
+    "kasugayama": 5,
+    "hamamatsu": 5,
+    "kofu": 7,
+    "umayabashi": 12,
+    "sunpu": 12,
+    "odawara": 13
+   },
+   "kasugayama": {
+    "azuchi": 15,
+    "kitanosho": 9,
+    "gifu": 12,
+    "kiyosu": 17,
+    "kawanakajima": 5,
+    "kasugayama": 0,
+    "hamamatsu": 10,
+    "kofu": 12,
+    "umayabashi": 9,
+    "sunpu": 17,
+    "odawara": 15
+   },
+   "hamamatsu": {
+    "azuchi": 15,
+    "kitanosho": 17,
+    "gifu": 12,
+    "kiyosu": 9,
+    "kawanakajima": 5,
+    "kasugayama": 10,
+    "hamamatsu": 0,
+    "kofu": 12,
+    "umayabashi": 17,
+    "sunpu": 9,
+    "odawara": 15
+   },
+   "kofu": {
+    "azuchi": 20,
+    "kitanosho": 19,
+    "gifu": 14,
+    "kiyosu": 19,
+    "kawanakajima": 7,
+    "kasugayama": 12,
+    "hamamatsu": 12,
+    "kofu": 0,
+    "umayabashi": 5,
+    "sunpu": 5,
+    "odawara": 6
+   },
+   "umayabashi": {
+    "azuchi": 24,
+    "kitanosho": 18,
+    "gifu": 19,
+    "kiyosu": 24,
+    "kawanakajima": 12,
+    "kasugayama": 9,
+    "hamamatsu": 17,
+    "kofu": 5,
+    "umayabashi": 0,
+    "sunpu": 10,
+    "odawara": 6
+   },
+   "sunpu": {
+    "azuchi": 24,
+    "kitanosho": 24,
+    "gifu": 19,
+    "kiyosu": 18,
+    "kawanakajima": 12,
+    "kasugayama": 17,
+    "hamamatsu": 9,
+    "kofu": 5,
+    "umayabashi": 10,
+    "sunpu": 0,
+    "odawara": 6
+   },
+   "odawara": {
+    "azuchi": 26,
+    "kitanosho": 24,
+    "gifu": 20,
+    "kiyosu": 24,
+    "kawanakajima": 13,
+    "kasugayama": 15,
+    "hamamatsu": 15,
+    "kofu": 6,
+    "umayabashi": 6,
+    "sunpu": 6,
+    "odawara": 0
+   }
+  },
+  "my_armies": [
+   {
+    "id": "W1",
+    "name": "本隊",
+    "city": null,
+    "road": {
+     "from": "kitanosho",
+     "to": "kasugayama",
+     "done": 2,
+     "length": 9
+    },
+    "destination": "kasugayama",
+    "retreating": false,
+    "formation": "gyorin",
+    "speed": 2,
+    "soldiers": 294,
+    "power": 481.3,
+    "siege": 27.4,
+    "food": 9,
+    "max_food": 10,
+    "squads": [
+     {
+      "id": "W1-1",
+      "unit": "samurai",
+      "weapon": "naginata",
+      "armor": "domaru",
+      "gear": "nobori",
+      "soldiers": 94,
+      "row": "front",
+      "morale": 95,
+      "max_morale": 95,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 200.5
+     },
+     {
+      "id": "W1-2",
+      "unit": "ashigaru",
+      "weapon": "yari",
+      "armor": "domaru",
+      "gear": "none",
+      "soldiers": 100,
+      "row": "front",
+      "morale": 60,
+      "max_morale": 60,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 136.9
+     },
+     {
+      "id": "W1-3",
+      "unit": "archer",
+      "weapon": "yumi",
+      "armor": "haraate",
+      "gear": "none",
+      "soldiers": 100,
+      "row": "rear",
+      "morale": 60,
+      "max_morale": 60,
+      "mounted": false,
+      "ranged": true,
+      "weapon_class": "bow",
+      "power": 143.9
+     }
+    ]
+   },
+   {
+    "id": "W2",
+    "name": "騎馬隊",
+    "city": "kiyosu",
+    "road": null,
+    "destination": null,
+    "retreating": false,
+    "formation": "hoshi",
+    "speed": 5,
+    "soldiers": 50,
+    "power": 102.5,
+    "siege": 2.0,
+    "food": 4,
+    "max_food": 10,
+    "squads": [
+     {
+      "id": "W2-1",
+      "unit": "cavalry",
+      "weapon": "bajo_yari",
+      "armor": "domaru",
+      "gear": "none",
+      "soldiers": 50,
+      "row": "front",
+      "morale": 80,
+      "max_morale": 80,
+      "mounted": true,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 102.5
+     }
+    ]
+   },
+   {
+    "id": "W3",
+    "name": "工兵隊",
+    "city": "kawanakajima",
+    "road": null,
+    "destination": null,
+    "retreating": false,
+    "formation": "choda",
+    "speed": 4,
+    "soldiers": 100,
+    "power": 114.0,
+    "siege": 40.0,
+    "food": 16,
+    "max_food": 16,
+    "squads": [
+     {
+      "id": "W3-1",
+      "unit": "engineer",
+      "weapon": "yari",
+      "armor": "haraate",
+      "gear": "hyoro",
+      "soldiers": 100,
+      "row": "front",
+      "morale": 55,
+      "max_morale": 55,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 114.0
+     }
+    ]
+   }
+  ],
+  "enemy_armies": [
+   {
+    "id": "E1",
+    "name": "天下布武",
+    "city": "kofu",
+    "road": null,
+    "destination": null,
+    "retreating": false,
+    "formation": "ganko",
+    "speed": 3,
+    "soldiers": 354,
+    "power": 498.2,
+    "siege": 32.3,
+    "food": 10,
+    "max_food": 10,
+    "squads": [
+     {
+      "id": "E1-1",
+      "unit": "ashigaru",
+      "weapon": "yari",
+      "armor": "domaru",
+      "gear": "jindaiko",
+      "soldiers": 100,
+      "row": "front",
+      "morale": 60,
+      "max_morale": 60,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 136.9
+     },
+     {
+      "id": "E1-2",
+      "unit": "ashigaru",
+      "weapon": "yari",
+      "armor": "domaru",
+      "gear": "nobori",
+      "soldiers": 100,
+      "row": "front",
+      "morale": 75,
+      "max_morale": 75,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 136.9
+     },
+     {
+      "id": "E1-3",
+      "unit": "gunner",
+      "weapon": "tanegashima",
+      "armor": "none",
+      "gear": "kappa",
+      "soldiers": 94,
+      "row": "rear",
+      "morale": 60,
+      "max_morale": 60,
+      "mounted": false,
+      "ranged": true,
+      "weapon_class": "gun",
+      "power": 148.2
+     },
+     {
+      "id": "E1-4",
+      "unit": "archer",
+      "weapon": "yumi",
+      "armor": "none",
+      "gear": "none",
+      "soldiers": 60,
+      "row": "rear",
+      "morale": 60,
+      "max_morale": 60,
+      "mounted": false,
+      "ranged": true,
+      "weapon_class": "bow",
+      "power": 76.1
+     }
+    ]
+   },
+   {
+    "id": "E2",
+    "name": "先遣",
+    "city": "kofu",
+    "road": null,
+    "destination": null,
+    "retreating": false,
+    "formation": "gyorin",
+    "speed": 3,
+    "soldiers": 100,
+    "power": 122.5,
+    "siege": 10.0,
+    "food": 10,
+    "max_food": 10,
+    "squads": [
+     {
+      "id": "E2-1",
+      "unit": "ashigaru",
+      "weapon": "yari",
+      "armor": "haraate",
+      "gear": "nobori",
+      "soldiers": 100,
+      "row": "front",
+      "morale": 75,
+      "max_morale": 75,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 122.5
+     }
+    ]
+   },
+   {
+    "id": "E3",
+    "name": "別働",
+    "city": null,
+    "road": {
+     "from": "umayabashi",
+     "to": "kasugayama",
+     "done": 3,
+     "length": 9
+    },
+    "destination": "kasugayama",
+    "retreating": false,
+    "formation": "gyorin",
+    "speed": 3,
+    "soldiers": 79,
+    "power": 96.8,
+    "siege": 19.8,
+    "food": 9,
+    "max_food": 10,
+    "squads": [
+     {
+      "id": "E3-1",
+      "unit": "ashigaru",
+      "weapon": "yari",
+      "armor": "haraate",
+      "gear": "hashigo",
+      "soldiers": 79,
+      "row": "front",
+      "morale": 60,
+      "max_morale": 60,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 96.8
+     }
+    ]
+   }
+  ],
+  "events": [
+   {
+    "type": "captured",
+    "text": "西軍攻下川中島",
+    "city": "kawanakajima",
+    "side": "me"
+   },
+   {
+    "type": "captured",
+    "text": "東軍攻下甲府",
+    "city": "kofu",
+    "side": "enemy"
+   }
+  ],
+  "errors": []
+ },
+ "engage": {
+  "day": 14,
+  "weather": "sunny",
+  "city": {
+   "id": "gifu",
+   "name": "岐阜",
+   "x": 290,
+   "y": 150,
+   "owner": "me",
+   "income": 30,
+   "defense": 100,
+   "max_defense": 100,
+   "recruit_left": 60,
+   "terrain": "mountain",
+   "trait": "fort",
+   "is_capital": false,
+   "neighbors": {
+    "azuchi": 6,
+    "kitanosho": 5,
+    "kiyosu": 5,
+    "kawanakajima": 7
+   },
+   "visible": true
+  },
+  "defending": true,
+  "my_armies": [
+   {
+    "id": "W3",
+    "name": "工兵隊",
+    "city": "gifu",
+    "road": null,
+    "destination": "azuchi",
+    "retreating": false,
+    "formation": "choda",
+    "speed": 4,
+    "soldiers": 100,
+    "power": 114.0,
+    "siege": 40.0,
+    "food": 15,
+    "max_food": 16,
+    "squads": [
+     {
+      "id": "W3-1",
+      "unit": "engineer",
+      "weapon": "yari",
+      "armor": "haraate",
+      "gear": "hyoro",
+      "soldiers": 100,
+      "row": "front",
+      "morale": 55,
+      "max_morale": 55,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 114.0
+     }
+    ]
+   }
+  ],
+  "enemy_armies": [
+   {
+    "id": "E2",
+    "name": "先遣",
+    "city": "gifu",
+    "road": null,
+    "destination": null,
+    "retreating": false,
+    "formation": "gyorin",
+    "speed": 3,
+    "soldiers": 100,
+    "power": 122.5,
+    "siege": 10.0,
+    "food": 8,
+    "max_food": 10,
+    "squads": [
+     {
+      "id": "E2-1",
+      "unit": "ashigaru",
+      "weapon": "yari",
+      "armor": "haraate",
+      "gear": "nobori",
+      "soldiers": 100,
+      "row": "front",
+      "morale": 75,
+      "max_morale": 75,
+      "mounted": false,
+      "ranged": false,
+      "weapon_class": "polearm",
+      "power": 122.5
+     }
+    ]
+   }
+  ],
+  "my_power": 114.0,
+  "enemy_power": 122.5
+ },
+ "battle": {
+  "round": 2,
+  "max_rounds": 8,
+  "front_limit": 6,
+  "city": "azuchi",
+  "terrain": "plain",
+  "weather": "sunny",
+  "defending": true,
+  "my_power": 736.4,
+  "enemy_power": 469.1,
+  "my_squads": [
+   {
+    "id": "W1-1",
+    "unit": "samurai",
+    "weapon": "naginata",
+    "armor": "domaru",
+    "gear": "nobori",
+    "soldiers": 94,
+    "row": "front",
+    "morale": 95,
+    "max_morale": 95,
+    "mounted": false,
+    "ranged": false,
+    "weapon_class": "polearm",
+    "power": 200.5,
+    "army": "W1",
+    "formation": "gyorin",
+    "start_soldiers": 94,
+    "last_order": "guard",
+    "reload_left": 0,
+    "charged": false,
+    "targets": {
+     "E1-1": 16.1,
+     "E1-2": 16.1
+    }
+   },
+   {
+    "id": "W1-2",
+    "unit": "ashigaru",
+    "weapon": "yari",
+    "armor": "domaru",
+    "gear": "none",
+    "soldiers": 100,
+    "row": "front",
+    "morale": 60,
+    "max_morale": 60,
+    "mounted": false,
+    "ranged": false,
+    "weapon_class": "polearm",
+    "power": 136.9,
+    "army": "W1",
+    "formation": "gyorin",
+    "start_soldiers": 100,
+    "last_order": "guard",
+    "reload_left": 0,
+    "charged": false,
+    "targets": {
+     "E1-1": 9.4,
+     "E1-2": 9.4
+    }
+   },
+   {
+    "id": "W1-3",
+    "unit": "archer",
+    "weapon": "yumi",
+    "armor": "haraate",
+    "gear": "none",
+    "soldiers": 100,
+    "row": "rear",
+    "morale": 60,
+    "max_morale": 60,
+    "mounted": false,
+    "ranged": true,
+    "weapon_class": "bow",
+    "power": 143.9,
+    "army": "W1",
+    "formation": "gyorin",
+    "start_soldiers": 100,
+    "last_order": "attack",
+    "reload_left": 0,
+    "charged": false,
+    "targets": {
+     "E1-1": 13.9,
+     "E1-2": 13.9,
+     "E1-3": 16.1,
+     "E1-4": 16.1
+    }
+   },
+   {
+    "id": "W2-1",
+    "unit": "cavalry",
+    "weapon": "bajo_yari",
+    "armor": "domaru",
+    "gear": "none",
+    "soldiers": 100,
+    "row": "front",
+    "morale": 80,
+    "max_morale": 80,
+    "mounted": true,
+    "ranged": false,
+    "weapon_class": "polearm",
+    "power": 204.9,
+    "army": "W2",
+    "formation": "hoshi",
+    "start_soldiers": 100,
+    "last_order": "flank",
+    "reload_left": 0,
+    "charged": false,
+    "targets": {
+     "E1-1": 15.4,
+     "E1-2": 15.4
+    }
+   },
+   {
+    "id": "W3-1",
+    "unit": "engineer",
+    "weapon": "yari",
+    "armor": "haraate",
+    "gear": "hyoro",
+    "soldiers": 70,
+    "row": "front",
+    "morale": 14.2,
+    "max_morale": 55,
+    "mounted": false,
+    "ranged": false,
+    "weapon_class": "polearm",
+    "power": 50.2,
+    "army": "W3",
+    "formation": "choda",
+    "start_soldiers": 100,
+    "last_order": "guard",
+    "reload_left": 0,
+    "charged": false,
+    "targets": {
+     "E1-1": 4.5,
+     "E1-2": 4.5
+    }
+   }
+  ],
+  "enemy_squads": [
+   {
+    "id": "E1-1",
+    "unit": "ashigaru",
+    "weapon": "yari",
+    "armor": "domaru",
+    "gear": "jindaiko",
+    "soldiers": 100,
+    "row": "front",
+    "morale": 60,
+    "max_morale": 60,
+    "mounted": false,
+    "ranged": false,
+    "weapon_class": "polearm",
+    "power": 136.9,
+    "army": "E1",
+    "formation": "ganko",
+    "start_soldiers": 100,
+    "last_order": "guard"
+   },
+   {
+    "id": "E1-2",
+    "unit": "ashigaru",
+    "weapon": "yari",
+    "armor": "domaru",
+    "gear": "nobori",
+    "soldiers": 100,
+    "row": "front",
+    "morale": 75,
+    "max_morale": 75,
+    "mounted": false,
+    "ranged": false,
+    "weapon_class": "polearm",
+    "power": 136.9,
+    "army": "E1",
+    "formation": "ganko",
+    "start_soldiers": 100,
+    "last_order": "guard"
+   },
+   {
+    "id": "E1-3",
+    "unit": "gunner",
+    "weapon": "tanegashima",
+    "armor": "none",
+    "gear": "kappa",
+    "soldiers": 63,
+    "row": "rear",
+    "morale": 22.6,
+    "max_morale": 60,
+    "mounted": false,
+    "ranged": true,
+    "weapon_class": "gun",
+    "power": 68.3,
+    "army": "E1",
+    "formation": "ganko",
+    "start_soldiers": 94,
+    "last_order": "attack"
+   },
+   {
+    "id": "E1-4",
+    "unit": "archer",
+    "weapon": "yumi",
+    "armor": "none",
+    "gear": "none",
+    "soldiers": 100,
+    "row": "rear",
+    "morale": 60,
+    "max_morale": 60,
+    "mounted": false,
+    "ranged": true,
+    "weapon_class": "bow",
+    "power": 126.9,
+    "army": "E1",
+    "formation": "ganko",
+    "start_soldiers": 100,
+    "last_order": "attack"
+   }
+  ],
+  "day": 22
+ }
+}

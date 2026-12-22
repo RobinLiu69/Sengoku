@@ -1,0 +1,174 @@
+"""玩家程式的執行行程（子行程）。由 sandbox.py 啟動，以每行一個 JSON 溝通。
+
+防護分三層：AST 檢查 → 受限的內建函式與模組 → 獨立行程（逾時即終止、記憶體上限）。
+目的是防止作弊與意外，並非能抵擋惡意攻擊者的安全沙箱。
+"""
+import ast
+import builtins
+import importlib
+import io
+import json
+import os
+import random
+import sys
+import traceback
+import types
+
+ALLOWED_MODULES = ("math", "random", "collections", "itertools", "functools", "heapq", "bisect",
+                   "statistics", "dataclasses", "enum", "typing", "json", "copy", "string", "re", "__future__")
+HIDDEN = {"typing": {"get_type_hints", "ForwardRef", "evaluate_forward_ref"}, "dataclasses": {"make_dataclass"},
+          "json": {"load", "dump"}, "random": {"SystemRandom"}}
+FORBIDDEN_NAMES = {"open", "exec", "eval", "compile", "input", "breakpoint", "globals", "locals", "vars",
+                   "help", "exit", "quit", "memoryview", "__import__", "__builtins__", "__loader__", "__spec__"}
+FORBIDDEN_ATTRS = {"gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code", "tb_frame", "tb_next",
+                   "f_back", "f_globals", "f_locals", "f_builtins", "f_code", "func_globals", "mro"}
+ALLOWED_DUNDER_ATTRS = {"__init__", "__name__", "__post_init__"}
+HOOKS = ("build", "command", "engage", "battle")
+MAX_LOG = 20000
+MAX_REPLY = 1000000
+
+
+class Forbidden(Exception):
+    pass
+
+
+def check_source(tree):
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", "?")
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or "."]
+            if isinstance(node, ast.ImportFrom) and node.level:
+                raise Forbidden(f"第 {line} 行：不可使用相對 import")
+            for name in names:
+                if name not in ALLOWED_MODULES and name != "collections.abc":
+                    raise Forbidden(f"第 {line} 行：不可 import {name}。可用模組：{', '.join(ALLOWED_MODULES)}")
+        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
+            raise Forbidden(f"第 {line} 行：不可使用 {node.id}")
+        elif isinstance(node, ast.Attribute):
+            dunder = node.attr.startswith("__") and node.attr not in ALLOWED_DUNDER_ATTRS
+            if dunder or node.attr in FORBIDDEN_ATTRS:
+                raise Forbidden(f"第 {line} 行：不可存取屬性 {node.attr}")
+
+
+def is_main_guard(node):
+    """`if __name__ == "__main__":` 區塊是玩家的自我檢查，比賽時整段移除。"""
+    return (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
+            and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__")
+
+
+def safe_attr_name(name):
+    if not isinstance(name, str) or name.startswith("_") or name in FORBIDDEN_ATTRS:
+        raise AttributeError(f"不可存取屬性 {name!r}")
+    return name
+
+
+def public_module(name):
+    """只含公開、非模組成員的模組替身，避免透過 dataclasses.sys 之類的途徑取得系統模組。"""
+    real = importlib.import_module(name)
+    proxy = types.ModuleType(name)
+    for key in getattr(real, "__all__", None) or dir(real):
+        value = getattr(real, key, None)
+        if key.startswith("_") or isinstance(value, types.ModuleType) or key in HIDDEN.get(name, ()):
+            continue
+        setattr(proxy, key, value)
+    if name == "__future__":
+        proxy.annotations = real.annotations
+    return proxy
+
+
+def make_builtins():
+    modules = {}
+
+    def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "collections.abc":
+            top = guarded_import("collections")
+            if not hasattr(top, "abc"):
+                top.abc = public_module("collections.abc")
+            return top.abc if fromlist else top
+        if level or name not in ALLOWED_MODULES:
+            raise ImportError(f"不可 import {name}")
+        if name not in modules:
+            modules[name] = public_module(name)
+        return modules[name]
+
+    safe = {k: v for k, v in vars(builtins).items() if k not in FORBIDDEN_NAMES}
+    safe["__import__"] = guarded_import
+    safe["__build_class__"] = builtins.__build_class__
+    safe["getattr"] = lambda obj, name, *default: getattr(obj, safe_attr_name(name), *default)
+    safe["setattr"] = lambda obj, name, value: setattr(obj, safe_attr_name(name), value)
+    safe["delattr"] = lambda obj, name: delattr(obj, safe_attr_name(name))
+    safe["hasattr"] = lambda obj, name: isinstance(name, str) and not name.startswith("_") and hasattr(obj, name)
+    return safe
+
+
+def limit_resources():
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    except Exception:       # Windows 沒有 resource 模組
+        pass
+
+
+def describe_error(filename):
+    """錯誤訊息只保留玩家檔案內的行號。"""
+    kind, value, trace = sys.exc_info()
+    lines = [f.lineno for f in traceback.extract_tb(trace) if f.filename == filename]
+    if isinstance(value, SyntaxError):
+        lines = [value.lineno]
+    where = f"（第 {lines[-1]} 行）" if lines else ""
+    return f"{kind.__name__}: {str(value)[:300]}{where}"
+
+
+def main():
+    path, seed = sys.argv[1], int(sys.argv[2])
+    channel = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
+    requests = os.fdopen(os.dup(sys.stdin.fileno()), "r", encoding="utf-8")
+    sys.stdin = io.StringIO()
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p) != os.path.dirname(os.path.abspath(__file__))]
+    spent = 0
+
+    def reply(data):
+        nonlocal spent
+        printed = sys.stdout.getvalue()
+        data["log"] = printed[:max(0, MAX_LOG - spent)]
+        spent += len(printed)
+        sys.stdout = io.StringIO()
+        channel.write(json.dumps(data) + "\n")
+        channel.flush()
+
+    sys.stdout = sys.stderr = io.StringIO()
+    filename = "strategy.py"
+    module = types.ModuleType("strategy")
+    sys.modules["strategy"] = module
+    try:
+        with open(path, encoding="utf-8-sig") as file:
+            source = file.read()
+        tree = ast.parse(source, filename)
+        tree.body = [node for node in tree.body if not is_main_guard(node)]
+        check_source(tree)
+        limit_resources()
+        random.seed(seed)
+        module.__dict__["__builtins__"] = make_builtins()
+        exec(compile(tree, filename, "exec"), module.__dict__)
+    except BaseException:
+        reply({"ok": False, "error": describe_error(filename)})
+        return
+    hooks = [h for h in HOOKS if callable(module.__dict__.get(h))]
+    reply({"ok": True, "hooks": hooks, "name": str(module.__dict__.get("NAME", ""))[:100],
+           "author": str(module.__dict__.get("AUTHOR", ""))[:100]})
+
+    for line in requests:
+        request = json.loads(line)
+        try:
+            result = module.__dict__[request["fn"]](request["state"])
+            text = json.dumps(result)
+            if len(text) > MAX_REPLY:
+                raise ValueError("回傳內容過大")
+            reply({"ok": True, "result": json.loads(text)})
+        except BaseException:
+            reply({"ok": False, "error": describe_error(filename)})
+
+
+if __name__ == "__main__":
+    main()

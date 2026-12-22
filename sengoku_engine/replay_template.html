@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0e1525; --paper: #131b30; --raise: #1b2540; --line: #2d3856;
+  --ink: #ece6d6; --mute: #a3a9bb; --gold: #cfa95f; --west: #e5533c; --east: #36a0d6;
+  --serif: "Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", serif;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.6 var(--sans); }
+main { max-width: 1240px; margin: 0 auto; padding: 20px 20px 56px; }
+h1, h2, h3 { margin: 0; font-family: var(--serif); font-weight: 700; line-height: 1.3; }
+h2 { font-size: 18px; color: var(--gold); }
+button, select { font: inherit; color: var(--ink); background: var(--raise); border: 1px solid var(--line);
+  border-radius: 4px; padding: 6px 14px; min-height: 36px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--gold); }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+.mute { color: var(--mute); }
+
+/* 兩軍 */
+.versus { display: grid; grid-template-columns: 1fr auto 1fr; gap: 24px; align-items: center; margin-bottom: 14px; }
+.lord { min-width: 0; padding: 2px 0 2px 14px; border-left: 6px solid var(--west); }
+.lord.east { border-left: 0; border-right: 6px solid var(--east); padding: 2px 14px 2px 0; text-align: right; }
+.lord h1 { font-size: clamp(20px, 3.2vw, 30px); overflow-wrap: anywhere; }
+.lord p { margin: 0; font-size: 14px; color: var(--mute); }
+.lord b { color: var(--ink); font-weight: 600; }
+.today { text-align: center; white-space: nowrap; }
+.today strong { display: block; font: 700 clamp(22px, 3.4vw, 32px)/1.2 var(--serif); color: var(--gold); }
+
+/* 地圖 */
+.map { overflow-x: auto; background: var(--paper); border: 1px solid var(--gold); outline: 1px solid var(--gold);
+  outline-offset: 3px; margin: 4px; }
+.map svg { display: block; width: 100%; min-width: 760px; }
+.road { stroke: var(--gold); stroke-opacity: .5; stroke-width: 1.5; }
+.length { font: 10px var(--sans); fill: var(--mute); text-anchor: middle; paint-order: stroke;
+  stroke: var(--paper); stroke-width: 5px; }
+.city circle { transition: fill .4s; }
+.city text { text-anchor: middle; font-family: var(--serif); fill: var(--ink); }
+.army { transition: transform .55s ease-in-out, opacity .3s; }
+.army text { text-anchor: middle; fill: #fff; }
+.army .count { font: 600 10px var(--sans); fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
+.clash { fill: none; stroke: var(--gold); stroke-width: 2; animation: clash 1s ease-out infinite; transform-box: fill-box;
+  transform-origin: center; }
+@keyframes clash { from { transform: scale(.7); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+
+/* 控制與走勢 */
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 18px 0 6px; }
+.controls .play { background: var(--gold); border-color: var(--gold); color: #171208; font-weight: 700; min-width: 92px; }
+.controls label { margin-left: auto; font-size: 14px; color: var(--mute); display: flex; gap: 8px; align-items: center; }
+.trend-title { font-size: 13px; }
+.trend-row { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 6px; }
+.trend { position: relative; }
+.ends { position: relative; font-size: 13px; }
+.ends div { position: absolute; left: 0; white-space: nowrap; }
+.trend svg { display: block; width: 100%; height: 120px; cursor: pointer; touch-action: pan-y; }
+.trend text { font: 12px var(--sans); fill: var(--mute); }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--raise); border: 1px solid var(--line);
+  border-radius: 4px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+.tip i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; }
+input[type=range] { width: 100%; accent-color: var(--gold); margin: 4px 0 0; }
+
+/* 下半部 */
+.lower { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; margin-top: 24px; align-items: start; }
+.battle { margin-bottom: 28px; }
+.battle header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 10px; }
+.battle header span { font-size: 14px; }
+.steps { margin-left: auto; display: flex; gap: 6px; }
+.field { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.rank { min-width: 0; }
+.rank h3 { font-size: 13px; color: var(--mute); font-weight: 400; margin-bottom: 6px; }
+.squad { background: var(--paper); border: 1px solid var(--line); border-top: 3px solid var(--side); border-radius: 3px;
+  padding: 7px 9px; margin-bottom: 8px; font-size: 13px; line-height: 1.45; }
+.squad.out { opacity: .45; }
+.squad .top { display: flex; justify-content: space-between; gap: 6px; font-weight: 600; font-size: 14px; }
+.squad .gear { color: var(--mute); overflow-wrap: anywhere; }
+.bar { height: 5px; background: var(--line); border-radius: 3px; margin: 5px 0 2px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--side); border-radius: 3px; transition: width .3s; }
+.bar.morale { height: 3px; margin: 2px 0 5px; }
+.bar.morale i { background: var(--gold); }
+.west { --side: var(--west); }
+.east { --side: var(--east); }
+.sides { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 10px; }
+.unit { border-left: 3px solid var(--side); padding: 0 0 0 12px; margin-bottom: 18px; min-width: 0; }
+.unit h3 { font-size: 16px; }
+.unit p { margin: 0; font-size: 13px; color: var(--mute); }
+.unit ul { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }
+.unit li { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding: 3px 0; }
+.log { max-height: 560px; overflow-y: auto; margin-top: 10px; border-top: 1px solid var(--line); }
+.log button { display: grid; grid-template-columns: 58px 1fr; gap: 8px; width: 100%; text-align: left; border: 0;
+  border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 8px 6px; font-size: 14px; }
+.log button:hover { background: var(--paper); }
+.log button.now { background: var(--raise); }
+.log .day { color: var(--gold); }
+details { margin-top: 24px; }
+summary { cursor: pointer; color: var(--gold); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+th, td { padding: 4px 14px 4px 0; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+@media (max-width: 860px) {
+  .lower { grid-template-columns: minmax(0, 1fr); }
+  .log { max-height: 320px; }
+  .field { grid-template-columns: 1fr 1fr; }
+  .versus { gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .army, .bar i, .city circle { transition: none; } .clash { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="versus">
+    <div class="lord west"><h1 id="nameW"></h1><p id="infoW" class="num"></p></div>
+    <div class="today"><strong id="day"></strong><span id="weather" class="mute"></span></div>
+    <div class="lord east"><h1 id="nameE"></h1><p id="infoE" class="num"></p></div>
+  </div>
+  <div class="map" id="map" tabindex="0" role="group" aria-label="戰況地圖"></div>
+  <div class="controls">
+    <button class="play" id="play">播放</button>
+    <button id="prev">前一日</button>
+    <button id="next">後一日</button>
+    <button id="nextBattle">下一場會戰</button>
+    <label>速度
+      <select id="speed"><option value="0.5">慢</option><option value="1" selected>普通</option><option value="2.5">快</option><option value="6">極快</option></select>
+    </label>
+  </div>
+  <div class="mute trend-title">比分走勢（金色刻度為會戰日，點選可跳轉）</div>
+  <div class="trend-row">
+    <div class="trend" id="trend"></div><div class="ends num" id="ends"></div>
+    <input type="range" id="seek" min="0" step="1" aria-label="日期">
+  </div>
+  <div class="lower">
+    <div>
+      <section class="battle" id="battle" hidden></section>
+      <h2>兩軍陣容</h2>
+      <div class="sides"><div class="west" id="armiesW"></div><div class="east" id="armiesE"></div></div>
+    </div>
+    <section><h2>軍記</h2><div class="log" id="log"></div></section>
+  </div>
+  <details><summary>逐日數據</summary><div class="scroll"><table id="table"></table></div></details>
+</main>
+<script>
+const D = __DATA__;
+const F = D.frames, L = D.labels, C = D.map.cities;
+const $ = id => document.getElementById(id);
+const NS = 'http://www.w3.org/2000/svg';
+const SIDE = { west: '西軍', east: '東軍' };
+
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  node.append(...kids.filter(k => k !== null && k !== undefined));
+  return node;
+}
+function sv(tag, attrs, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+const kit = s => [L.weapon[s.weapon], s.armor !== 'none' && L.armor[s.armor], s.gear !== 'none' && L.gear[s.gear]].filter(Boolean).join('+');
+
+/* ---------- 播放步驟：每日一步，有會戰時展開每回合 ---------- */
+const steps = [], firstStep = [];
+F.forEach((f, i) => {
+  firstStep[i] = steps.length;
+  steps.push({ f: i, b: f.battles.length ? 0 : -1, r: 0, map: true });
+  f.battles.forEach((b, j) => b.rounds.forEach((_, r) => steps.push({ f: i, b: j, r })));
+});
+let at = 0, timer = null;
+
+/* ---------- 地圖 ---------- */
+const svg = sv('svg', { viewBox: '-70 -52 1140 392', role: 'img', 'aria-label': D.map.name });
+const nodes = {}, flags = {};
+let armyLayer, clashLayer;
+(function drawMap() {
+  const defs = sv('defs');
+  const waves = sv('pattern', { id: 'waves', width: 24, height: 12, patternUnits: 'userSpaceOnUse' });
+  for (const [x, y] of [[0, 12], [24, 12], [12, 6], [12, 18]])
+    for (const r of [4, 8, 12]) waves.append(sv('circle', { cx: x, cy: y, r, fill: 'none', stroke: '#cfa95f', 'stroke-width': .5 }));
+  defs.append(waves);
+  svg.append(defs);
+  svg.append(sv('path', { d: 'M-70-62H1070V-24C960-48 860-10 740-30S560-52 440-34 260-8 140-30-10-44-70-22Z', fill: 'url(#waves)', opacity: .3 }));
+  svg.append(sv('path', { d: 'M-70 350H1070V312C960 296 900 330 780 312S600 298 480 314 300 332 180 312 20 300-70 318Z', fill: 'url(#waves)', opacity: .3 }));
+  for (const c of Object.values(C)) {
+    const deco = sv('g', { stroke: '#cfa95f', 'stroke-opacity': .28, fill: 'none', 'stroke-width': 1.2, 'stroke-linejoin': 'round' });
+    if (c.terrain === 'mountain')
+      deco.append(sv('path', { d: `M${c.x - 62} ${c.y + 14}l20-34 12 17 16-30 26 47M${c.x + 16} ${c.y + 14}l22-36 24 36M${c.x + 38} ${c.y - 22}l-3 12M${c.x - 14} ${c.y - 33}l-3 14` }));
+    if (c.terrain === 'river')
+      for (const dy of [-10, 0, 10]) deco.append(sv('path', { d: `M${c.x - 60} ${c.y + dy}q10-7 20 0t20 0 20 0 20 0 20 0 20 0` }));
+    svg.append(deco);
+  }
+  for (const [a, b, n] of D.map.roads) {
+    svg.append(sv('line', { class: 'road', x1: C[a].x, y1: C[a].y, x2: C[b].x, y2: C[b].y }));
+    svg.append(sv('text', { class: 'length', x: (C[a].x + C[b].x) / 2, y: (C[a].y + C[b].y) / 2 + 4 }, n));
+  }
+  for (const [id, c] of Object.entries(C)) {
+    const big = c.trait === 'castle', r = big ? 15 : 10;
+    const g = sv('g', { class: 'city', transform: `translate(${c.x} ${c.y})` });
+    const tip = sv('title');
+    const wall = sv('circle', { r: r + 5, fill: 'none', stroke: '#cfa95f', 'stroke-width': 3, transform: 'rotate(-90)', pathLength: 100 });
+    const body = sv('circle', { r, stroke: '#cfa95f', 'stroke-width': 1.5 });
+    g.append(sv('circle', { r: r + 7, fill: '#131b30' }), wall, body, tip);
+    if (big) g.append(sv('text', { y: 6, 'font-size': 16, 'font-weight': 700 }, '城'));
+    g.append(sv('text', { y: r + 24, 'font-size': 16, 'font-weight': 700 }, c.name));
+    svg.append(g);
+    nodes[id] = { wall, body, tip };
+  }
+  clashLayer = sv('g'); armyLayer = sv('g');
+  svg.append(clashLayer, armyLayer);
+  $('map').append(svg);
+})();
+
+function flagFor(a) {
+  if (flags[a.id]) return flags[a.id];
+  const g = sv('g', { class: 'army' }), color = a.side === 'west' ? '#e5533c' : '#36a0d6';
+  const tip = sv('title'), count = sv('text', { class: 'count', y: -33 });
+  g.append(sv('path', { d: 'M-8 0V-29', stroke: '#ece6d6', 'stroke-width': 1.5 }),
+    sv('path', { d: 'M-8-29H8V-5L0-8-8-5Z', fill: color, stroke: '#131b30', 'stroke-width': .8 }),
+    sv('text', { y: -14, 'font-size': 11, 'font-weight': 700 }, a.name[0]), count, tip);
+  g.style.opacity = 0;
+  armyLayer.append(g);
+  return flags[a.id] = { g, tip, count };
+}
+function placeArmies(frame) {
+  const slots = {}, seen = new Set();
+  for (const a of frame.armies) {
+    let x, y;
+    if (a.city) {
+      const key = a.city + a.side, i = slots[key] = (slots[key] ?? -1) + 1, c = C[a.city];
+      x = c.x + (a.side === 'west' ? -1 : 1) * (14 + i * 24);
+      y = c.y - (c.trait === 'castle' ? 20 : 15);
+    } else {
+      const p = C[a.road.from], q = C[a.road.to], t = a.road.done / a.road.length;
+      const key = [a.road.from, a.road.to].sort().join() + Math.round(t * 10) + a.side, i = slots[key] = (slots[key] ?? -1) + 1;
+      x = p.x + (q.x - p.x) * t + (a.side === 'west' ? -1 : 1) * (6 + i * 20);
+      y = p.y + (q.y - p.y) * t;
+    }
+    const f = flagFor(a);
+    seen.add(a.id);
+    f.g.style.transform = `translate(${x}px, ${y}px)`;
+    f.g.style.opacity = a.retreating ? .5 : 1;
+    f.count.textContent = a.soldiers;
+    f.tip.textContent = `${SIDE[a.side]} ${a.name}(${a.id})${a.soldiers} 人|${L.formation[a.formation]}|戰力 ${a.power}`;
+  }
+  for (const id in flags) if (!seen.has(id)) flags[id].g.style.opacity = 0;
+}
+
+/* ---------- 比分走勢 ---------- */
+const W = 1000, H = 120, PAD = { l: 8, r: 8, t: 12, b: 22 };
+const top_ = Math.max(1, ...F.flatMap(f => [f.score.west, f.score.east])) * 1.05;
+const low = Math.min(...F.flatMap(f => [f.score.west, f.score.east])) * .9;
+const px = i => PAD.l + (W - PAD.l - PAD.r) * i / Math.max(1, F.length - 1);
+const py = v => PAD.t + (H - PAD.t - PAD.b) * (1 - (v - low) / (top_ - low));
+const trend = sv('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': '比分走勢' });
+let head;
+const tip = el('div', { class: 'tip', hidden: '' });
+(function drawTrend() {
+  trend.append(sv('line', { x1: PAD.l, x2: W - PAD.r, y1: H - PAD.b, y2: H - PAD.b, stroke: '#2d3856', 'vector-effect': 'non-scaling-stroke' }));
+  F.forEach((f, i) => { if (f.battles.length) trend.append(sv('line', { x1: px(i), x2: px(i), y1: H - PAD.b, y2: H - PAD.b + 7, stroke: '#cfa95f', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' })); });
+  head = sv('line', { y1: PAD.t, y2: H - PAD.b, stroke: '#ece6d6', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' });
+  trend.append(head);
+  for (const [side, color] of [['west', '#e5533c'], ['east', '#36a0d6']])
+    trend.append(sv('path', { d: F.map((f, i) => `${i ? 'L' : 'M'}${px(i).toFixed(1)} ${py(f.score[side]).toFixed(1)}`).join(''), fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' }));
+  $('trend').append(trend, tip);
+  // 端點標籤用 HTML，避免隨 SVG 拉伸變形
+  const last = F[F.length - 1].score, gap = Math.abs(py(last.west) - py(last.east));
+  for (const side of ['west', 'east']) {
+    const shift = gap < 20 ? (20 - gap) / 2 * (last[side] >= last[side === 'west' ? 'east' : 'west'] && !(last.west === last.east && side === 'east') ? -1 : 1) : 0;
+    const tag = el('div', {}, `${SIDE[side]} ${last[side]}`);
+    tag.style.top = `${py(last[side]) + shift - 10}px`;
+    $('ends').append(tag);
+  }
+  const locate = e => {
+    const box = trend.getBoundingClientRect(), x = (e.clientX - box.left) / box.width * W;
+    return Math.max(0, Math.min(F.length - 1, Math.round((x - PAD.l) / (W - PAD.l - PAD.r) * (F.length - 1))));
+  };
+  trend.addEventListener('pointermove', e => {
+    const i = locate(e), box = trend.getBoundingClientRect(), left = px(i) / W * box.width;
+    tip.hidden = false;
+    tip.replaceChildren(el('div', { class: 'mute' }, dayName(i)), ...['west', 'east'].map(side => {
+      const key = el('i'); key.style.background = `var(--${side})`;
+      return el('div', {}, key, el('b', { class: 'num' }, String(F[i].score[side])), ` ${SIDE[side]}`);
+    }));
+    tip.style.left = `${left > box.width * .6 ? left - tip.offsetWidth - 10 : left + 10}px`;
+  });
+  trend.addEventListener('pointerleave', () => tip.hidden = true);
+  trend.addEventListener('click', e => { stop(); show(firstStep[locate(e)]); });
+})();
+function dayName(i) { return F[i].day ? `第 ${F[i].day} 天` : '開局'; }
+
+/* ---------- 軍記與數據表 ---------- */
+const entries = [];
+F.forEach((f, i) => f.events.forEach(e => {
+  const b = el('button', { type: 'button' }, el('span', { class: 'day num' }, dayName(i)), el('span', {}, e.text));
+  b.onclick = () => { stop(); show(firstStep[i]); };
+  entries.push({ i, b });
+  $('log').append(b);
+}));
+const total = (f, side) => f.armies.filter(a => a.side === side).reduce((n, a) => n + a.soldiers, 0);
+const held = (f, side) => Object.values(f.owners).filter(o => o === side).length;
+$('table').append(el('tr', {}, ...['日', '西軍分數', '東軍分數', '西軍兵力', '東軍兵力', '西軍城數', '東軍城數', '西軍資金', '東軍資金'].map(t => el('th', { scope: 'col' }, t))),
+  ...F.map(f => el('tr', { class: 'num' }, ...[f.day, f.score.west, f.score.east, total(f, 'west'), total(f, 'east'), held(f, 'west'), held(f, 'east'), f.gold.west, f.gold.east].map(v => el('td', {}, String(v))))));
+
+/* ---------- 會戰 ---------- */
+function drawBattle(step) {
+  const box = $('battle'), battle = step.b >= 0 && F[step.f].battles[step.b];
+  box.hidden = !battle;
+  if (!battle) return;
+  const info = {}, sideOf = {};
+  for (const side of ['west', 'east']) for (const s of battle.roster[side]) { info[s.id] = s; sideOf[s.id] = side; }
+  const last = battle.rounds.length - 1, round = battle.rounds[step.r], start = battle.rounds[0];
+  const go = r => { stop(); show(steps.findIndex(s => s.f === step.f && s.b === step.b && s.r === r && !s.map)); };
+  const back = el('button', { type: 'button' }, '上一回合'), fwd = el('button', { type: 'button' }, '下一回合');
+  back.disabled = step.r === 0; fwd.disabled = step.r === last;
+  back.onclick = () => go(step.r - 1); fwd.onclick = () => go(step.r + 1);
+  const heading = el('header', {}, el('h2', {}, `${C[battle.city].name}之戰`),
+    el('span', { class: 'num' }, step.r ? `第 ${step.r} / ${last} 回合` : `布陣（共 ${last} 回合）`),
+    step.r === last ? el('span', { class: 'mute' }, battle.text.split(/[:\uff1a]/)[1] || '') : null,
+    el('div', { class: 'steps' }, back, fwd));
+  if (F[step.f].battles.length > 1) {
+    const pick = el('select', { 'aria-label': '選擇會戰' }, ...F[step.f].battles.map((b, j) => el('option', j === step.b ? { value: j, selected: '' } : { value: j }, C[b.city].name)));
+    pick.onchange = () => { stop(); show(steps.findIndex(s => s.f === step.f && s.b === +pick.value && !s.map)); };
+    heading.insertBefore(pick, heading.children[1]);
+  }
+  const field = el('div', { class: 'field' });
+  for (const [side, row, name] of [['west', 'rear', '西軍後排'], ['west', 'front', '西軍前排'], ['east', 'front', '東軍前排'], ['east', 'rear', '東軍後排']]) {
+    const column = el('div', { class: `rank ${side}` }, el('h3', {}, name));
+    round.forEach(([id, soldiers, morale, where, status, act, target, killed], k) => {
+      if (sideOf[id] !== side || where !== row) return;
+      const s = info[id], full = start[k][1] || 1;
+      const bar = el('i'), mood = el('i');
+      bar.style.width = `${Math.min(100, soldiers / full * 100)}%`; mood.style.width = `${Math.min(100, morale)}%`;
+      let note = '待命';
+      if (status !== 'active') note = status === 'routed' ? '潰逃' : '已撤退';
+      else if (step.r) note = L.action[act] + (target ? ` ${L.unit[info[target].unit]} ${target}` : '');
+      column.append(el('div', { class: 'squad' + (status === 'active' ? '' : ' out') },
+        el('div', { class: 'top' }, el('span', {}, L.unit[s.unit]), el('span', { class: 'num' }, String(soldiers))),
+        el('div', { class: 'gear' }, `${id} ${kit(s)}`),
+        el('div', { class: 'bar' }, bar), el('div', { class: 'bar morale' }, mood),
+        el('div', { class: 'num' }, note), el('div', { class: 'num mute' }, `殺傷 ${killed} 士氣 ${morale}`)));
+    });
+    field.append(column);
+  }
+  box.replaceChildren(heading, field);
+}
+
+/* ---------- 更新畫面 ---------- */
+function show(n) {
+  at = Math.max(0, Math.min(steps.length - 1, n));
+  const step = steps[at], f = F[step.f];
+  $('day').textContent = dayName(step.f);
+  $('weather').textContent = L.weather[f.weather];
+  for (const [side, k] of [['west', 'W'], ['east', 'E']])
+    $('info' + k).replaceChildren('分數 ', el('b', {}, String(f.score[side])), ' 城 ', el('b', {}, String(held(f, side))), ' 兵 ', el('b', {}, String(total(f, side))), ' 金 ', el('b', {}, String(f.gold[side])));
+  for (const [id, n] of Object.entries(nodes)) {
+    const owner = f.owners[id], c = C[id];
+    n.body.setAttribute('fill', owner === 'west' ? '#e5533c' : owner === 'east' ? '#36a0d6' : '#131b30');
+    n.wall.setAttribute('stroke-dasharray', `${Math.max(.01, f.defense[id] / c.defense * 100)} 200`);
+    n.tip.textContent = `${c.name}(${owner ? SIDE[owner] : '中立'})城防 ${f.defense[id]}/${c.defense}|收入 ${c.income}|${L.terrain[c.terrain]}`;
+  }
+  placeArmies(f);
+  clashLayer.replaceChildren(...f.battles.map(b => sv('circle', { class: 'clash', cx: C[b.city].x, cy: C[b.city].y, r: 26 })));
+  head.setAttribute('x1', px(step.f)); head.setAttribute('x2', px(step.f));
+  $('seek').value = step.f;
+  $('seek').setAttribute('aria-valuetext', dayName(step.f));
+  drawBattle(step);
+  for (const [side, k] of [['west', 'W'], ['east', 'E']]) {
+    const cards = f.armies.filter(a => a.side === side).map(a => el('div', { class: 'unit' },
+      el('h3', {}, a.name), el('p', {}, `${a.id}|${L.formation[a.formation]}|${a.city ? C[a.city].name : `${C[a.road.from].name}→${C[a.road.to].name}${a.retreating ? '（敗退）' : ''}`}|糧 ${a.food} 天`),
+      el('ul', {}, ...a.squads.map(([, unit, weapon, armor, gear, soldiers]) => el('li', {},
+        el('span', {}, `${L.unit[unit]} `, el('span', { class: 'mute' }, kit({ weapon, armor, gear }))), el('span', { class: 'num' }, String(soldiers)))))));
+    $('armies' + k).replaceChildren(...(cards.length ? cards : [el('p', { class: 'mute' }, `${SIDE[side]}沒有部隊`)]));
+  }
+  let first = null;
+  for (const e of entries) { const now = e.i === step.f; e.b.classList.toggle('now', now); if (now && !first) first = e.b; }
+  if (first) $('log').scrollTop = first.offsetTop - $('log').offsetTop - 60;
+}
+function stop() { clearTimeout(timer); timer = null; $('play').textContent = '播放'; }
+function tick() {
+  if (at >= steps.length - 1) return stop();
+  show(at + 1);
+  timer = setTimeout(tick, (steps[at].map ? 800 : 450) / $('speed').value);
+}
+$('play').onclick = () => {
+  if (timer) return stop();
+  if (at >= steps.length - 1) show(0);
+  $('play').textContent = '暫停';
+  timer = setTimeout(tick, 150);
+};
+const byDay = d => { stop(); show(firstStep[Math.max(0, Math.min(F.length - 1, d))]); };
+$('prev').onclick = () => byDay(steps[at].f - 1);
+$('next').onclick = () => byDay(steps[at].f + 1);
+$('nextBattle').onclick = () => { const i = F.findIndex((f, k) => k > steps[at].f && f.battles.length); if (i > 0) byDay(i); };
+$('seek').max = F.length - 1;
+$('seek').oninput = e => byDay(+e.target.value);
+document.title = `${D.players.west.name} 對 ${D.players.east.name}`;
+$('nameW').textContent = D.players.west.name;
+$('nameE').textContent = D.players.east.name;
+show(0);
+</script>
+</body>
+</html>
