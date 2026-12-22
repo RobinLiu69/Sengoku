@@ -2,9 +2,11 @@
 
 四個函式：
     build(info)     開局編成部隊（必要）
-    command(state)  每天下達行軍、徵募等指令（必要）
-    engage(state)   與敵軍同城時，決定要不要開戰（可省略）
+    command(state)  每天下達行軍、徵兵等指令（必要）
+    engage(state)   與他國部隊同城時，決定要不要開戰（可省略）
     battle(state)   會戰中每回合指揮各小隊（可省略）
+
+這份範例寫得中規中矩，刻意留了幾個弱點；README「教學」一章示範怎麼看戰報把它們找出來。
 
 自我檢查：在本檔所在資料夾執行 `python my_strategy.py`（需要同資料夾的 sample_input.json）。
 """
@@ -12,133 +14,124 @@
 NAME = "範例家"          # 大名（顯示名稱，最多 16 字）
 AUTHOR = "玩家名稱"      # 玩家名稱
 
-# 全域變數在同一場比賽中會一直保留，可以用來記憶資訊
-memory = {"max_soldiers": {}}
+# 常用裝備。每人費用 = 兵種 + 武器 + 鎧甲 + 配件
+SPEAR = {"unit": "ashigaru", "weapon": "yari", "armor": "domaru", "gear": "nobori", "row": "front"}     # 11 金
+BOW = {"unit": "archer", "weapon": "yumi", "armor": "none", "gear": "none", "row": "rear"}              # 11 金
+LADDER = {"unit": "ashigaru", "weapon": "yari", "armor": "haraate", "gear": "hashigo", "row": "front"}  # 11 金，攻城快
+
+SAVE_UP = 3000           # 存到這麼多錢才組建新軍
+ATTACK_RATIO = 0.9       # 我方戰力 ÷ 敵方戰力達到多少才主動開戰
 
 
-# ------------------------------------------------------------------ 1. 編成
+def men(kit, soldiers):
+    """某套裝備配上人數，就是一支小隊。"""
+    return dict(kit, soldiers=int(soldiers))
+
+
+# ------------------------------------------------------------------ 1. 開局編成
 def build(info):
-    """6000 金：一支主力決戰、一支騎馬隊搶城、一支工兵隊拆城。"""
+    """一支主力負責會戰，兩支輕裝先遣隊分頭收中立城。"""
     return {"armies": [
-        {"name": "本隊", "formation": "gyorin", "squads": [
-            {"unit": "samurai", "weapon": "naginata", "armor": "domaru", "gear": "nobori",
-             "soldiers": 70, "row": "front"},
-            {"unit": "ashigaru", "weapon": "yari", "armor": "domaru", "gear": "none",
-             "soldiers": 100, "row": "front"},
-            {"unit": "archer", "weapon": "yumi", "armor": "haraate", "gear": "none",
-             "soldiers": 100, "row": "rear"},
-        ]},
-        {"name": "騎馬隊", "formation": "hoshi", "squads": [
-            {"unit": "cavalry", "weapon": "bajo_yari", "armor": "domaru", "gear": "none",
-             "soldiers": 50, "row": "front"},
-        ]},
-        {"name": "工兵隊", "formation": "choda", "squads": [
-            {"unit": "engineer", "weapon": "yari", "armor": "haraate", "gear": "hyoro",
-             "soldiers": 100, "row": "front"},
-        ]},
+        {"name": "本隊", "formation": "gyorin", "squads": [men(SPEAR, 240), men(BOW, 160)]},
+        {"name": "先遣一", "formation": "gyorin", "squads": [men(LADDER, 150)]},
+        {"name": "先遣二", "formation": "gyorin", "squads": [men(LADDER, 150)]},
     ]}
 
 
 # ------------------------------------------------------------------ 2. 每日指令
-def command(state):
-    orders = []
-    cities, distance = state["cities"], state["distance"]
-    home = state["me"]["capital"]
-    gold = state["me"]["gold"]
-    claimed = set()                       # 避免兩支部隊搶同一座城
-
-    # 敵軍逼近本城（路程 7 以內）時，全軍回防
-    threat = sum(a["power"] for a in state["enemy_armies"] if distance[where(a)][home] <= 7)
-
-    for army in state["my_armies"]:
-        if army["retreating"]:            # 敗退中無法指揮
-            continue
-        here = army["city"]
-
-        # 停在自己的城裡就先補員
-        if here and cities[here]["owner"] == "me":
-            room = cities[here]["recruit_left"]
-            for squad in army["squads"]:
-                need = min(100 - squad["soldiers"], room, int(gold // 25))
-                if need >= 10:
-                    orders.append({"type": "reinforce", "squad": squad["id"], "soldiers": need})
-                    gold -= need * 25     # 粗估單價，避免超支
-                    room -= need
-
-        if threat > 0:
-            target = home
-        elif army["food"] <= 3:           # 快斷糧：回最近的我方城池
-            mine = [c for c in cities if cities[c]["owner"] == "me"]
-            target = min(mine, key=lambda c: distance[where(army)][c]) if mine else home
-        elif here and cities[here]["owner"] != "me":
-            target = here                 # 正在攻城，留下來打完
-        else:
-            target = pick_target(state, army, claimed)
-        claimed.add(target)
-        orders.append({"type": "move", "army": army["id"], "to": target})
-
-    # 錢夠多就在本城組建新部隊
-    if gold >= 1200 and len(state["my_armies"]) < 5 and cities[home]["recruit_left"] >= 100:
-        orders.append({"type": "raise", "city": home, "name": "援軍", "formation": "gyorin", "squads": [
-            {"unit": "ashigaru", "weapon": "yari", "armor": "domaru", "gear": "nobori",
-             "soldiers": 100, "row": "front"}]})
-    return orders
-
-
 def where(army):
     """部隊所在城池；在道路上時回傳前方的城池。"""
     return army["city"] or army["road"]["to"]
 
 
-def pick_target(state, army, claimed):
-    """挑選最近、且守軍打得贏的非我方城池。"""
+def command(state):
+    orders = []
     cities, distance = state["cities"], state["distance"]
+    gold = state["me"]["gold"]
+    mine = [c for c in cities if cities[c]["owner"] == "me"]
 
-    def guard_power(city_id):
-        return sum(a["power"] for a in state["enemy_armies"] if where(a) == city_id)
+    # 每座城裡（或正往那裡走）的他國戰力
+    guard = {}
+    for army in state["enemy_armies"]:
+        guard[where(army)] = guard.get(where(army), 0) + army["power"]
 
-    options = [c for c in cities.values()
-               if c["owner"] != "me" and c["id"] not in claimed and guard_power(c["id"]) < army["power"]]
-    if not options:
-        return where(army)
-    return min(options, key=lambda c: distance[where(army)][c["id"]] + c["defense"] / 30)["id"]
+    # 與我方接壤的非我方城池，就是可以進攻的目標
+    border = {n for c in mine for n in cities[c]["neighbors"] if cities[n]["owner"] != "me"}
+    claimed = {}                                    # 每個目標已經派了幾支部隊
+
+    for army in state["my_armies"]:
+        if army["retreating"]:                      # 敗退中無法指揮
+            continue
+        here, spot, power = army["city"], where(army), army["power"]
+        at_home = here in mine
+
+        # 停在自己的城裡就先補員（錢或徵兵上限不夠時，主程式會自動減少人數）
+        if at_home and not guard.get(here) and gold >= 500:
+            for squad in army["squads"]:
+                amount = min(cities[here]["recruit_left"] // len(army["squads"]), int(gold / 2 / squad["price"]))
+                if amount >= 10:
+                    orders.append({"type": "reinforce", "squad": squad["id"], "soldiers": amount})
+                    gold -= amount * squad["price"]
+
+        def value(city):
+            """目標的吸引力：收入高、距離近、城防低、還沒有人去。"""
+            days = distance[spot][city] / army["speed"] + cities[city]["defense"] / max(1, army["siege"])
+            return cities[city]["income"] / (2 + days) / (1 + claimed.get(city, 0))
+
+        invaded = [c for c in mine if 0 < guard.get(c, 0) < power and distance[spot][c] <= 10]
+        targets = [c for c in border if guard.get(c, 0) < power]
+        if army["food"] <= 3 and not at_home and mine:
+            goal = min(mine, key=lambda c: distance[spot][c])           # 快斷糧，回最近的我方城池
+        elif here and not at_home and guard.get(here, 0) < power:
+            goal = here                                                 # 正在攻城，留下來打完
+        elif invaded:
+            goal = min(invaded, key=lambda c: distance[spot][c])        # 附近的城被打，趕去救
+        elif targets:
+            goal = max(sorted(targets), key=value)
+        else:
+            goal = spot
+        claimed[goal] = claimed.get(goal, 0) + 1
+        orders.append({"type": "move", "army": army["id"], "to": goal})
+
+    # 錢存夠了，就在最靠近前線的城組建新軍
+    if gold >= SAVE_UP and mine:
+        camps = [c for c in mine if cities[c]["recruit_left"] >= 100 and not guard.get(c)]
+        if camps:
+            camp = min(camps, key=lambda c: min((distance[c][b] for b in border), default=0))
+            size = min(cities[camp]["recruit_left"], gold // 11)
+            orders.append({"type": "raise", "city": camp, "name": "援軍", "formation": "gyorin",
+                           "squads": [men(SPEAR, size * 0.6), men(BOW, size * 0.4)]})
+    return orders
 
 
 # ------------------------------------------------------------------ 3. 遭遇：要不要開戰？
 def engage(state):
-    ratio = state["my_power"] / max(1, state["enemy_power"])
-    if state["city"]["is_capital"]:
-        return "attack"                   # 本城決戰，沒有退路
-    if ratio >= 0.9:
-        return "attack"
-    return "hold" if ratio >= 0.6 else "avoid"
+    """對城內每個國家分別表態。"""
+    answer = {}
+    for rival, power in state["powers"].items():
+        ratio = state["my_power"] / max(1, power)
+        if ratio >= ATTACK_RATIO:
+            answer[rival] = "attack"
+        elif state["defending"] or ratio >= 0.6:
+            answer[rival] = "hold"
+        else:
+            answer[rival] = "avoid"
+    return answer
 
 
 # ------------------------------------------------------------------ 4. 會戰指揮
 def battle(state):
+    """只在兩種情況插手，其餘交給預設戰術。"""
+    # 第 3 回合起戰力不到敵方四成：全軍撤退保留兵力
+    if state["round"] >= 3 and state["my_power"] < state["enemy_power"] * 0.4:
+        return {"all": "retreat"}
+    # 敵方有騎馬隊時，長柄兵前兩回合堅守，讓對方的突擊撞上槍陣
     orders = {}
-    # 戰力只剩敵軍 35% 以下：全軍撤退保留兵力
-    if state["round"] >= 3 and state["my_power"] < state["enemy_power"] * 0.35:
-        return {"all": {"do": "retreat"}}
-
-    aimed = {}                                             # 每個目標已被幾支小隊鎖定
-    enemies = {e["id"]: e for e in state["enemy_squads"]}
-    for squad in state["my_squads"]:
-        if squad["mounted"] and not squad["charged"]:
-            soft = [e for e in enemies.values() if e["weapon_class"] != "polearm" and e["row"] == "front"]
-            if soft:                                       # 騎馬隊只突擊非長柄的前排
-                weakest = min(soft, key=lambda e: e["soldiers"])
-                orders[squad["id"]] = {"do": "charge", "target": weakest["id"]}
-        elif squad["targets"] and not squad["mounted"]:
-            # 分散火力：集火第 2 支只剩 80%、第 3 支起 60%
-            def worth(target):
-                return squad["targets"][target] * (1.0, 0.8, 0.6)[min(2, aimed.get(target, 0))]
-            best = max(squad["targets"], key=worth)
-            aimed[best] = aimed.get(best, 0) + 1
-            # 近戰兵的第一次突擊傷害較高，但別撞上長柄
-            charge = not squad["ranged"] and not squad["charged"] and enemies[best]["weapon_class"] != "polearm"
-            orders[squad["id"]] = {"do": "charge" if charge else "attack", "target": best}
-    return orders                                          # 沒下令的小隊會使用預設戰術
+    if state["round"] <= 2 and any(e["mounted"] for e in state["enemy_squads"]):
+        for squad in state["my_squads"]:
+            if squad["weapon_class"] == "polearm" and squad["row"] == "front":
+                orders[squad["id"]] = "guard"
+    return orders
 
 
 # ------------------------------------------------------------------ 自我檢查（比賽時不會執行）

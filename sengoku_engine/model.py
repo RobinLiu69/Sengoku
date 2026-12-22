@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import math
 
-from .catalog import (ARMORS, EFFECTS, FORMATIONS, GEARS, MELEE_CLASSES, RULES, TERRAIN, UNITS,
-                      WEAPON_CLASSES, WEAPONS)
+from .catalog import ARMORS, EFFECTS, FORMATIONS, GEARS, MELEE_CLASSES, RULES, UNITS, WEAPON_CLASSES, WEAPONS
 from .worldmap import TRAITS
 
 SLOTS = {"unit": UNITS, "weapon": WEAPONS, "armor": ARMORS, "gear": GEARS}
@@ -118,6 +117,16 @@ class Squad:
         self.reload = self.w["reload"]
         self.price = unit_price(self.unit, self.weapon, self.armor, self.gear)
 
+    @property
+    def loadout(self):
+        return self.unit, self.weapon, self.armor, self.gear, self.row
+
+    def absorb(self, soldiers, morale):
+        """併入同裝備的士兵，士氣取人數加權平均。"""
+        total = self.soldiers + soldiers
+        self.morale = (self.morale * self.soldiers + morale * soldiers) / total
+        self.soldiers = total
+
     def mul(self, name):
         return self.fx.get(name, 1.0)
 
@@ -149,14 +158,14 @@ class Squad:
             "soldiers": self.soldiers, "row": self.row,
             "morale": round(self.morale, 1), "max_morale": self.max_morale,
             "mounted": self.mounted, "ranged": not self.melee, "weapon_class": self.w["class"],
-            "power": round(self.power, 1),
+            "price": self.price, "power": round(self.power, 1),
         }
 
 
 class Army:
     def __init__(self, aid, side, name, formation, city):
         self.id = aid
-        self.side = side
+        self.side = side            # 所屬國家 id
         self.name = name
         self.formation = formation
         self.city = city            # 所在城池；在道路上時為 None
@@ -168,12 +177,32 @@ class Army:
         self.next_squad = 1
         self.food = RULES["base_food"]
 
-    def add(self, spec, soldiers=None):
+    def add(self, spec):
+        """加入新兵；部隊裡已有相同裝備與前後排的小隊時直接合併。"""
+        key = (spec["unit"], spec["weapon"], spec["armor"], spec["gear"], spec["row"])
+        for squad in self.squads:
+            if squad.loadout == key:
+                squad.absorb(spec["soldiers"], squad.max_morale)
+                return squad
+        if len(self.squads) >= RULES["max_squads"]:
+            raise RuleError(f"{self.id} 已有 {RULES['max_squads']} 支小隊")
         squad = Squad(f"{self.id}-{self.next_squad}", spec["unit"], spec["weapon"], spec["armor"],
-                      spec["gear"], soldiers or spec["soldiers"], spec["row"])
+                      spec["gear"], spec["soldiers"], spec["row"])
         self.next_squad += 1
         self.squads.append(squad)
         return squad
+
+    def take_in(self, squad):
+        """接收從其他部隊改編過來的小隊。"""
+        for own in self.squads:
+            if own.loadout == squad.loadout:
+                own.absorb(squad.soldiers, squad.morale)
+                return
+        if len(self.squads) >= RULES["max_squads"]:
+            raise RuleError(f"{self.id} 已有 {RULES['max_squads']} 支小隊")
+        squad.id = f"{self.id}-{self.next_squad}"
+        self.next_squad += 1
+        self.squads.append(squad)
 
     @property
     def soldiers(self):
@@ -200,7 +229,7 @@ class Army:
 
     @property
     def max_food(self):
-        return RULES["base_food"] + self.best("army_food", 0, max)
+        return RULES["base_food"] + int(self.aura("army_food", 0) + 1e-9)
 
     @property
     def stealth(self):
@@ -209,6 +238,16 @@ class Army:
     def best(self, effect, default, pick):
         """部隊層級（不疊加）的效果取最佳值。"""
         return pick([default] + [s.fx[effect] for s in self.squads if effect in s.fx])
+
+    def aura(self, effect, neutral):
+        """「全部隊」效果：不疊加，且攜帶者達到一定比例才有全額，避免只帶幾個人就讓大軍受惠。"""
+        carriers = sorted(((abs(s.fx[effect] - neutral), s.soldiers) for s in self.squads if effect in s.fx),
+                          reverse=True)
+        total, count, best = max(1, self.soldiers), 0, 0.0
+        for gain, soldiers in carriers:
+            count += soldiers
+            best = max(best, gain * min(1.0, count / total / RULES["aura_share"]))
+        return neutral - best if EFFECTS[effect][0] == "army_min" else neutral + best
 
     def view(self):
         return {
@@ -223,33 +262,55 @@ class Army:
 
 
 class City:
-    def __init__(self, cid, data, owner):
+    def __init__(self, cid, data):
         self.id = cid
         self.name = data["name"]
+        self.region = data["region"]
         self.x, self.y = data["x"], data["y"]
         self.income = data["income"]
         self.max_defense = data["defense"]
-        self.defense = float(data["defense"])
         self.recruit = data["recruit"]
-        self.recruit_left = data["recruit"]
         self.terrain = data["terrain"]
         self.trait = data["trait"]
-        self.owner = owner          # "west" / "east" / None
+        self.owner = None           # 國家 id；None 為中立
         self.neighbors = {}
+        self.reset()
+
+    def reset(self):
+        self.defense = float(self.max_defense)
+        self.recruit_left = self.recruit
+
+    def make_home(self, owner):
+        """成為某國居城：收入、城防與徵兵上限提高到至少居城水準，之後易主也不會改變。"""
+        home = RULES["home"]
+        self.income = max(self.income, home["income"])
+        self.max_defense = max(self.max_defense, home["defense"])
+        self.recruit = max(self.recruit, home["recruit"])
+        self.owner = owner
+        self.reset()
 
 
 class Faction:
-    def __init__(self, side, name, author, capital):
-        self.side = side
+    def __init__(self, fid, name, author, home):
+        self.id = fid
         self.name = name
         self.author = author
-        self.capital = capital
+        self.home = home
         self.gold = RULES["start_gold"]
         self.armies = []
         self.next_army = 1
-        self.kill_value = 0.0
+        self.alive = True
+        self.fallen_day = None
+        self.fallen_by = None
+        self.rank = None
         self.errors = []            # 上一天被拒絕的指令，會回報給玩家
-        self.events = []            # 上一天與該玩家有關的事件
+        self.events = []            # 上一天看得到的事件
+        self.stats = {"raised": 0, "lost": 0, "killed": 0, "spent": 0, "wins": 0, "losses": 0, "draws": 0,
+                      "starved": 0, "deserted": 0, "taken": 0, "fallen": 0}
+
+    @property
+    def soldiers(self):
+        return sum(a.soldiers for a in self.armies)
 
     def army(self, aid):
         for army in self.armies:
@@ -265,9 +326,9 @@ class Faction:
         raise RuleError(f"找不到我方小隊 {short(sid)}")
 
     def new_army(self, name, formation, city):
-        prefix = "W" if self.side == "west" else "E"
-        aid = f"{prefix}{self.next_army}"
-        army = Army(aid, self.side, as_text(name, f"第{self.next_army}隊", 12), formation, city)
+        if len(self.armies) >= RULES["max_armies"]:
+            raise RuleError(f"部隊數已達上限 {RULES['max_armies']}，請先用 merge 合併")
+        army = Army(f"{self.id}-{self.next_army}", self.id, as_text(name, f"第{self.next_army}隊", 12), formation, city)
         self.next_army += 1
         self.armies.append(army)
         return army
@@ -285,9 +346,9 @@ def parse_squad(data):
         "gear": lookup(GEARS, data.get("gear") or "none", "配件 gear"),
     }
     check_loadout(**spec)
-    spec["soldiers"] = as_int(data.get("soldiers", RULES["squad_max"]), "人數 soldiers")
-    if not RULES["squad_min"] <= spec["soldiers"] <= RULES["squad_max"]:
-        raise RuleError(f"小隊人數必須介於 {RULES['squad_min']}~{RULES['squad_max']}，收到 {spec['soldiers']}")
+    spec["soldiers"] = as_int(data.get("soldiers", 100), "人數 soldiers")
+    if spec["soldiers"] < RULES["squad_min"]:
+        raise RuleError(f"小隊至少要 {RULES['squad_min']} 人，收到 {spec['soldiers']}")
     row = data.get("row") or "front"
     if row not in ROWS:
         raise RuleError(f"row 必須是 front 或 rear，收到 {short(row)}")
@@ -296,7 +357,7 @@ def parse_squad(data):
 
 
 def parse_army(data):
-    """解析一支部隊，回傳 （名稱, 陣形, 小隊規格, 警告）。單一小隊不合法時只剔除該小隊。"""
+    """解析一支部隊，回傳（名稱, 陣形, 小隊規格, 警告）。單一小隊不合法時只剔除該小隊。"""
     if not isinstance(data, dict):
         raise RuleError(f"部隊必須是 dict，收到 {short(data)}")
     warnings = []
@@ -310,7 +371,7 @@ def parse_army(data):
     if not isinstance(squads, list) or not squads:
         raise RuleError("部隊的 squads 必須是非空的 list")
     if len(squads) > RULES["max_squads"]:
-        warnings.append(f"每支部隊最多 {RULES['max_squads']} 小隊，多出的已忽略")
+        warnings.append(f"每支部隊最多 {RULES['max_squads']} 支小隊，多出的已忽略")
     specs = []
     for index, item in enumerate(squads[:RULES["max_squads"]], 1):
         try:
@@ -320,12 +381,37 @@ def parse_army(data):
     return data.get("name"), formation, specs, warnings
 
 
+def afford(faction, specs, trait=None, room=None):
+    """依序付款，資金或徵兵上限不夠時減員；減到不足最少人數的小隊剔除。回傳（買到的規格, 警告）。"""
+    bought, notes = [], []
+    for spec in specs:
+        name = UNITS[spec["unit"]]["name"]
+        price = unit_price(spec["unit"], spec["weapon"], spec["armor"], spec["gear"], trait)
+        soldiers = min(spec["soldiers"], int(faction.gold / price + 1e-9))
+        why = "資金"
+        if room is not None and room < soldiers:
+            soldiers, why = room, "徵兵上限"
+        if soldiers < RULES["squad_min"]:
+            notes.append(f"{why}不足，未徵得{name} {spec['soldiers']} 人")
+            continue
+        if soldiers < spec["soldiers"]:
+            notes.append(f"{why}不足，{name}由 {spec['soldiers']} 人減為 {soldiers} 人")
+        cost = min(faction.gold, total_price(price, soldiers))
+        faction.gold -= cost
+        faction.stats["spent"] += cost
+        faction.stats["raised"] += soldiers
+        if room is not None:
+            room -= soldiers
+        bought.append(dict(spec, soldiers=soldiers))
+    return bought, notes
+
+
 def muster(faction, build):
-    """依玩家 build() 的結果建立開局部隊，回傳警告清單。買不起的小隊會減員或剔除。"""
-    warnings = []
+    """依玩家 build() 的結果建立開局部隊，回傳警告清單。"""
     armies = build.get("armies") if isinstance(build, dict) else build
     if not isinstance(armies, list):
         return ["build() 必須回傳 {\"armies\": [...]}，本場以零部隊開局"]
+    warnings = []
     if len(armies) > RULES["max_armies"]:
         warnings.append(f"最多 {RULES['max_armies']} 支部隊，多出的已忽略")
     for index, data in enumerate(armies[:RULES["max_armies"]], 1):
@@ -334,25 +420,11 @@ def muster(faction, build):
         except RuleError as err:
             warnings.append(f"第 {index} 支部隊無效：{err}")
             continue
-        warnings.extend(f"第 {index} 支部隊：{note}" for note in notes)
-        affordable = []
-        for spec in specs:
-            price = unit_price(spec["unit"], spec["weapon"], spec["armor"], spec["gear"])
-            soldiers = min(spec["soldiers"], int(faction.gold / price))
-            if soldiers < RULES["squad_min"]:
-                warnings.append(f"第 {index} 支部隊：資金不足，剔除 {UNITS[spec['unit']]['name']} 小隊")
-                continue
-            if soldiers < spec["soldiers"]:
-                warnings.append(f"第 {index} 支部隊：資金不足，{UNITS[spec['unit']]['name']} 小隊減為 {soldiers} 人")
-            faction.gold -= total_price(price, soldiers)
-            affordable.append(dict(spec, soldiers=soldiers))
-        if affordable:
-            army = faction.new_army(name, formation, faction.capital)
-            for spec in affordable:
+        bought, short_of = afford(faction, specs)
+        warnings.extend(f"第 {index} 支部隊：{note}" for note in notes + short_of)
+        if bought:
+            army = faction.new_army(name, formation, faction.home)
+            for spec in bought:
                 army.add(spec)
             army.food = army.max_food
     return warnings
-
-
-def terrain_name(terrain):
-    return TERRAIN[terrain]["name"]

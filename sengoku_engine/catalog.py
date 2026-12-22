@@ -7,30 +7,30 @@ README 的數值表就會自動更新。效果(effects)可用的鍵都列在 EFF
 
 # ---------------------------------------------------------------- 全域規則數值
 RULES = {
-    "max_days": 60,            # 一場比賽的天數
-    "start_gold": 6000,        # 開局資金（未花完會保留）
-    "max_armies": 5,           # 每方部隊數上限
-    "max_squads": 6,           # 每支部隊的小隊數上限
+    "max_days": 3000,          # 天數上限；通常遠在此之前就會有人統一天下
+    "start_gold": 10000,       # 開局資金（未花完會保留）
+    "home": {"income": 120, "defense": 600, "recruit": 300},  # 居城的最低收入、城防、每日徵兵上限
+    "max_armies": 40,          # 每國部隊數上限（為了模擬速度，人數本身沒有上限）
+    "max_squads": 12,          # 每支部隊的小隊數上限（同上）
     "squad_min": 10,           # 建立小隊的最少人數
-    "squad_max": 100,          # 每小隊人數上限
     "battle_rounds": 8,        # 每場會戰的回合數上限
-    "front_limit": 6,          # 會戰中每方前排的小隊數上限
+    "crowding": [1.0, 0.8, 0.6],  # 圍攻目標時，相當於目標人數第 1、2、3 倍的攻擊者效率；再多就擠不進去
+    "screen": 3,               # 前排人數 × 此值 < 後排人數時，前排掩護不了後排
+    "aura_share": 0.25,        # 「全部隊」效果要有這個比例的士兵攜帶才有全額，不足則按比例減少
+    "upkeep": 0.003,           # 軍餉：每日支付全軍原價的比例
+    "desertion": 0.05,         # 完全付不出軍餉時，每日逃散的兵力比例（只欠一部分則按比例減少）
     "base_food": 10,           # 部隊離開領地後可支撐的天數
     "starve_loss": 0.08,       # 斷糧每日損失兵力比例
     "starve_morale": 10,       # 斷糧每日士氣損失
     "rest_home": 15,           # 在我方城池過夜恢復的士氣
     "rest_field": 5,           # 在其他地方過夜恢復的士氣
     "wounded_return": 0.25,    # 會戰傷亡中，戰後可歸隊的比例
-    "repair": 5,               # 己方城池每日修復的城防
+    "repair": 0.05,            # 沒有敵軍的城池每日修復的城防（佔上限比例）
     "captured_defense": 0.5,   # 城池易主後的城防比例
     "evade": {"base": 0.5, "speed": 0.15, "stealth": 0.15, "fog": 0.15, "min": 0.1, "max": 0.85},  # 避戰成功率
     "wall_bonus": 0.3,         # 城防全滿時，守城方減少的受傷比例
     "dug_in": 0.9,             # 當天沒有移動的部隊，受到傷害的倍率
-    "crowding": [1.0, 0.8, 0.6],  # 同回合第 1、2、3+ 支小隊打同一目標的傷害倍率
     "equip_refund": 0.5,       # 換裝時舊裝備的折抵比例
-    "score_city": 100,         # 終局計分：每座城
-    "score_army": 0.05,        # 終局計分：現存兵力價值
-    "score_kill": 0.05,        # 終局計分：消滅敵軍價值
 }
 
 # ---------------------------------------------------------------- 效果說明
@@ -56,9 +56,9 @@ EFFECTS = {
     "stealth":        ("flag", "隱密（全隊皆隱密時，敵軍須同城才看得見）"),
     "no_rain":        ("flag", "不受雨天影響"),
     "barricade":      ("flag", "堅守時抵銷敵方突擊加成，並視為持長柄反擊"),
-    "army_morale":    ("army_min", "全部隊士氣損失 ×{v}（不疊加）"),
-    "army_food":      ("army_max", "全部隊兵糧上限 +{v} 天（不疊加）"),
-    "army_scout":     ("army_max", "部隊視野 +{v} 城（不疊加）"),
+    "army_morale":    ("army_min", "全部隊士氣損失 ×{v}"),
+    "army_food":      ("army_max", "全部隊兵糧上限 +{v} 天"),
+    "army_scout":     ("army_max", "部隊視野 +{v} 城"),
 }
 
 # ---------------------------------------------------------------- 兵種
@@ -93,7 +93,7 @@ UNITS = {
     "hatamoto": {"name": "旗本", "cost": 17, "melee": 21, "ranged": 14, "defense": 17, "morale": 100,
                  "speed": 3, "siege": 1.0, "max_weight": 3, "weapons": ["polearm", "blade", "blunt", "bow"],
                  "tags": ["foot"], "effects": {"army_morale": 0.85}},
-    "cavalry":  {"name": "騎馬武者", "cost": 13, "melee": 15, "ranged": 14, "defense": 13, "morale": 80,
+    "cavalry":  {"name": "騎馬武者", "cost": 14, "melee": 15, "ranged": 14, "defense": 13, "morale": 80,
                  "speed": 5, "siege": 0.4, "max_weight": 3, "weapons": ["polearm", "blade", "bow", "gun"],
                  "tags": ["mounted"], "effects": {"charge": 1.25}},
     "ninja":    {"name": "忍者", "cost": 10, "melee": 11, "ranged": 11, "defense": 7, "morale": 70,
@@ -241,8 +241,8 @@ TACTICS = {
     "guard_morale": 2,              # 堅守每回合恢復士氣
     "counter": 0.8,                 # 長柄堅守反擊突擊者的傷害（相對普通攻擊）
     "exposed_taken": 1.15,          # 換排或撤退時受到傷害
-    "shock_size": 50,               # 額外士氣打擊達到全額所需的攻擊方人數
-    "rout_shock": 6,                # 每 100 人友軍潰逃造成的士氣損失
+    "shock_size": 0.5,              # 額外士氣打擊達到全額所需的攻擊方人數（相對目標人數）
+    "rout_shock": 25,               # 我軍全數潰逃時對應的士氣損失，依潰逃人數比例計
     "pursuit_routed": 0.12,         # 戰敗後潰逃小隊被追擊的損失
     "pursuit_withdrawn": 0.05,      # 戰敗後撤退小隊被追擊的損失
     "pursuit_mounted": 1.5,         # 勝方有騎乘單位時的追擊倍率

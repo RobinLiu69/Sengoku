@@ -11,9 +11,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sengoku_engine.battle import Battle  # noqa: E402
-from sengoku_engine.catalog import RULES  # noqa: E402
 from sengoku_engine.model import Army, City, check_loadout, unit_price  # noqa: E402
-from sengoku_engine.worldmap import MAPS  # noqa: E402
+from sengoku_engine.worldmap import load_map  # noqa: E402
 
 # 名稱: （陣形, [（兵種, 武器, 鎧甲, 配件, 排, 人數比例）]）
 ARCHETYPES = {
@@ -52,36 +51,33 @@ ARCHETYPES = {
 }
 
 
-def make_army(side, archetype, budget, city):
+def make_army(fid, archetype, budget, city):
     formation, parts = ARCHETYPES[archetype]
-    army = Army("W1" if side == "west" else "E1", side, archetype, formation, city)
+    army = Army(f"{fid}-1", fid, archetype, formation, city)
     army.moved = True
     price = sum(unit_price(*p[:4]) * p[5] for p in parts)
     for unit, weapon, armor, gear, row, share in parts:
         check_loadout(unit, weapon, armor, gear)
-        total = int(budget / price * share)
-        while total > 0:
-            army.add({"unit": unit, "weapon": weapon, "armor": armor, "gear": gear, "row": row,
-                      "soldiers": min(total, RULES["squad_max"])})
-            total -= RULES["squad_max"]
+        army.add({"unit": unit, "weapon": weapon, "armor": armor, "gear": gear, "row": row,
+                  "soldiers": int(budget / price * share)})
     return army
+
+
+FIELD = load_map("chubu")["cities"]["fukashi"]
 
 
 def duel(a, b, budget, seed):
     """回傳 a 的得分：勝 1、敗 0、未分勝負依剩餘兵力價值比例。"""
     rng = random.Random(seed)
-    city = City("field", dict(MAPS["tokaido"]["cities"]["kawanakajima"],
-                              terrain=rng.choice(["plain", "mountain", "river"])), None)
+    city = City("field", dict(FIELD, terrain=rng.choice(["plain", "mountain", "river"])))
     weather = rng.choices(["sunny", "rain", "fog"], [60, 22, 18])[0]
-    flip = seed % 2
-    armies = {"west": [make_army("west", b if flip else a, budget, city.id)],
-              "east": [make_army("east", a if flip else b, budget, city.id)]}
-    report = Battle(city, armies, weather, rng, ask=lambda *_: None, note=lambda *_: None).run()
-    mine = "east" if flip else "west"
-    if report["winner"]:
-        return 1.0 if report["winner"] == mine else 0.0
-    value = {side: armies[side][0].value + 1 for side in armies}
-    return value[mine] / sum(value.values())
+    armies = {"F1": [make_army("F1", a, budget, city.id)], "F2": [make_army("F2", b, budget, city.id)]}
+    sides = Battle(city, armies, {"F1": {"F2"}, "F2": {"F1"}}, weather, rng,
+                   ask=lambda states: {}, note=lambda *_: None).run()["sides"]
+    if sides["F1"]["result"] in ("win", "lose"):
+        return 1.0 if sides["F1"]["result"] == "win" else 0.0
+    value = {fid: armies[fid][0].value + 1 for fid in armies}
+    return value["F1"] / sum(value.values())
 
 
 def pairing(job):

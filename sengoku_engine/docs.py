@@ -8,9 +8,10 @@ import zipfile
 
 from .catalog import (ARMORS, EFFECTS, FORMATION_EFFECTS, FORMATIONS, GEARS, RULES, TACTICS, TERRAIN, UNITS,
                       WEAPON_CLASSES, WEAPONS, WEATHER)
-from .match import Match
-from .sandbox import PlayerProcess
-from .worldmap import MAPS, TRAITS
+from .match import MAX_ORDERS, Match
+from .sandbox import CALL_TIMEOUT, MAX_THINKING, PlayerProcess
+from .worker import assemble
+from .worldmap import CITIES_PER_FACTION, MAPS, REGIONS, TRAITS, load_map
 
 KIT_FILES = ("README.md", "examples/my_strategy.py", "examples/sample_input.json")
 
@@ -83,42 +84,58 @@ def environment_table():
 
 
 def cities_table():
-    data = MAPS["tokaido"]
-    home = {cid: side for side, cid in data["capitals"].items()}
-    roads = {cid: [] for cid in data["cities"]}
-    for a, b, length in data["roads"]:
-        roads[a].append(f"{b} {length}")
-        roads[b].append(f"{a} {length}")
-    note = {"west": "（西軍本城）", "east": "（東軍本城）"}
-    return table(["id", "名稱", "收入", "城防", "徵兵上限", "地形", "特產", "道路（目的地 路程）"],
-                 [[f"`{cid}`", c["name"] + note.get(home.get(cid), ""), c["income"], c["defense"], c["recruit"],
-                   c["terrain"], f"`{c['trait']}` {TRAITS[c['trait']]['name']}", "、".join(roads[cid])]
-                  for cid, c in data["cities"].items()])
+    """每個地方一列，列出城池 id、名稱與特產；其餘數值程式裡都拿得到。"""
+    cities = load_map("japan")["cities"]
+    rows = []
+    for region, name in REGIONS.items():
+        here = [f"`{cid}` {c['name']}" + ("" if c["trait"] == "none" else f"（{TRAITS[c['trait']]['name']}）")
+                for cid, c in cities.items() if c["region"] == region]
+        rows.append([f"`{region}` {name}", len(here), "、".join(here)])
+    return table(["地方", "城數", "城池"], rows)
+
+
+def maps_table():
+    rows = []
+    for mid, data in MAPS.items():
+        count = len(load_map(mid)["cities"])
+        rows.append([data["name"], count, count // CITIES_PER_FACTION, "、".join(REGIONS[r] for r in data["regions"])])
+    return table(["地圖", "城數", "最多國家", "範圍"], rows)
 
 
 def traits_table():
-    return table(["id", "名稱", "效果"], [[f"`{k}`", t["name"], t["desc"]] for k, t in TRAITS.items()])
+    counts = {}
+    for c in load_map("japan")["cities"].values():
+        counts[c["trait"]] = counts.get(c["trait"], 0) + 1
+    return table(["id", "名稱", "全圖城數", "效果"],
+                 [[f"`{k}`", t["name"], counts.get(k, 0), t["desc"]] for k, t in TRAITS.items()])
 
 
 def limits_table():
-    r = RULES
+    r, home = RULES, RULES["home"]
+    cities = load_map("japan")["cities"].values()
+
+    def span(key):
+        values = [c[key] for c in cities]
+        return f"{min(values)}~{max(values)}"
     return table(["項目", "數值"], [
-        ["開局資金", f"{r['start_gold']} 金（沒花完會保留到開戰後）"],
-        ["部隊", f"最多 {r['max_armies']} 支；每支最多 {r['max_squads']} 個小隊"],
-        ["小隊人數", f"{r['squad_min']}~{r['squad_max']} 人"],
-        ["會戰前排", f"每方最多 {r['front_limit']} 個小隊，超出者自動改為後排"],
-        ["比賽天數", f"{r['max_days']} 天；每場會戰最多 {r['battle_rounds']} 回合"],
+        ["開局", f"{r['start_gold']} 金（沒花完會保留）、居城一座"],
+        ["兵力", f"**人數沒有上限**，只受資金、軍餉與各城徵兵上限約束。小隊最少 {r['squad_min']} 人"],
+        ["部隊數", f"同時最多 {r['max_armies']} 支部隊，每支最多 {r['max_squads']} 種不同的小隊（相同裝備與前後排的小隊會自動合併成一支）"],
+        ["居城", f"收入至少 {home['income']}、城防至少 {home['defense']}、每日徵兵上限至少 {home['recruit']}"],
+        ["一般城", f"收入 {span('income')}、城防 {span('defense')}、每日徵兵上限 {span('recruit')}"],
+        ["軍餉", f"每日支付全軍原價（兵種與裝備）的 {r['upkeep']:.1%}。完全付不出時每日逃散 {r['desertion']:.0%} 兵力，欠一部分則按比例"],
+        ["天數", f"最多 {r['max_days']} 天；每場會戰最多 {r['battle_rounds']} 回合"],
         ["兵糧", f"基本 {r['base_food']} 天；在我方城池過夜會補滿，否則每天 -1"],
         ["斷糧（兵糧 0）", f"每天損失 {r['starve_loss']:.0%} 兵力、{r['starve_morale']} 士氣"],
         ["士氣恢復", f"我方城池過夜 +{r['rest_home']}，其他地方 +{r['rest_field']}"],
-        ["城防", f"沒有被敵軍佔據時每天修復 {r['repair']}；易主後重設為上限的 {r['captured_defense']:.0%}"],
+        ["城防修復", f"城內沒有他國部隊時，每天修復上限的 {r['repair']:.0%}；易主後剩上限的 {r['captured_defense']:.0%}"],
+        ["每日指令", f"最多 {MAX_ORDERS} 個"],
     ])
 
 
-def score_text():
-    r = RULES
-    return (f"分數 = 城池數 × {r['score_city']} + 現存士兵的總費用 × {r['score_army']}"
-            f" + 消滅敵軍的總費用 × {r['score_kill']}")
+def program_text():
+    return (f"- 每次函式呼叫限時 {CALL_TIMEOUT:g} 秒，整場累計運算時間上限 {MAX_THINKING:.0f} 秒"
+            f"（{RULES['max_days']} 天平均下來每天約 {MAX_THINKING / RULES['max_days'] * 1000:.0f} 毫秒）")
 
 
 def evade_text():
@@ -147,7 +164,7 @@ def formula_text():
     r, t = RULES, TACTICS
     crowd = "、".join(f"{c:.0%}" for c in r["crowding"])
     return f"""```text
-殺傷人數 = 攻擊方人數 × {t['kill_rate']} × 攻擊 ÷ 防禦 × 各種倍率 × 亂數(0.9~1.1)
+殺傷人數 = 攻擊方人數 × {t['kill_rate']} × 攻擊 ÷ 防禦 × 各種倍率 × 亂數（0.9~1.1）
 
 攻擊 = 兵種近戰（或遠程）+ 武器攻擊      ← 弓、鐵砲、投擲用「遠程」，其餘用「近戰」
 防禦 = 兵種防禦 + 鎧甲近戰（或遠程）防禦 ×（1 − 武器穿甲）
@@ -156,14 +173,18 @@ def formula_text():
 - **倍率**：動作、前後排、兵種/武器/配件特性、陣形、天候、地形全部相乘。
 - **守城**：在自己的城作戰，受到傷害再減少（城防全滿時 {r['wall_bonus']:.0%}，依城防比例計）。
 - **以逸待勞**：當天沒有移動的部隊，受到傷害 ×{r['dug_in']}。
-- **集火遞減**：同一回合打同一個目標時，第 1、2、3 支以後的小隊傷害依序為 {crowd}。
-- **士氣**：損失 = {t['morale_rate']} × 該回合傷亡 ÷ 會戰開始時人數，再加上突擊、迂迴、鐵砲等額外打擊（攻擊方滿 {t['shock_size']} 人才有全額）。
-- **潰逃**：士氣歸零即潰逃，退出該場會戰；每 100 人潰逃會讓其他友軍士氣再降 {t['rout_shock']}。
-- **戰後**：傷亡的 {r['wounded_return']:.0%} 會歸隊。敗方潰逃的小隊再損失 {t['pursuit_routed']:.0%}、撤退的小隊損失 {t['pursuit_withdrawn']:.0%}（勝方有存活的騎乘單位時 ×{t['pursuit_mounted']}）。"""
+- **圍攻**：攻擊者達到目標人數的第 1、2、3 倍時，效率依序為 {crowd}，再多就擠不進去，會自動轉攻其他目標。沒有指定目標的小隊會自行分散到戰果最好的位置。
+- **掩護**：前排人數 × {r['screen']} 少於後排人數時，前排擋不住，後排視同前排。
+- **士氣**：損失 = {t['morale_rate']} × 該回合傷亡 ÷ 會戰開始時人數，再加上突擊、迂迴、鐵砲等額外打擊（攻擊者達到目標人數的 {t['shock_size']} 倍才有全額）。
+- **潰逃**：士氣歸零即潰逃，退出該場會戰，並打擊友軍士氣：損失 {t['rout_shock']} × 潰逃人數 ÷ 我軍開戰人數。
+- **戰後**：傷亡的 {r['wounded_return']:.0%} 會歸隊。敗方潰逃的小隊再損失 {t['pursuit_routed']:.0%}、撤退的小隊損失 {t['pursuit_withdrawn']:.0%}（勝方有存活的騎乘單位時 ×{t['pursuit_mounted']}）。
+- **「全部隊」效果**（陣太鼓、旗本、兵糧袋）：不疊加，攜帶者達到全部隊 {r['aura_share']:.0%} 才有全額，不足按比例減少。
+
+所有規則只看人數**比例**：一萬人對一萬人，和一百人對一百人的過程相同。"""
 
 
 TABLES = {
-    "limits": limits_table, "score": score_text, "evade": evade_text, "actions": actions_table,
+    "limits": limits_table, "maps": maps_table, "program": program_text, "evade": evade_text, "actions": actions_table,
     "formula": formula_text,
     "units": units_table, "weapons": weapons_table, "armors": armors_table, "gears": gears_table,
     "formations": formations_table, "environment": environment_table, "cities": cities_table, "traits": traits_table,
@@ -185,32 +206,55 @@ class Recorder:
     def __init__(self, player):
         self.player = player
         self.name, self.author = player.name, player.author
-        self.inputs = []
+        self.static, self.inputs = None, []
 
     def has(self, fn):
         return self.player.has(fn)
 
+    def setup(self, static):
+        self.static = json.loads(json.dumps(static))
+        self.player.setup(static)
+
     def call(self, fn, state):
-        self.inputs.append((fn, json.loads(json.dumps(state))))
+        self.inputs.append((fn, assemble(self.static, json.loads(json.dumps(state)))))
         return self.player.call(fn, state)
 
 
 def sample_input(root):
-    """跑一場真實比賽，為每個函式各挑一筆有代表性的輸入。"""
-    with PlayerProcess(os.path.join(root, "examples", "my_strategy.py"), 1) as west, \
-            PlayerProcess(os.path.join(root, "bots", "oda.py"), 2) as east:
-        recorder = Recorder(west)
-        Match(recorder, east, seed=1).play()
+    """在練習地圖跑一場真實對局，為每個函式各挑一筆有代表性的輸入。"""
+    bots = [os.path.join(root, "bots", name) for name in ("oda.py", "takeda.py", "hojo.py")]
+    players = [PlayerProcess(path, i) for i, path in enumerate([os.path.join(root, "examples", "my_strategy.py"), *bots])]
+    try:
+        recorder = Recorder(players[0])
+        Match([recorder, *players[1:]], 1, "chubu", max_days=80).play()
+    finally:
+        for player in players:
+            player.close()
 
     def pick(fn, good):
         states = [s for f, s in recorder.inputs if f == fn]
         return next((s for s in states if good(s)), states[0])
     return {
         "build": pick("build", lambda s: True),
-        "command": pick("command", lambda s: s["enemy_armies"] and s["events"] and any(a["road"] for a in s["my_armies"])),
-        "engage": pick("engage", lambda s: True),
+        "command": pick("command", lambda s: s["enemy_armies"] and any(a["road"] for a in s["my_armies"])
+                        and any(a["city"] for a in s["my_armies"]) and any("winners" in e and e["mine"] for e in s["events"])),
+        "engage": pick("engage", lambda s: s["defending"]),
         "battle": pick("battle", lambda s: s["round"] == 2 and len(s["my_squads"]) > 1),
     }
+
+
+def compact(value, depth=0):
+    """輸出 JSON：外層逐行展開，放得進一行的內容不換行，方便閱讀又不會太長。"""
+    line = json.dumps(value, ensure_ascii=False)
+    if not isinstance(value, (dict, list)) or not value or (depth > 1 and len(line) <= 150):
+        return line
+    pad = " " * (depth + 1)
+    if isinstance(value, dict):
+        items = [f"{json.dumps(k, ensure_ascii=False)}: {compact(v, depth + 1)}" for k, v in value.items()]
+    else:
+        items = [compact(v, depth + 1) for v in value]
+    left, right = "{}" if isinstance(value, dict) else "[]"
+    return left + "\n" + ",\n".join(pad + item for item in items) + "\n" + " " * depth + right
 
 
 def update(root):
@@ -220,8 +264,7 @@ def update(root):
     with open(readme, "w", encoding="utf-8", newline="\n") as file:
         file.write(text)
     with open(os.path.join(root, "examples", "sample_input.json"), "w", encoding="utf-8", newline="\n") as file:
-        json.dump(sample_input(root), file, ensure_ascii=False, indent=1)
-        file.write("\n")
+        file.write(compact(sample_input(root)) + "\n")
 
 
 def make_kit(root, folder):

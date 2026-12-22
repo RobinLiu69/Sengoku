@@ -11,6 +11,7 @@ import json
 import os
 import random
 import sys
+import time
 import traceback
 import types
 
@@ -101,6 +102,14 @@ def make_builtins():
     return safe
 
 
+def assemble(static, state):
+    """把開局時收到的地圖資料併入每次的 state，省去每天重複傳送。"""
+    if static and "cities" in state:
+        state["cities"] = {cid: {**static["cities"][cid], **now} for cid, now in state["cities"].items()}
+        state["distance"] = static["distance"]
+    return state
+
+
 def limit_resources():
     try:
         import resource
@@ -158,16 +167,21 @@ def main():
     reply({"ok": True, "hooks": hooks, "name": str(module.__dict__.get("NAME", ""))[:100],
            "author": str(module.__dict__.get("AUTHOR", ""))[:100]})
 
+    static = None
     for line in requests:
         request = json.loads(line)
+        if "static" in request:
+            static = request["static"]
+            continue
+        began = time.process_time()
         try:
-            result = module.__dict__[request["fn"]](request["state"])
+            result = module.__dict__[request["fn"]](assemble(static, request["state"]))
             text = json.dumps(result)
             if len(text) > MAX_REPLY:
                 raise ValueError("回傳內容過大")
-            reply({"ok": True, "result": json.loads(text)})
+            reply({"ok": True, "result": json.loads(text), "cpu": time.process_time() - began})
         except BaseException:
-            reply({"ok": False, "error": describe_error(filename)})
+            reply({"ok": False, "error": describe_error(filename), "cpu": time.process_time() - began})
 
 
 if __name__ == "__main__":

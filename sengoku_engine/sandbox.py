@@ -7,13 +7,16 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 
 from .model import as_text
+from .worker import assemble
 
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
 CALL_TIMEOUT = 2.0          # 每次呼叫的秒數上限
 LOAD_TIMEOUT = 10.0
 MAX_CRASHES = 3             # 逾時/當機次數上限，超過後不再呼叫該玩家的程式
+MAX_THINKING = 300.0        # 整場比賽累計的運算秒數上限（CPU 時間），用完後不再呼叫
 
 
 class LoadError(Exception):
@@ -26,6 +29,8 @@ class PlayerProcess:
         self.seed = seed
         self.timeout = timeout
         self.crashes = 0
+        self.thinking = 0.0
+        self.static = None      # 整場不變的地圖資料，重新啟動時要再送一次
         self.printed = []       # 玩家程式 print 的內容
         self.process = None
         hello = self.start()
@@ -70,27 +75,49 @@ class PlayerProcess:
         return data
 
     def has(self, fn):
-        return fn in self.hooks and self.crashes < MAX_CRASHES
+        return fn in self.hooks and self.crashes < MAX_CRASHES and self.thinking < MAX_THINKING
 
-    def call(self, fn, state):
-        """回傳 （結果, 錯誤訊息）。"""
-        reply = None
+    def write(self, message):
+        self.process.stdin.write((json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
+        self.process.stdin.flush()
+
+    def setup(self, static):
+        """送出整場不變的資料；沒有回覆，錯誤會在下一次呼叫時發現。"""
+        self.static = static
+        try:
+            self.write({"static": static})
+        except OSError:
+            self.close()
+
+    def send(self, fn, state):
+        self.deadline = time.monotonic() + self.timeout
         try:
             if self.process is None:
                 self.start()
-            self.process.stdin.write((json.dumps({"fn": fn, "state": state}) + "\n").encode("utf-8"))
-            self.process.stdin.flush()
-            reply = self.receive(self.timeout)
+                if self.static is not None:
+                    self.write({"static": self.static})
+            self.write({"fn": fn, "state": state})
         except (OSError, LoadError):
-            pass
+            self.close()
+
+    def collect(self):
+        """取回 send() 的結果，回傳（結果, 錯誤訊息）。"""
+        reply = self.receive(max(0.05, self.deadline - time.monotonic())) if self.process else None
         if reply is None:
             self.crashes += 1
             self.close()
             text = f"逾時（上限 {self.timeout} 秒）或行程異常結束，已重新啟動，全域變數會遺失"
             if self.crashes >= MAX_CRASHES:
-                text += f";累計 {MAX_CRASHES} 次，之後不再呼叫此程式"
+                text += f"；累計 {MAX_CRASHES} 次，之後不再呼叫此程式"
             return None, text
+        self.thinking += reply.get("cpu", 0.0)
+        if self.thinking >= MAX_THINKING:
+            return None, f"累計運算時間超過 {MAX_THINKING:.0f} 秒，之後不再呼叫此程式"
         return (reply["result"], None) if reply["ok"] else (None, reply["error"])
+
+    def call(self, fn, state):
+        self.send(fn, state)
+        return self.collect()
 
     def close(self):
         if self.process:
@@ -105,3 +132,33 @@ class PlayerProcess:
 
     def __exit__(self, *_):
         self.close()
+
+
+def call_many(jobs, width=max(1, (os.cpu_count() or 2))):
+    """jobs：[（玩家, 函式名, state）]。獨立行程的玩家分批同時運算，結果依序回傳。"""
+    results = []
+    for start in range(0, len(jobs), width):
+        batch = jobs[start:start + width]
+        for player, fn, state in batch:
+            if hasattr(player, "send"):
+                player.send(fn, state)
+        results += [p.collect() if hasattr(p, "send") else p.call(fn, state) for p, fn, state in batch]
+    return results
+
+
+class LocalPlayer:
+    """在主程式行程內執行的玩家（測試與平衡工具用）；資料同樣經過 JSON 轉換。"""
+
+    def __init__(self, functions, name="測試", author=""):
+        self.functions, self.name, self.author = functions, name, author
+        self.static = None
+
+    def has(self, fn):
+        return callable(self.functions.get(fn))
+
+    def setup(self, static):
+        self.static = json.loads(json.dumps(static))
+
+    def call(self, fn, state):
+        result = self.functions[fn](assemble(self.static, json.loads(json.dumps(state))))
+        return json.loads(json.dumps(result)), None
