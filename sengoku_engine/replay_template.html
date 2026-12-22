@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0e1525; --paper: #131b30; --raise: #1b2540; --line: #2d3856;
+  --ink: #ece6d6; --mute: #a3a9bb; --gold: #cfa95f;
+  --serif: "Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", serif;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.6 var(--sans); }
+main { max-width: 1480px; margin: 0 auto; padding: 18px 20px 56px; }
+h1, h2, h3 { margin: 0; font-family: var(--serif); font-weight: 700; line-height: 1.3; }
+h2 { font-size: 18px; color: var(--gold); }
+button, select { font: inherit; color: var(--ink); background: var(--raise); border: 1px solid var(--line);
+  border-radius: 4px; padding: 6px 14px; min-height: 36px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--gold); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+.mute { color: var(--mute); }
+.chip { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 8px; vertical-align: -1px; }
+
+.head { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: baseline; margin-bottom: 12px; }
+.head h1 { font-size: clamp(20px, 2.6vw, 28px); }
+.head .day { margin-left: auto; font: 700 clamp(24px, 3vw, 34px)/1.1 var(--serif); color: var(--gold); min-width: 5.2em; text-align: right; }
+
+.map { position: relative; background: #0b1120; border: 1px solid var(--gold); outline: 1px solid var(--gold);
+  outline-offset: 3px; margin: 4px; overflow: hidden; }
+.map svg { display: block; width: 100%; touch-action: pan-y; cursor: grab; user-select: none; }
+.map svg.drag { cursor: grabbing; }
+.tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; }
+.tools button { padding: 4px 12px; }
+.land { transition: fill .35s, fill-opacity .35s; }
+.road { stroke: #0b1120; stroke-opacity: .5; }
+.road.sea { stroke: var(--gold); stroke-opacity: .35; stroke-dasharray: 3 7; }
+.border { stroke: #0b1120; stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.country { font-family: var(--serif); font-weight: 700; text-anchor: middle; fill: #fff; paint-order: stroke;
+  stroke: #0b1120; stroke-width: 7px; stroke-linejoin: round; pointer-events: none; }
+.town { font: 13px var(--sans); text-anchor: middle; fill: #fff; paint-order: stroke; stroke: #0b1120; stroke-width: 4px;
+  pointer-events: none; }
+.men { font: 600 13px var(--sans); text-anchor: middle; fill: #fff; paint-order: stroke; stroke: #0b1120; stroke-width: 3.5px;
+  pointer-events: none; }
+.slow .army { transition: transform .4s linear; }
+.clash { fill: none; stroke: #fff; stroke-width: 4; animation: clash .9s ease-out infinite; transform-box: fill-box;
+  transform-origin: center; pointer-events: none; }
+@keyframes clash { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0 6px; }
+.controls .play { background: var(--gold); border-color: var(--gold); color: #171208; font-weight: 700; min-width: 92px; }
+.controls label { font-size: 14px; color: var(--mute); display: flex; gap: 8px; align-items: center; }
+.controls .right { margin-left: auto; }
+.trend { position: relative; margin-top: 10px; }
+.trend svg { display: block; width: 100%; height: 190px; cursor: pointer; touch-action: pan-y; }
+.trend p, .note { margin: 0 0 6px; font-size: 13px; }
+.tip { position: absolute; z-index: 2; pointer-events: none; background: var(--raise); border: 1px solid var(--line); border-radius: 4px;
+  padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+input[type=range] { width: 100%; accent-color: var(--gold); margin: 4px 0 0; }
+
+.lower { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 32px; margin-top: 24px; align-items: start; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 8px; }
+th, td { padding: 6px 10px 6px 0; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; font-weight: 400; }
+th:nth-child(2), td:nth-child(2) { text-align: left; }
+thead th { color: var(--mute); font-size: 13px; }
+.ranking tbody tr { cursor: pointer; }
+.ranking tbody tr:hover, .ranking tr.on { background: var(--raise); }
+.ranking tr.dead { opacity: .5; }
+.ranking button { all: unset; cursor: pointer; }
+.ranking button:focus-visible { outline: 2px solid var(--gold); }
+.log { max-height: 420px; overflow-y: auto; margin-top: 8px; border-top: 1px solid var(--line); }
+.log button { display: grid; grid-template-columns: 76px 1fr; gap: 8px; width: 100%; text-align: left; border: 0;
+  border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 7px 6px; font-size: 14px; }
+.log button:hover { background: var(--paper); }
+.log button.now { background: var(--raise); }
+.log .when { color: var(--gold); }
+.log .eliminated { font-weight: 700; }
+.fights { margin-top: 28px; }
+.fights nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.fights nav button.on { border-color: var(--gold); color: var(--gold); }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 28px; }
+.side h3 { font-size: 17px; }
+.side p { margin: 2px 0; font-size: 14px; }
+.side svg { width: 100%; height: 64px; display: block; margin-top: 6px; }
+.side td:nth-child(1), .side th:nth-child(1) { text-align: left; }
+@media (max-width: 640px) { .tools { position: static; padding: 8px; justify-content: flex-end; } }
+@media (max-width: 980px) {
+  .lower { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .controls .right { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .slow .army, .land { transition: none; } .clash { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="head"><h1 id="title"></h1><span id="sub" class="mute"></span><span class="day num" id="day" aria-live="off"></span></div>
+  <div class="map" id="map"><div class="tools"><button id="zin" aria-label="放大">＋</button><button id="zout" aria-label="縮小">－</button><button id="zall">全圖</button></div></div>
+  <div class="controls">
+    <button class="play" id="play">播放</button>
+    <button id="prev">前一日</button>
+    <button id="next">後一日</button>
+    <button id="nextBig">下一件大事</button>
+    <label class="right">關注
+      <select id="focus"></select></label>
+    <label>速度
+      <select id="speed"><option value="2">慢</option><option value="7" selected>普通</option><option value="20">快</option><option value="60">極快</option></select></label>
+  </div>
+  <input type="range" id="seek" min="0" step="1" aria-label="日期">
+  <div class="trend" id="trend"><p class="mute">各國城數消長（高度為城數，由下往上依居城由西到東排列；深色為中立城。點選可跳到該日，三角形標記是滅國）</p></div>
+  <div class="lower">
+    <section><h2>各國國力</h2><p class="mute note">點選國家可只看它的部隊、會戰與軍記。</p>
+      <div class="scroll"><table class="ranking num"><thead><tr><th>名次</th><th>國家</th><th>城</th><th>兵力</th><th>日收入</th><th>庫存金</th></tr></thead><tbody id="ranking"></tbody></table></div></section>
+    <section><h2>軍記</h2><p class="mute note" id="logNote"></p><div class="log" id="log"></div></section>
+  </div>
+  <section class="fights" id="fights"></section>
+</main>
+<script id="data" type="application/octet-stream">__DATA__</script>
+<script>
+(async () => {
+const $ = id => document.getElementById(id);
+const bytes = Uint8Array.from(atob($('data').textContent.trim()), c => c.charCodeAt(0));
+if (!window.DecompressionStream) { document.querySelector('main').textContent = '這份回放需要較新的瀏覽器（2023 年之後的 Chrome、Edge、Firefox 或 Safari）。'; return; }
+const D = JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).text());
+const F = D.frames, L = D.labels, C = D.map.cities, N = D.factions, NS = 'http://www.w3.org/2000/svg';
+const RESULT = { win: '勝', lose: '敗', draw: '未分勝負', collapse: '同歸於盡' };
+
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  node.append(...kids.filter(k => k !== null && k !== undefined));
+  return node;
+}
+function sv(tag, attrs, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+const chip = f => { const i = el('i', { class: 'chip' }); i.style.background = N[f].color; return i; };
+const big = n => n >= 100000 ? `${(n / 10000).toFixed(0)}萬` : n >= 10000 ? `${(n / 10000).toFixed(1)}萬` : String(n);
+const dayName = i => i ? `第 ${i} 天` : '開局';
+
+/* ---------- 每日城池歸屬 ---------- */
+const owners = [];
+F.forEach((f, i) => { const now = i ? owners[i - 1].slice() : C.map(() => -1); for (const [c, o] of f.o) now[c] = o; owners.push(now); });
+const stat = (f, day, k) => { const h = N[f].history; return day < h.length ? h[day][k] : 0; };
+const byHome = N.map((_, i) => i).sort((a, b) => C[N[a].home].x - C[N[b].home].x);
+
+/* ---------- 地圖 ---------- */
+const xs = C.map(c => c.x), ys = C.map(c => c.y);
+const box = { x: Math.min(...xs) - 130, y: Math.min(...ys) - 90, w: 0, h: 0 };
+box.w = Math.max(...xs) + 130 - box.x; box.h = Math.max(...ys) + 90 - box.y;
+if (box.h < box.w / 2.7) { const h = box.w / 2.7; box.y -= (h - box.h) / 2; box.h = h; }
+if (box.h > box.w / 1.7) { const w = box.h * 1.7; box.x -= (w - box.w) / 2; box.w = w; }
+const svg = sv('svg', { role: 'img', 'aria-label': D.map.name });
+let view = { ...box };
+const base = box.w / 1400;       // 讓線條與文字在不同大小的地圖上看起來一致
+const cells = [], edges = [];
+(function voronoi() {            // 每座城的領地：與其他城的中垂線圍成的範圍，再以海岸線裁切
+  const m = 700, frame = [[box.x - m, box.y - m], [box.x + box.w + m, box.y - m], [box.x + box.w + m, box.y + box.h + m], [box.x - m, box.y + box.h + m]];
+  C.forEach((c, i) => {
+    let poly = frame.map(p => ({ p, n: -1 }));           // n：從這個頂點出發的邊鄰接哪座城
+    C.forEach((d, j) => {
+      if (i === j) return;
+      const mx = (c.x + d.x) / 2, my = (c.y + d.y) / 2, dx = d.x - c.x, dy = d.y - c.y;
+      const side = q => (q[0] - mx) * dx + (q[1] - my) * dy;
+      const out = [];
+      poly.forEach((a, k) => {
+        const b = poly[(k + 1) % poly.length], sa = side(a.p), sb = side(b.p);
+        const cut = () => { const t = sa / (sa - sb); return [a.p[0] + (b.p[0] - a.p[0]) * t, a.p[1] + (b.p[1] - a.p[1]) * t]; };
+        if (sa <= 0) { out.push(a); if (sb > 0) out.push({ p: cut(), n: j }); }
+        else if (sb <= 0) out.push({ p: cut(), n: a.n });
+      });
+      if (out.length > 2) poly = out;
+    });
+    cells.push('M' + poly.map(q => q.p.map(v => v.toFixed(1)).join(' ')).join('L') + 'Z');
+    poly.forEach((q, k) => { if (q.n > i) edges.push([i, q.n, q.p, poly[(k + 1) % poly.length].p]); });
+  });
+})();
+const defs = sv('defs'), clip = sv('clipPath', { id: 'coast' });
+clip.append(sv('path', { d: D.map.coast }));
+const waves = sv('pattern', { id: 'waves', width: 48, height: 24, patternUnits: 'userSpaceOnUse' });
+for (const [x, y] of [[0, 24], [48, 24], [24, 12], [24, 36]])
+  for (const r of [8, 16, 24]) waves.append(sv('circle', { cx: x, cy: y, r, fill: 'none', stroke: '#cfa95f', 'stroke-width': .7 }));
+defs.append(clip, waves);
+svg.append(defs, sv('rect', { x: box.x - 900, y: box.y - 900, width: box.w + 1800, height: box.h + 1800, fill: 'url(#waves)', opacity: .1 }));
+const ground = sv('g', { 'clip-path': 'url(#coast)' });
+const lands = cells.map((d, i) => { const p = sv('path', { class: 'land', d }); ground.append(p); return p; });
+const borders = edges.map(([a, b, p, q]) => { const e = sv('line', { class: 'border', x1: p[0], y1: p[1], x2: q[0], y2: q[1] }); ground.append(e); return e; });
+svg.append(ground, sv('path', { d: D.map.coast, fill: 'none', stroke: '#cfa95f', 'stroke-opacity': .55, 'stroke-width': 1.2, 'vector-effect': 'non-scaling-stroke' }));
+for (const [a, b, , sea] of D.map.roads)
+  svg.append(sv('line', { class: 'road' + (sea ? ' sea' : ''), x1: C[a].x, y1: C[a].y, x2: C[b].x, y2: C[b].y, 'stroke-width': 1.4, 'vector-effect': 'non-scaling-stroke' }));
+const homes = new Set(N.map(n => n.home));
+const towns = C.map((c, i) => {
+  const r = homes.has(i) ? 6 : 4, g = sv('g'), tip = sv('title');
+  const dot = homes.has(i) ? sv('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r }) : sv('circle', { r });
+  dot.setAttribute('fill', '#0b1120'); dot.setAttribute('stroke', '#ece6d6'); dot.setAttribute('stroke-width', 1.5);
+  const label = sv('text', { class: 'town', y: 21 }, c.name);
+  g.append(sv('circle', { r: 15, fill: 'transparent' }), dot, label, tip);
+  svg.append(g);
+  return { g, tip, label };
+});
+const armyLayer = sv('g'), clashLayer = sv('g'), nameLayer = sv('g');
+svg.append(armyLayer, clashLayer, nameLayer);
+$('map').prepend(svg);
+
+const zoomScale = () => base * Math.max(.16, (view.w / box.w) ** .8);    // 放大地圖時，標記只略微變大
+const flags = new Map();
+const signs = N.map(n => { const t = sv('text', { class: 'country' }, n.name); nameLayer.append(t); return t; });
+function drawArmies(frame) {
+  const seen = new Set(), stack = {};
+  const scale = zoomScale();
+  for (const [id, f, name, men, away, from, to, t] of frame.a) {
+    seen.add(id);
+    let a = flags.get(id);
+    if (!a) {
+      const g = sv('g', { class: 'army' }), body = sv('path', { d: 'M0-10L9 7H-9Z', stroke: '#fff', 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' });
+      const count = sv('text', { class: 'men' }), tip = sv('title');
+      body.setAttribute('fill', N[f].color);
+      g.append(body, count, tip);
+      armyLayer.append(g);
+      flags.set(id, a = { g, body, count, tip });
+    }
+    let x = C[from].x, y = C[from].y;
+    if (to !== undefined) { x += (C[to].x - x) * t; y += (C[to].y - y) * t; }
+    const key = `${from}|${to}|${t}`, k = stack[key] = (stack[key] ?? -1) + 1;
+    x += (k % 4) * 11 * scale; y -= Math.floor(k / 4) * 10 * scale + (to === undefined ? 9 * scale : 0);
+    const size = Math.max(.7, Math.min(2.3, Math.sqrt(men / 500))) * scale;
+    a.g.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    a.body.setAttribute('transform', `scale(${size.toFixed(2)})`);
+    a.g.style.opacity = (focus >= 0 && f !== focus ? .15 : 1) * (away ? .6 : 1);
+    const show = view.w < box.w * .55 || f === focus;
+    a.count.textContent = show ? big(men) : '';
+    a.count.setAttribute('y', -13 * size); a.count.style.fontSize = `${13 * scale}px`;
+    a.tip.textContent = `${N[f].name}「${name}」${men} 人${away ? '（敗退中）' : ''}`;
+  }
+  for (const [id, a] of flags) if (!seen.has(id)) { a.g.remove(); flags.delete(id); }
+}
+function drawLand(day) {
+  const own = owners[day];
+  lands.forEach((p, i) => {
+    const o = own[i];
+    p.setAttribute('fill', o < 0 ? '#39435c' : N[o].color);
+    p.setAttribute('fill-opacity', o < 0 ? .55 : focus >= 0 && o !== focus ? .22 : .82);
+  });
+  borders.forEach((e, k) => e.setAttribute('visibility', own[edges[k][0]] === own[edges[k][1]] ? 'hidden' : 'visible'));
+  signs.forEach((t, f) => {
+    const mine = own.flatMap((o, i) => o === f ? [i] : []);
+    if (!mine.length) { t.setAttribute('visibility', 'hidden'); return; }
+    const cx = mine.reduce((s, i) => s + C[i].x, 0) / mine.length, cy = mine.reduce((s, i) => s + C[i].y, 0) / mine.length;
+    const at = mine.reduce((b, i) => Math.hypot(C[i].x - cx, C[i].y - cy) < Math.hypot(C[b].x - cx, C[b].y - cy) ? i : b);
+    const size = Math.min(64, 17 + 4.6 * Math.sqrt(mine.length)) * zoomScale();
+    t.setAttribute('visibility', 'visible'); t.setAttribute('font-size', size); t.style.strokeWidth = size / 5;
+    t.setAttribute('x', C[at].x); t.setAttribute('y', C[at].y + size * 1.35 + (view.w < box.w * .55 ? 18 * zoomScale() : 0));
+    t.style.opacity = focus >= 0 && f !== focus ? .35 : 1;
+  });
+  C.forEach((c, i) => towns[i].tip.textContent = `${c.name}（${L.region[c.region]}）${own[i] < 0 ? '中立' : N[own[i]].name}｜收入 ${c.income}｜${L.terrain[c.terrain]}${c.trait === 'none' ? '' : '｜' + L.trait[c.trait]}`);
+}
+function setView(v) {
+  v.w = Math.min(box.w, Math.max(box.w / 9, v.w)); v.h = v.w * box.h / box.w;
+  v.x = Math.min(box.x + box.w - v.w, Math.max(box.x, v.x)); v.y = Math.min(box.y + box.h - v.h, Math.max(box.y, v.y));
+  view = v;
+  svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
+  const k = zoomScale();
+  towns.forEach((t, i) => { t.g.setAttribute('transform', `translate(${C[i].x} ${C[i].y}) scale(${k})`); t.label.setAttribute('visibility', v.w < box.w * .55 ? 'visible' : 'hidden'); });
+  $('zout').disabled = $('zall').disabled = v.w >= box.w; $('zin').disabled = v.w <= box.w / 9;
+  if (at >= 0) { drawLand(at); drawArmies(F[at]); }
+}
+const zoom = (k, px = .5, py = .5) => { const w = Math.min(box.w, Math.max(box.w / 9, view.w * k)), h = w * box.h / box.w; setView({ x: view.x + (view.w - w) * px, y: view.y + (view.h - h) * py, w, h }); };
+$('zin').onclick = () => zoom(.6); $('zout').onclick = () => zoom(1 / .6); $('zall').onclick = () => setView({ ...box });
+svg.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey && !e.altKey) return; e.preventDefault(); const r = svg.getBoundingClientRect(); zoom(e.deltaY < 0 ? .82 : 1.22, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }, { passive: false });
+let grab = null;
+svg.addEventListener('pointerdown', e => { if (view.w >= box.w) return; grab = { x: e.clientX, y: e.clientY, v: { ...view } }; svg.setPointerCapture(e.pointerId); svg.classList.add('drag'); });
+svg.addEventListener('pointermove', e => { if (!grab) return; const k = view.w / svg.getBoundingClientRect().width; setView({ ...grab.v, x: grab.v.x - (e.clientX - grab.x) * k, y: grab.v.y - (e.clientY - grab.y) * k }); });
+for (const t of ['pointerup', 'pointercancel']) svg.addEventListener(t, () => { grab = null; svg.classList.remove('drag'); });
+svg.addEventListener('dblclick', e => { const r = svg.getBoundingClientRect(); zoom(.5, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); });
+
+/* ---------- 國力消長 ---------- */
+const W = 1400, H = 190, last = F.length - 1, px = i => W * i / Math.max(1, last), py = v => H - 8 - (H - 16) * v / C.length;
+const chart = sv('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': '各國城數消長' });
+const step = Math.max(1, Math.floor(last / 500)), ticks = [];
+for (let i = 0; i < last; i += step) ticks.push(i);
+ticks.push(last);
+const layers = [], floor = ticks.map(() => 0);
+chart.append(sv('rect', { x: 0, y: 8, width: W, height: H - 16, fill: '#1b2540' }));
+for (const f of byHome) {
+  const low = floor.slice();
+  ticks.forEach((d, k) => floor[k] += stat(f, d, 0));
+  const path = 'M' + ticks.map((d, k) => `${px(d).toFixed(1)} ${py(floor[k]).toFixed(1)}`).join('L') + 'L' + ticks.map((d, k) => `${px(d).toFixed(1)} ${py(low[k]).toFixed(1)}`).reverse().join('L') + 'Z';
+  const p = sv('path', { d: path, fill: N[f].color, stroke: '#0e1525', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' });
+  chart.append(p); layers[f] = p;
+}
+N.forEach(n => { if (n.fallen_day) chart.append(sv('path', { d: `M${px(n.fallen_day) - 5} 0h10l-5 8z`, fill: '#ece6d6' })); });
+const cursor = sv('line', { y1: 0, y2: H, stroke: '#fff', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' });
+chart.append(cursor);
+const tip = el('div', { class: 'tip num', hidden: '' });
+$('trend').append(chart, tip);
+const dayAt = e => { const r = chart.getBoundingClientRect(); return Math.max(0, Math.min(last, Math.round((e.clientX - r.left) / r.width * last))); };
+chart.addEventListener('pointermove', e => {
+  const d = dayAt(e), r = chart.getBoundingClientRect(), x = e.clientX - r.left;
+  const top = N.map((_, f) => f).filter(f => stat(f, d, 0)).sort((a, b) => stat(b, d, 0) - stat(a, d, 0));
+  tip.hidden = false;
+  tip.replaceChildren(el('div', { class: 'mute' }, `${dayName(d)}，尚存 ${top.length} 國`), ...top.slice(0, 8).map(f => el('div', {}, chip(f), el('b', {}, String(stat(f, d, 0))), ` 城　${N[f].name}`)), top.length > 8 ? el('div', { class: 'mute' }, `另有 ${top.length - 8} 國`) : null);
+  tip.style.left = `${x > r.width * .6 ? x - tip.offsetWidth - 12 : x + 12}px`; tip.style.top = '28px';
+});
+chart.addEventListener('pointerleave', () => tip.hidden = true);
+chart.addEventListener('click', e => { stop(); show(dayAt(e)); });
+
+/* ---------- 國力表、軍記、會戰 ---------- */
+let focus = -1, at = -1, timer = null;
+const rows = N.map((n, f) => {
+  const pick = el('button', { type: 'button' }, chip(f), n.name), cell = Array.from({ length: 5 }, () => el('td'));
+  const who = el('td', {}, pick, n.author ? el('span', { class: 'mute' }, `　${n.author}`) : null);
+  const tr = el('tr', {}, cell[0], who, ...cell.slice(1));
+  tr.onclick = () => setFocus(focus === f ? -1 : f);
+  return { tr, cell };
+});
+function drawRanking(day) {
+  const alive = f => stat(f, day, 0) > 0;
+  const order = N.map((_, f) => f).sort((a, b) => alive(b) - alive(a) || (alive(a) ? stat(b, day, 0) - stat(a, day, 0) || stat(b, day, 1) - stat(a, day, 1) : N[a].rank - N[b].rank));
+  $('ranking').replaceChildren(...order.map((f, i) => {
+    const { tr, cell } = rows[f], live = alive(f);
+    tr.className = (live ? '' : 'dead') + (f === focus ? ' on' : '');
+    const text = live ? [i + 1, stat(f, day, 0), big(stat(f, day, 1)), stat(f, day, 3), big(stat(f, day, 2))] : [N[f].rank, 0, `第 ${N[f].fallen_day} 天滅亡`, '', ''];
+    cell.forEach((c, k) => c.textContent = text[k]);
+    return tr;
+  }));
+}
+const entries = [];
+F.forEach((f, i) => f.e.forEach(([type, text, city, who]) => entries.push({ i, type, text, city, who })));
+const heavy = e => e.type === 'eliminated' || e.type === 'end';
+let shown = [];
+function drawLog() {
+  // 全域模式只列大事與當日前後；關注單一國家時列出它的一切
+  const list = focus < 0 ? entries.filter(e => heavy(e) || Math.abs(e.i - at) <= 1) : entries.filter(e => e.who.includes(focus) && Math.abs(e.i - at) <= 40);
+  $('logNote').textContent = focus < 0 ? '列出所有滅國事件，以及目前日期前後一天的會戰與攻城。' : `列出${N[focus].name}在目前日期前後 40 天內的事件。`;
+  shown = list.map(e => {
+    const b = el('button', { type: 'button', class: e.i === at ? 'now' : '' }, el('span', { class: 'when num' }, dayName(e.i)), el('span', { class: e.type }, e.text));
+    b.onclick = () => { stop(); show(e.i); if (e.city >= 0 && view.w < box.w) setView({ ...view, x: C[e.city].x - view.w / 2, y: C[e.city].y - view.h / 2 }); };
+    return { e, b };
+  });
+  $('log').replaceChildren(...shown.map(s => s.b));
+  const now = shown.find(s => s.e.i >= at);
+  $('log').scrollTop = now ? now.b.offsetTop - $('log').offsetTop - 80 : 0;
+}
+let chosen = 0;
+function drawFights() {
+  const list = F[at].b.filter(b => focus < 0 || b.s.some(s => s.f === focus)).sort((a, b) => b.s.reduce((n, s) => n + s.n[0], 0) - a.s.reduce((n, s) => n + s.n[0], 0));
+  if (!list.length) { $('fights').replaceChildren(); return; }
+  chosen = Math.min(chosen, list.length - 1);
+  const b = list[chosen], own = b.o < 0 ? '中立' : N[b.o].name;
+  const nav = el('nav', {}, ...list.slice(0, 16).map((x, i) => { const t = el('button', { type: 'button', class: i === chosen ? 'on' : '' }, `${C[x.c].name}（${x.s.map(s => N[s.f].name).join('、')}）`); t.onclick = () => { chosen = i; drawFights(); }; return t; }));
+  const top = Math.max(...b.s.flatMap(s => s.n));
+  const kit = q => [L.weapon[q[1]], q[2] !== 'none' && L.armor[q[2]], q[3] !== 'none' && L.gear[q[3]]].filter(Boolean).join('+');
+  const sides = b.s.map(s => {
+    const line = sv('svg', { viewBox: '0 0 400 64', preserveAspectRatio: 'none', role: 'img', 'aria-label': `每回合在場人數 ${s.n.join('、')}` });
+    const pts = s.n.map((v, i) => `${400 * i / Math.max(1, s.n.length - 1)} ${60 - 54 * v / top}`);
+    line.append(sv('path', { d: `M0 60L${pts.join('L')}L400 60Z`, fill: N[s.f].color, opacity: .35 }), sv('path', { d: 'M' + pts.join('L'), fill: 'none', stroke: N[s.f].color, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
+    return el('div', { class: 'side' }, el('h3', {}, chip(s.f), `${N[s.f].name}　${RESULT[s.r]}`),
+      el('p', { class: 'num' }, `戰力 ${s.p}，${s.n[0]} 人 → 戰後 ${s.a} 人，殺傷 ${s.k}`), line,
+      el('div', { class: 'mute note' }, '每回合在場人數'),
+      el('div', { class: 'scroll' }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, ...['小隊', '裝備', '位置', '人數', '殺傷', '結局'].map(t => el('th', { scope: 'col' }, t)))),
+        el('tbody', {}, ...s.q.slice(0, 14).map(q => el('tr', {}, el('td', {}, L.unit[q[0]]), el('td', { class: 'mute' }, kit(q)), el('td', {}, q[4] === 'front' ? '前排' : '後排'), el('td', {}, `${q[5]}→${q[6]}`), el('td', {}, String(q[9])), el('td', {}, { active: '在場', routed: '潰逃', withdrawn: '撤退' }[q[8]])))))));
+  });
+  $('fights').replaceChildren(el('h2', {}, `${dayName(at)}的會戰`), nav, el('p', { class: 'note' }, b.t, el('span', { class: 'mute' }, `　城主：${own}｜${L.weather[F[at].w]}｜${L.terrain[C[b.c].terrain]}`)), el('div', { class: 'sides' }, ...sides));
+}
+
+/* ---------- 播放 ---------- */
+function show(day, moving) {
+  at = Math.max(0, Math.min(last, day));
+  const f = F[at];
+  $('day').textContent = dayName(at);
+  $('sub').textContent = `${L.weather[f.w]}，尚存 ${N.filter((_, i) => stat(i, at, 0) > 0).length} 國`;
+  drawLand(at); drawArmies(f);
+  const seen = new Set();
+  clashLayer.replaceChildren(...f.b.filter(b => !seen.has(b.c) && seen.add(b.c)).map(b => sv('circle', { class: 'clash', cx: C[b.c].x, cy: C[b.c].y, r: 24 * zoomScale() })));
+  cursor.setAttribute('x1', px(at)); cursor.setAttribute('x2', px(at));
+  $('seek').value = at; $('seek').setAttribute('aria-valuetext', dayName(at));
+  drawRanking(at);
+  if (!moving) { drawLog(); drawFights(); }
+}
+function setFocus(f) {
+  focus = f; chosen = 0; $('focus').value = f;
+  layers.forEach((p, i) => p.setAttribute('opacity', f < 0 || f === i ? 1 : .3));
+  show(at);
+}
+function stop() { if (timer) { clearInterval(timer); timer = null; $('play').textContent = '播放'; svg.classList.remove('slow'); drawLog(); drawFights(); } }
+function play() {
+  if (at >= last) show(0);
+  const speed = +$('speed').value, jump = Math.max(1, Math.round(speed / 20));
+  $('play').textContent = '暫停';
+  svg.classList.toggle('slow', speed <= 2);
+  timer = setInterval(() => { if (at >= last) return stop(); show(at + jump, true); if (at >= last) stop(); }, 1000 * jump / speed);
+}
+$('play').onclick = () => timer ? stop() : play();
+$('speed').onchange = () => { if (timer) { clearInterval(timer); play(); } };
+const go = d => { stop(); show(d); };
+$('prev').onclick = () => go(at - 1);
+$('next').onclick = () => go(at + 1);
+$('nextBig').onclick = () => { const e = entries.find(e => e.i > at && (focus < 0 ? heavy(e) : e.who.includes(focus) && e.type !== 'starving')); if (e) go(e.i); };
+$('seek').max = last;
+$('seek').oninput = e => go(+e.target.value);
+$('focus').append(el('option', { value: -1 }, '全部國家'), ...N.map((n, i) => el('option', { value: i }, n.name)));
+$('focus').onchange = e => setFocus(+e.target.value);
+$('title').textContent = `${D.map.name}　${N.length} 國大戰`;
+$('title').title = D.result.reason;
+setView({ ...box });
+show(0);
+})();
+</script>
+</body>
+</html>
