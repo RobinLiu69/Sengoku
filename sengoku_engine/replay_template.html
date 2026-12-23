@@ -7,118 +7,228 @@
 <style>
 :root {
   color-scheme: dark;
-  --page: #0e1525; --paper: #131b30; --raise: #1b2540; --line: #2d3856;
-  --ink: #ece6d6; --mute: #a3a9bb; --gold: #cfa95f;
+  --page: #0e1525; --paper: #131b30; --raise: #1b2540; --line: #2d3856; --deep: #0b1120;
+  --ink: #ece6d6; --mute: #a3a9bb; --gold: #cfa95f; --good: #7fc48d; --bad: #e98a7a;
   --serif: "Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", serif;
   --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.6 var(--sans); }
-main { max-width: 1480px; margin: 0 auto; padding: 18px 20px 56px; }
-h1, h2, h3 { margin: 0; font-family: var(--serif); font-weight: 700; line-height: 1.3; }
-h2 { font-size: 18px; color: var(--gold); }
-button, select { font: inherit; color: var(--ink); background: var(--raise); border: 1px solid var(--line);
-  border-radius: 4px; padding: 6px 14px; min-height: 36px; cursor: pointer; }
+main { max-width: 1760px; margin: 0 auto; padding: 14px 18px 56px; }
+h1, h2, h3, h4 { margin: 0; font-family: var(--serif); font-weight: 700; line-height: 1.3; }
+h2 { font-size: 19px; color: var(--gold); }
+button, select, input { font: inherit; color: var(--ink); background: var(--raise); border: 1px solid var(--line); border-radius: 4px; }
+button, select { padding: 5px 12px; min-height: 36px; cursor: pointer; }
+input { padding: 5px 10px; min-height: 36px; }
 button:hover, select:hover { border-color: var(--gold); }
 button:disabled { opacity: .45; cursor: default; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .num { font-variant-numeric: tabular-nums; }
 .mute { color: var(--mute); }
-.chip { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 8px; vertical-align: -1px; }
+.good { color: var(--good); } .bad { color: var(--bad); }
+.chip { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 2px; margin-right: 7px; vertical-align: -1px; }
+.link { all: unset; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.link:hover { text-decoration-color: var(--gold); }
+.link:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.term { border-bottom: 1px dotted var(--mute); cursor: help; }
 
-.head { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: baseline; margin-bottom: 12px; }
-.head h1 { font-size: clamp(20px, 2.6vw, 28px); }
-.head .day { margin-left: auto; font: 700 clamp(24px, 3vw, 34px)/1.1 var(--serif); color: var(--gold); min-width: 5.2em; text-align: right; }
+/* 頁首與播放列 */
+.top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 12px; }
+.top h1 { font-size: 21px; margin-right: 6px; }
+.date { display: flex; align-items: baseline; gap: 10px; min-width: 15em; }
+.date b { font: 700 26px/1.1 var(--serif); color: var(--gold); }
+.top .play { background: var(--gold); border-color: var(--gold); color: #171208; font-weight: 700; min-width: 84px; }
+.top label { font-size: 14px; color: var(--mute); display: flex; gap: 7px; align-items: center; }
+.top .right { margin-left: auto; }
+#find { width: 11em; }
 
-.map { position: relative; background: #0b1120; border: 1px solid var(--gold); outline: 1px solid var(--gold);
-  outline-offset: 3px; margin: 4px; overflow: hidden; }
-.map svg { display: block; width: 100%; touch-action: pan-y; cursor: grab; user-select: none; }
-.map svg.drag { cursor: grabbing; }
+/* 地圖 */
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) 432px; gap: 16px; align-items: start; }
+.map { position: relative; background: var(--deep); border: 1px solid var(--gold); overflow: hidden; }
+.map svg { display: block; width: 100%; touch-action: pan-y; user-select: none; }
+.map svg.free { cursor: grab; } .map svg.drag { cursor: grabbing; }
+.map [data-pick] { cursor: pointer; }
+.modes { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; }
+.modes button { border-radius: 0; margin-left: -1px; padding: 3px 11px; min-height: 32px; font-size: 14px; background: rgb(19 27 48 / .88); }
+.modes button[aria-pressed=true] { background: var(--gold); color: #171208; border-color: var(--gold); }
 .tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; }
-.tools button { padding: 4px 12px; }
+.tools button { padding: 3px 11px; min-height: 32px; background: rgb(19 27 48 / .88); }
+.legend { position: absolute; left: 10px; bottom: 10px; max-width: 62%; display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 5px 10px; font-size: 13px;
+  background: rgb(11 17 32 / .82); border-radius: 4px; }
+.legend i { margin-right: 5px; }
 .land { transition: fill .35s, fill-opacity .35s; }
-.road { stroke: #0b1120; stroke-opacity: .5; }
-.road.sea { stroke: var(--gold); stroke-opacity: .35; stroke-dasharray: 3 7; }
-.border { stroke: #0b1120; stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.country { font-family: var(--serif); font-weight: 700; text-anchor: middle; fill: #fff; paint-order: stroke;
-  stroke: #0b1120; stroke-width: 7px; stroke-linejoin: round; pointer-events: none; }
-.town { font: 13px var(--sans); text-anchor: middle; fill: #fff; paint-order: stroke; stroke: #0b1120; stroke-width: 4px;
-  pointer-events: none; }
-.men { font: 600 13px var(--sans); text-anchor: middle; fill: #fff; paint-order: stroke; stroke: #0b1120; stroke-width: 3.5px;
-  pointer-events: none; }
+.road { stroke: #f1e7cc; stroke-opacity: .34; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.road.highway { stroke-opacity: .62; stroke-width: 2; }
+.road.pass { stroke-dasharray: 1.5 3; stroke-width: 1.8; stroke-opacity: .6; }
+.road.forest { stroke: #b9d8ae; stroke-opacity: .5; }
+.road.river { stroke: #a9cdf0; stroke-opacity: .55; }
+.road.sea { stroke: var(--gold); stroke-opacity: .4; stroke-dasharray: 3 7; stroke-width: 1.4; }
+.border { stroke: var(--deep); stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.country { font-family: var(--serif); font-weight: 700; text-anchor: middle; fill: #fff; paint-order: stroke; stroke: var(--deep); stroke-linejoin: round; pointer-events: none; }
+.tag { font-family: var(--sans); text-anchor: middle; fill: #fff; paint-order: stroke; stroke: var(--deep); stroke-width: 3.5px; pointer-events: none; }
+.glyph { font-family: var(--sans); font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .slow .army { transition: transform .4s linear; }
-.clash { fill: none; stroke: #fff; stroke-width: 4; animation: clash .9s ease-out infinite; transform-box: fill-box;
-  transform-origin: center; pointer-events: none; }
-@keyframes clash { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+.trail { fill: none; stroke: #fff; stroke-opacity: .75; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; pointer-events: none; }
+.plan { fill: none; stroke: var(--gold); stroke-width: 2.5; stroke-dasharray: 7 5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.ring { fill: none; stroke: var(--gold); stroke-width: 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.wave { fill: none; stroke: #fff; stroke-width: 3; animation: wave 1.1s ease-out infinite; transform-box: fill-box; transform-origin: center; pointer-events: none; }
+@keyframes wave { from { transform: scale(.7); opacity: 1; } to { transform: scale(1.8); opacity: 0; } }
 
-.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0 6px; }
-.controls .play { background: var(--gold); border-color: var(--gold); color: #171208; font-weight: 700; min-width: 92px; }
-.controls label { font-size: 14px; color: var(--mute); display: flex; gap: 8px; align-items: center; }
-.controls .right { margin-left: auto; }
-.trend { position: relative; margin-top: 10px; }
-.trend svg { display: block; width: 100%; height: 190px; cursor: pointer; touch-action: pan-y; }
-.trend p, .note { margin: 0 0 6px; font-size: 13px; }
-.tip { position: absolute; z-index: 2; pointer-events: none; background: var(--raise); border: 1px solid var(--line); border-radius: 4px;
-  padding: 6px 10px; font-size: 13px; white-space: nowrap; }
-input[type=range] { width: 100%; accent-color: var(--gold); margin: 4px 0 0; }
+/* 時間軸 */
+.time { margin-top: 10px; }
+.time header { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 13px; color: var(--mute); }
+.time select { min-height: 30px; padding: 1px 8px; font-size: 13px; }
+.stream { position: relative; height: 132px; margin-top: 6px; cursor: pointer; touch-action: pan-y; }
+.stream svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stream span { position: absolute; transform: translate(-50%, -50%); font: 700 12px var(--serif); white-space: nowrap; pointer-events: none; }
+.seasons { position: relative; height: 18px; font-size: 11px; color: var(--mute); overflow: hidden; }
+.seasons span { position: absolute; top: 0; height: 100%; border-left: 1px solid var(--line); padding-left: 4px; white-space: nowrap; overflow: hidden; }
+input[type=range] { display: block; width: 100%; min-height: 24px; padding: 0; border: 0; background: none; accent-color: var(--gold); margin: 2px 0 0; }
 
-.lower { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 32px; margin-top: 24px; align-items: start; }
+/* 詳細資料面板 */
+.panel { background: var(--paper); border: 1px solid var(--line); padding: 14px 16px 18px; overflow-y: auto; height: var(--stage, 720px); scrollbar-gutter: stable; }
+.panel h3 { font-size: 15px; color: var(--gold); margin: 18px 0 6px; }
+.title { display: flex; align-items: flex-start; gap: 8px; }
+.title h2 { font-size: 21px; color: var(--ink); flex: 1; }
+.title button { min-height: 30px; padding: 1px 9px; font-size: 13px; }
+.panel p { margin: 4px 0; font-size: 14px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; font-size: 13px; }
+.tags > * { border: 1px solid var(--line); border-radius: 4px; padding: 1px 8px; }
+.tags .warn { border-color: var(--bad); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 10px 14px; margin: 12px 0 4px; }
+.tiles div { min-width: 0; }
+.tiles b { display: block; font-size: 19px; font-weight: 600; line-height: 1.25; }
+.tiles small { color: var(--mute); font-size: 12.5px; }
+.meter { display: grid; grid-template-columns: 3.4em 1fr auto; gap: 10px; align-items: center; font-size: 13.5px; margin: 6px 0; }
+.meter i { height: 7px; border-radius: 4px; background: #3a3524; overflow: hidden; }
+.meter i::before { content: ""; display: block; height: 100%; width: var(--v); background: var(--gold); border-radius: 4px; }
+.meter.low i { background: #43292a; } .meter.low i::before { background: var(--bad); }
+.array { display: grid; grid-template-columns: 58px 1fr 58px; gap: 4px; }
+.array .line { grid-column: 2; display: flex; gap: 2px; height: 30px; }
+.array .side { grid-row: 1 / span 3; display: flex; flex-direction: column; gap: 2px; }
+.array .side.r { grid-column: 3; }
+.array em { flex: 1; min-width: 0; font-style: normal; display: grid; place-items: center; font-size: 12px; border-radius: 3px; overflow: hidden; white-space: nowrap; }
+.array .void { border: 1px dashed var(--line); color: var(--mute); background: none; }
+.squad { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.squad small { color: var(--mute); font-size: 12.5px; }
+.squad .r { text-align: right; }
+.list { display: grid; }
+.list > * { display: flex; width: 100%; gap: 8px; align-items: baseline; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  padding: 6px 4px; font-size: 14px; min-height: 0; }
+.list button:hover { background: var(--raise); }
+.list .when { flex: none; width: 5.2em; color: var(--gold); }
+.list .end { margin-left: auto; flex: none; color: var(--mute); }
+.list .chip { align-self: center; margin-right: 0; }
+.slots { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13.5px; }
+.slots > * { border: 1px solid var(--line); border-radius: 4px; padding: 3px 9px; }
+.slots .void { border-style: dashed; color: var(--mute); }
+.fate { display: flex; height: 16px; gap: 1px; position: relative; }
+.fate i { min-width: 1px; }
+.fate b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #fff; }
+.plot { position: relative; }
+.plot svg { display: block; width: 100%; height: var(--h, 74px); }
+.plot .top-v, .plot .low-v { position: absolute; left: 0; font-size: 11.5px; color: var(--mute); pointer-events: none; }
+.plot .top-v { top: -2px; } .plot .low-v { bottom: 0; }
+.multi { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.multi small { display: flex; justify-content: space-between; color: var(--mute); font-size: 12.5px; }
+.multi small b { color: var(--ink); font-weight: 600; }
+.trace { display: flex; gap: 2px; margin-top: 3px; grid-column: 1 / -1; }
+.trace i { width: 22px; height: 20px; font: 12px/20px var(--sans); text-align: center; background: var(--raise); border-radius: 2px; cursor: help; }
+.trace .hit { background: #6d4c1f; } .trace .idle { opacity: .5; }
+.vs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0 4px; }
+.vs h4 { font-size: 16px; }
+.vs p { font-size: 13px; }
+.keys { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12.5px; color: var(--mute); }
+.hint { font-size: 13px; color: var(--mute); }
+
+/* 下半部 */
+.lower { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 34px; margin-top: 30px; align-items: start; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 8px; }
-th, td { padding: 6px 10px 6px 0; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; font-weight: 400; }
-th:nth-child(2), td:nth-child(2) { text-align: left; }
+th, td { padding: 6px 12px 6px 0; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; font-weight: 400; }
+th:nth-child(2), td:nth-child(2), th:nth-child(3), td:nth-child(3) { text-align: left; }
 thead th { color: var(--mute); font-size: 13px; }
-.ranking tbody tr { cursor: pointer; }
-.ranking tbody tr:hover, .ranking tr.on { background: var(--raise); }
-.ranking tr.dead { opacity: .5; }
-.ranking button { all: unset; cursor: pointer; }
-.ranking button:focus-visible { outline: 2px solid var(--gold); }
-.log { max-height: 420px; overflow-y: auto; margin-top: 8px; border-top: 1px solid var(--line); }
-.log button { display: grid; grid-template-columns: 76px 1fr; gap: 8px; width: 100%; text-align: left; border: 0;
-  border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 7px 6px; font-size: 14px; }
-.log button:hover { background: var(--paper); }
-.log button.now { background: var(--raise); }
-.log .when { color: var(--gold); }
-.log .eliminated { font-weight: 700; }
-.fights { margin-top: 28px; }
-.fights nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-.fights nav button.on { border-color: var(--gold); color: var(--gold); }
-.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 28px; }
-.side h3 { font-size: 17px; }
-.side p { margin: 2px 0; font-size: 14px; }
-.side svg { width: 100%; height: 64px; display: block; margin-top: 6px; }
-.side td:nth-child(1), .side th:nth-child(1) { text-align: left; }
-@media (max-width: 640px) { .tools { position: static; padding: 8px; justify-content: flex-end; } }
-@media (max-width: 980px) {
-  .lower { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .controls .right { margin-left: 0; }
+thead button { all: unset; cursor: pointer; }
+thead button:focus-visible { outline: 2px solid var(--gold); }
+thead [aria-sort] button { color: var(--gold); }
+tbody tr { cursor: pointer; }
+tbody tr:hover, tbody tr.on { background: var(--raise); }
+tbody tr.dead { opacity: .55; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.filters button { min-height: 30px; padding: 1px 10px; font-size: 13.5px; }
+.filters [aria-pressed=true] { border-color: var(--gold); color: var(--gold); }
+#log { max-height: 520px; overflow-y: auto; border-top: 1px solid var(--line); }
+#log .e-eliminated, #log .e-end { font-weight: 700; }
+.tree { display: grid; grid-template-columns: 4.2em repeat(var(--cols), minmax(132px, 1fr)); gap: 6px 10px; margin-top: 10px; min-width: 900px; font-size: 14px; }
+.tree h4 { font-size: 15px; align-self: center; }
+.tree > div { display: grid; gap: 5px; align-content: center; }
+.tree > .rule { grid-column: 1 / -1; height: 1px; background: var(--line); }
+.tech { border: 1px dashed var(--line); border-radius: 4px; padding: 4px 9px; color: var(--mute); display: flex; justify-content: space-between; gap: 8px; cursor: help; }
+.tech.done { background: #3a3118; border: 1px solid var(--gold); color: var(--ink); }
+.tech.next { border: 1px solid var(--mute); color: var(--ink); }
+.tech small { font-size: 12px; color: var(--mute); }
+section.wide { margin-top: 34px; }
+.bar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+
+.tip { position: fixed; z-index: 9; pointer-events: none; max-width: 320px; background: #232f50; border: 1px solid var(--mute); border-radius: 4px; padding: 6px 10px; font-size: 13px; line-height: 1.5; box-shadow: 0 6px 18px rgb(0 0 0 / .4); }
+.tip b { display: block; }
+@media (max-width: 1180px) {
+  .stage { grid-template-columns: minmax(0, 1fr); }
+  .panel { height: auto; }
+  .panel.open { position: fixed; inset: auto 0 0; z-index: 5; height: 54vh; border: 0; border-top: 2px solid var(--gold); box-shadow: 0 -10px 30px rgb(0 0 0 / .5); }
+  body:has(.panel.open) main { padding-bottom: 58vh; }
+  .panel.open .title { position: sticky; top: -14px; margin: -14px -16px 0; padding: 14px 16px 8px; background: var(--paper); z-index: 1; }
+  .lower { grid-template-columns: minmax(0, 1fr); }
+  .top .right { margin-left: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .slow .army, .land { transition: none; } .clash { animation: none; } }
+@media (max-width: 640px) {
+  main { padding: 10px 10px 40px; }
+  .modes, .tools, .legend { position: static; max-width: none; padding: 6px 8px; }
+  .modes button { flex: 1; }
+  .tools { justify-content: flex-end; }
+}
+@media (prefers-reduced-motion: reduce) { .slow .army, .land { transition: none; } .wave { animation: none; } }
 </style>
 </head>
 <body>
 <main>
-  <div class="head"><h1 id="title"></h1><span id="sub" class="mute"></span><span class="day num" id="day" aria-live="off"></span></div>
-  <div class="map" id="map"><div class="tools"><button id="zin" aria-label="放大">＋</button><button id="zout" aria-label="縮小">－</button><button id="zall">全圖</button></div></div>
-  <div class="controls">
+  <div class="top">
+    <h1 id="title"></h1>
+    <div class="date num"><b id="day"></b><span id="season"></span></div>
     <button class="play" id="play">播放</button>
-    <button id="prev">前一日</button>
-    <button id="next">後一日</button>
+    <button id="prev" aria-label="前一日">◀</button>
+    <button id="next" aria-label="後一日">▶</button>
     <button id="nextBig">下一件大事</button>
-    <label class="right">關注
-      <select id="focus"></select></label>
-    <label>速度
-      <select id="speed"><option value="2">慢</option><option value="7" selected>普通</option><option value="20">快</option><option value="60">極快</option></select></label>
+    <label>速度 <select id="speed"><option value="2">慢</option><option value="7" selected>普通</option><option value="20">快</option><option value="60">極快</option></select></label>
+    <label class="right">關注 <select id="focus"></select></label>
+    <label>尋找 <input id="find" list="names" placeholder="城、國家、大將"></label><datalist id="names"></datalist>
   </div>
-  <input type="range" id="seek" min="0" step="1" aria-label="日期">
-  <div class="trend" id="trend"><p class="mute">各國城數消長（高度為城數，由下往上依居城由西到東排列；深色為中立城。點選可跳到該日，三角形標記是滅國）</p></div>
+  <div class="stage">
+    <div id="board">
+      <div class="map" id="map">
+        <div class="modes" id="modes" role="group" aria-label="地圖圖層"></div>
+        <div class="legend" id="legend"></div>
+        <div class="tools"><button id="zin" aria-label="放大">＋</button><button id="zout" aria-label="縮小">－</button><button id="zall">全圖</button></div>
+      </div>
+      <div class="time">
+        <header><label>各國消長 <select id="metric"></select></label><span id="metricNote"></span></header>
+        <div class="stream" id="stream"></div>
+        <div class="seasons" id="seasons" aria-hidden="true"></div>
+        <input type="range" id="seek" min="0" step="1" aria-label="日期">
+      </div>
+    </div>
+    <aside class="panel" id="panel" aria-label="詳細資料"></aside>
+  </div>
   <div class="lower">
-    <section><h2>各國國力</h2><p class="mute note">點選國家可只看它的部隊、會戰與軍記。</p>
-      <div class="scroll"><table class="ranking num"><thead><tr><th>名次</th><th>國家</th><th>城</th><th>兵力</th><th>日收入</th><th>庫存金</th></tr></thead><tbody id="ranking"></tbody></table></div></section>
-    <section><h2>軍記</h2><p class="mute note" id="logNote"></p><div class="log" id="log"></div></section>
+    <section><h2>各國國力</h2><p class="hint">點欄位名稱可以排序，點國家看詳細資料。</p>
+      <div class="scroll"><table class="num"><thead><tr id="heads"></tr></thead><tbody id="ranking"></tbody></table></div></section>
+    <section><h2>軍記</h2><div class="filters" id="filters"></div><div class="list" id="log"></div></section>
   </div>
-  <section class="fights" id="fights"></section>
+  <section class="wide"><div class="bar"><h2>文明樹</h2><label class="mute">國家 <select id="learner"></select></label><span class="mute" id="treeNote"></span></div>
+    <div class="scroll"><div class="tree" id="tree"></div></div></section>
 </main>
+<div class="tip" id="tip" role="tooltip" hidden></div>
 <script id="data" type="application/octet-stream">__DATA__</script>
 <script>
 (async () => {
@@ -126,13 +236,40 @@ const $ = id => document.getElementById(id);
 const bytes = Uint8Array.from(atob($('data').textContent.trim()), c => c.charCodeAt(0));
 if (!window.DecompressionStream) { document.querySelector('main').textContent = '這份回放需要較新的瀏覽器（2023 年之後的 Chrome、Edge、Firefox 或 Safari）。'; return; }
 const D = JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).text());
-const F = D.frames, L = D.labels, C = D.map.cities, N = D.factions, NS = 'http://www.w3.org/2000/svg';
+const C = D.map.cities, N = D.nations, A = D.armies, K = D.kits, BOOK = D.book, last = D.last, NS = 'http://www.w3.org/2000/svg';
+const crowd = b => b.sides.reduce((n, s) => n + s.men[0], 0);     // 會戰雙方總人數
 const RESULT = { win: '勝', lose: '敗', draw: '未分勝負', collapse: '同歸於盡' };
+const STATUS = { active: '在場', routed: '潰逃', withdrawn: '撤退' };
 
+/* ---------- 資料解碼 ---------- */
+// 欄位的變動紀錄 [隔幾天, 值, …] → { d: [日期…], v: [值…] }
+const track = list => { const d = [], v = []; for (let i = 0, day = 0; i < list.length; i += 2) { day += list[i]; d.push(day); v.push(list[i + 1]); } return { d, v }; };
+const val = (t, day) => { if (!t.d.length || day < t.d[0]) return undefined; let lo = 0, hi = t.d.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t.d[m] <= day) lo = m; else hi = m - 1; } return t.v[lo]; };
+const sums = list => { let now = 0; return list.map(v => now += v); };
+for (const group of [A, C]) for (const [i, x] of group.entries()) {
+  const source = group === C ? D.cities[i] : x;
+  for (const [k, v] of Object.entries(source)) if (Array.isArray(v)) x[k] = track(v);
+}
+for (const n of N) { n.history = n.history.map(sums); n.realm = track(n.realm); n.armies = []; }
+A.forEach((a, i) => { a.i = i; a.first = a.spot.d[0]; a.battles = []; N[a.f].armies.push(i); });
+const REGIONS = Object.keys(D.weather);
+const sky = {}, warmth = {};
+for (const r of REGIONS) { sky[r] = track(D.weather[r]); warmth[r] = sums(D.temperature[r]); }
+const H = { cities: 0, men: 1, gold: 2, income: 3, value: 4, rice: 5, farm: 6, study: 7, techs: 8, power: 9, ships: 10 };
+const stat = (f, day, k) => N[f].history[H[k]][day] ?? 0;
+const alive = (f, day) => stat(f, day, 'cities') > 0;
+const present = (a, day) => a.first <= day && day <= a.last;
+const men = (a, day) => (val(a.squads, day) || []).reduce((s, q) => s + q[2], 0);
+D.battles.forEach((b, i) => { b.i = i; b.armies.forEach(x => { if (x[0] >= 0) A[x[0]].battles.push(i); }); });
+const battlesOn = Array.from({ length: last + 1 }, () => []);
+D.battles.forEach(b => battlesOn[b.d].push(b));
+D.events = D.events.map(([day, type, text, city, who, by, road]) => ({ day, type, text, city, who, by, road }));
+
+/* ---------- 小工具 ---------- */
 function el(tag, attrs, ...kids) {
   const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
-  node.append(...kids.filter(k => k !== null && k !== undefined));
+  for (const [k, v] of Object.entries(attrs || {})) if (k.startsWith('on')) node[k] = v; else if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v);
+  node.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
   return node;
 }
 function sv(tag, attrs, text) {
@@ -141,25 +278,46 @@ function sv(tag, attrs, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
-const chip = f => { const i = el('i', { class: 'chip' }); i.style.background = N[f].color; return i; };
-const big = n => n >= 100000 ? `${(n / 10000).toFixed(0)}萬` : n >= 10000 ? `${(n / 10000).toFixed(1)}萬` : String(n);
+const chip = f => { const i = el('i', { class: 'chip' }); i.style.background = f < 0 ? '#5a6480' : N[f].color; return i; };
+const big = n => n >= 100000 ? `${Math.round(n / 10000)}萬` : n >= 10000 ? `${(n / 10000).toFixed(1)}萬` : Math.round(n).toLocaleString('en-US');
 const dayName = i => i ? `第 ${i} 天` : '開局';
+const nation = f => f < 0 ? '中立' : N[f].name;
+const ink = color => { const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)); return .299 * r + .587 * g + .114 * b > 150 ? '#14100a' : '#fff'; };
+const word = (kind, id) => BOOK[kind]?.[id]?.[0] ?? id;
+const term = (kind, id, extra = '') => { const [name, text] = BOOK[kind]?.[id] ?? [id, '']; return el('span', { class: text && text !== '—' ? 'term' : '', 'data-tip': text && text !== '—' ? `${name}\n${text}` : null }, name + extra); };
+const link = (text, act) => el('button', { type: 'button', class: 'link', onclick: act }, text);
+const h3 = text => el('h3', {}, text);
+function season(day) {
+  const d = Math.max(0, day - 1), q = Math.floor(d / D.season_days);
+  return { year: Math.floor(q / 4) + 1, index: q % 4, name: D.seasons[q % 4][1], day: d % D.season_days + 1 };
+}
 
-/* ---------- 每日城池歸屬 ---------- */
-const owners = [];
-F.forEach((f, i) => { const now = i ? owners[i - 1].slice() : C.map(() => -1); for (const [c, o] of f.o) now[c] = o; owners.push(now); });
-const stat = (f, day, k) => { const h = N[f].history; return day < h.length ? h[day][k] : 0; };
-const byHome = N.map((_, i) => i).sort((a, b) => C[N[a].home].x - C[N[b].home].x);
+/* ---------- 提示框 ---------- */
+const tip = $('tip');
+function showTip(x, y, ...content) {
+  tip.replaceChildren(...content.flat());
+  tip.hidden = false;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = `${Math.max(6, x + 14 + w > innerWidth ? x - w - 12 : x + 14)}px`;
+  tip.style.top = `${Math.max(6, y + 16 + h > innerHeight ? y - h - 12 : y + 16)}px`;
+}
+const hideTip = () => tip.hidden = true;
+document.addEventListener('pointerover', e => {
+  const t = e.target.closest?.('[data-tip]');
+  if (!t) return;
+  const [head, ...rest] = t.dataset.tip.split('\n');
+  showTip(e.clientX, e.clientY, el('b', {}, head), rest.map(r => el('div', {}, r)));
+});
+document.addEventListener('pointerout', e => { if (e.target.closest?.('[data-tip]')) hideTip(); });
 
 /* ---------- 地圖 ---------- */
 const xs = C.map(c => c.x), ys = C.map(c => c.y);
 const box = { x: Math.min(...xs) - 130, y: Math.min(...ys) - 90, w: 0, h: 0 };
 box.w = Math.max(...xs) + 130 - box.x; box.h = Math.max(...ys) + 90 - box.y;
-if (box.h < box.w / 2.7) { const h = box.w / 2.7; box.y -= (h - box.h) / 2; box.h = h; }
-if (box.h > box.w / 1.7) { const w = box.h * 1.7; box.x -= (w - box.w) / 2; box.w = w; }
+if (box.h < box.w / 2) { const h = box.w / 2; box.y -= (h - box.h) / 2; box.h = h; }
+if (box.h > box.w / 1.6) { const w = box.h * 1.6; box.x -= (w - box.w) / 2; box.w = w; }
 const svg = sv('svg', { role: 'img', 'aria-label': D.map.name });
 let view = { ...box };
-const base = box.w / 1400;       // 讓線條與文字在不同大小的地圖上看起來一致
 const cells = [], edges = [];
 (function voronoi() {            // 每座城的領地：與其他城的中垂線圍成的範圍，再以海岸線裁切
   const m = 700, frame = [[box.x - m, box.y - m], [box.x + box.w + m, box.y - m], [box.x + box.w + m, box.y + box.h + m], [box.x - m, box.y + box.h + m]];
@@ -190,227 +348,587 @@ for (const [x, y] of [[0, 24], [48, 24], [24, 12], [24, 36]])
 defs.append(clip, waves);
 svg.append(defs, sv('rect', { x: box.x - 900, y: box.y - 900, width: box.w + 1800, height: box.h + 1800, fill: 'url(#waves)', opacity: .1 }));
 const ground = sv('g', { 'clip-path': 'url(#coast)' });
-const lands = cells.map((d, i) => { const p = sv('path', { class: 'land', d }); ground.append(p); return p; });
+const lands = cells.map((d, i) => { const p = sv('path', { class: 'land', d, 'data-pick': `city:${i}` }); ground.append(p); return p; });
 const borders = edges.map(([a, b, p, q]) => { const e = sv('line', { class: 'border', x1: p[0], y1: p[1], x2: q[0], y2: q[1] }); ground.append(e); return e; });
 svg.append(ground, sv('path', { d: D.map.coast, fill: 'none', stroke: '#cfa95f', 'stroke-opacity': .55, 'stroke-width': 1.2, 'vector-effect': 'non-scaling-stroke' }));
-for (const [a, b, , sea] of D.map.roads)
-  svg.append(sv('line', { class: 'road' + (sea ? ' sea' : ''), x1: C[a].x, y1: C[a].y, x2: C[b].x, y2: C[b].y, 'stroke-width': 1.4, 'vector-effect': 'non-scaling-stroke' }));
-const homes = new Set(N.map(n => n.home));
-const towns = C.map((c, i) => {
-  const r = homes.has(i) ? 6 : 4, g = sv('g'), tip = sv('title');
-  const dot = homes.has(i) ? sv('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r }) : sv('circle', { r });
-  dot.setAttribute('fill', '#0b1120'); dot.setAttribute('stroke', '#ece6d6'); dot.setAttribute('stroke-width', 1.5);
-  const label = sv('text', { class: 'town', y: 21 }, c.name);
-  g.append(sv('circle', { r: 15, fill: 'transparent' }), dot, label, tip);
-  svg.append(g);
-  return { g, tip, label };
-});
-const armyLayer = sv('g'), clashLayer = sv('g'), nameLayer = sv('g');
-svg.append(armyLayer, clashLayer, nameLayer);
-$('map').prepend(svg);
-
-const zoomScale = () => base * Math.max(.16, (view.w / box.w) ** .8);    // 放大地圖時，標記只略微變大
-const flags = new Map();
-const signs = N.map(n => { const t = sv('text', { class: 'country' }, n.name); nameLayer.append(t); return t; });
-function drawArmies(frame) {
-  const seen = new Set(), stack = {};
-  const scale = zoomScale();
-  for (const [id, f, name, men, away, from, to, t] of frame.a) {
-    seen.add(id);
-    let a = flags.get(id);
-    if (!a) {
-      const g = sv('g', { class: 'army' }), body = sv('path', { d: 'M0-10L9 7H-9Z', stroke: '#fff', 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' });
-      const count = sv('text', { class: 'men' }), tip = sv('title');
-      body.setAttribute('fill', N[f].color);
-      g.append(body, count, tip);
-      armyLayer.append(g);
-      flags.set(id, a = { g, body, count, tip });
-    }
-    let x = C[from].x, y = C[from].y;
-    if (to !== undefined) { x += (C[to].x - x) * t; y += (C[to].y - y) * t; }
-    const key = `${from}|${to}|${t}`, k = stack[key] = (stack[key] ?? -1) + 1;
-    x += (k % 4) * 11 * scale; y -= Math.floor(k / 4) * 10 * scale + (to === undefined ? 9 * scale : 0);
-    const size = Math.max(.7, Math.min(2.3, Math.sqrt(men / 500))) * scale;
-    a.g.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-    a.body.setAttribute('transform', `scale(${size.toFixed(2)})`);
-    a.g.style.opacity = (focus >= 0 && f !== focus ? .15 : 1) * (away ? .6 : 1);
-    const show = view.w < box.w * .55 || f === focus;
-    a.count.textContent = show ? big(men) : '';
-    a.count.setAttribute('y', -13 * size); a.count.style.fontSize = `${13 * scale}px`;
-    a.tip.textContent = `${N[f].name}「${name}」${men} 人${away ? '（敗退中）' : ''}`;
-  }
-  for (const [id, a] of flags) if (!seen.has(id)) { a.g.remove(); flags.delete(id); }
+const MARKS = { pass: '峠', forest: '林', river: '川' }, spots = [];
+for (const [a, b, , kind, name] of D.map.roads) {
+  svg.append(sv('line', { class: `road ${kind}`, x1: C[a].x, y1: C[a].y, x2: C[b].x, y2: C[b].y }));
+  if (name) { const g = sv('g', { x: 0 }); g.append(sv('text', { class: 'tag', y: 4, 'font-size': 11, opacity: .85 }, name)); spots.push({ g, x: (C[a].x + C[b].x) / 2, y: (C[a].y + C[b].y) / 2 }); svg.append(g); }
 }
-function drawLand(day) {
-  const own = owners[day];
-  lands.forEach((p, i) => {
-    const o = own[i];
-    p.setAttribute('fill', o < 0 ? '#39435c' : N[o].color);
-    p.setAttribute('fill-opacity', o < 0 ? .55 : focus >= 0 && o !== focus ? .22 : .82);
-  });
-  borders.forEach((e, k) => e.setAttribute('visibility', own[edges[k][0]] === own[edges[k][1]] ? 'hidden' : 'visible'));
+const homes = new Set(N.map(n => n.home));
+const CASTLE = { flat: '平', hilltop: '丘', mountain: '山', water: '水', fortress: '塞', capital: '京', port: '港', temple: '寺', manor: '館' };
+const GROUND = { plain: '平', hills: '丘', forest: '森', mountain: '山', marsh: '沢', river: '川', coast: '浜' };
+const towns = C.map((c, i) => {
+  const g = sv('g', { 'data-pick': `city:${i}` }), r = homes.has(i) ? 6 : 4.2;
+  const dot = homes.has(i) ? sv('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r }) : sv('circle', { r });
+  for (const [k, v] of Object.entries({ fill: '#0b1120', stroke: '#ece6d6', 'stroke-width': 1.5 })) dot.setAttribute(k, v);
+  const glyph = sv('text', { class: 'glyph', 'font-size': 11, fill: '#ece6d6', y: .5 }), label = sv('text', { class: 'tag', y: 23, 'font-size': 13 }, c.name);
+  g.append(sv('circle', { r: 15, fill: 'transparent' }), dot, glyph, label);
+  svg.append(g);
+  return { g, dot, label, glyph, home: homes.has(i) };
+});
+const routeLayer = sv('g'), armyLayer = sv('g'), fightLayer = sv('g'), skyLayer = sv('g'), nameLayer = sv('g');
+svg.append(routeLayer, armyLayer, fightLayer, nameLayer, skyLayer);
+$('map').prepend(svg);
+// 讓旗幟與文字在不同大小的地圖、不同寬度的螢幕上看起來一致
+const zoomScale = () => box.w / Math.max(480, svg.clientWidth * 1.26) * Math.max(.16, (view.w / box.w) ** .8);        // 放大地圖時，標記只略微變大
+const pixels = units => units * svg.clientWidth / view.w;                    // 地圖單位換算成螢幕像素
+const roomy = () => pixels(Math.sqrt(box.w * box.h / C.length)) > 105;       // 城與城之間夠寬，放得下所有文字
+const near = () => C.length < 40 || roomy();                                 // 顯示城名與細節
+
+/* ---------- 地圖圖層 ---------- */
+const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+const heat = t => t < 14 ? mix('#4f83c9', '#6b7185', Math.max(0, (t + 12) / 26)) : mix('#6b7185', '#d5793f', Math.min(1, (t - 14) / 19));
+const gilt = t => mix('#262d45', '#e6bd66', Math.min(1, Math.max(0, t)));
+const SOIL = { plain: '#8c9a55', hills: '#b08d4f', forest: '#3f7a4f', mountain: '#7d7486', marsh: '#4f8b8b', river: '#4a7fbd', coast: '#c9b27a' };
+const richest = Math.max(...C.map(c => Math.max(...c.income.v)));
+const MODES = {
+  power: { name: '勢力', fill: (i, o) => o < 0 ? ['#39435c', .55] : [N[o].color, focus >= 0 && o !== focus ? .22 : .82] },
+  terrain: { name: '地形', fill: i => [SOIL[C[i].terrain], .85], glyph: c => GROUND[c.terrain], legend: () => Object.keys(SOIL).map(k => [SOIL[k], `${GROUND[k]} ${word('terrain', k)}`]) },
+  weather: { name: '天候', fill: i => [heat(warmth[C[i].region][at]), .85], legend: () => [[heat(-12), '−12°C'], [heat(1), '1°C'], [heat(14), '14°C'], [heat(33), '33°C']] },
+  loyalty: { name: '民忠', fill: i => [gilt(val(C[i].loyalty, at) / 100), .9], legend: () => [0, 25, 50, 75, 100].map(v => [gilt(v / 100), v]) },
+  income: { name: '收入', fill: i => [gilt((val(C[i].income, at) / richest) ** .7), .9], legend: () => [0, .25, .5, 1].map(v => [gilt(v ** .7), Math.round(v * richest)]) },
+};
+let mode = 'power', focus = -1, at = 0, timer = null, picked = null;
+$('modes').append(...Object.entries(MODES).map(([k, m]) => el('button', { type: 'button', 'data-mode': k, 'aria-pressed': k === mode, onclick: () => { mode = k; drawMode(); } }, m.name)));
+function drawMode() {
+  for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === mode);
+  const items = MODES[mode].legend?.();
+  $('legend').hidden = !items;
+  $('legend').replaceChildren(...(items || []).map(([c, t]) => { const i = el('i', { class: 'chip' }); i.style.background = c; return el('span', {}, i, String(t)); }));
+  setView(view);
+}
+const skies = REGIONS.map(r => {
+  const mine = C.filter(c => c.region === r), g = sv('g'), a = sv('text', { class: 'tag', 'font-size': 17, 'font-weight': 700 }), b = sv('text', { class: 'tag', 'font-size': 13, y: 18 });
+  g.append(a, b); skyLayer.append(g);
+  return { r, g, a, b, x: mine.reduce((s, c) => s + c.x, 0) / mine.length, y: mine.reduce((s, c) => s + c.y, 0) / mine.length };
+});
+const signs = N.map(n => { const t = sv('text', { class: 'country' }, n.name); nameLayer.append(t); return t; });
+function drawLand() {
+  const own = C.map(c => val(c.owner, at)), k = zoomScale(), close = near();
+  lands.forEach((p, i) => { const [color, alpha] = MODES[mode].fill(i, own[i]); p.setAttribute('fill', color); p.setAttribute('fill-opacity', alpha); });
+  borders.forEach((e, j) => e.setAttribute('visibility', own[edges[j][0]] === own[edges[j][1]] ? 'hidden' : 'visible'));
   signs.forEach((t, f) => {
     const mine = own.flatMap((o, i) => o === f ? [i] : []);
-    if (!mine.length) { t.setAttribute('visibility', 'hidden'); return; }
+    if (!mine.length || mode === 'weather') { t.setAttribute('visibility', 'hidden'); return; }
     const cx = mine.reduce((s, i) => s + C[i].x, 0) / mine.length, cy = mine.reduce((s, i) => s + C[i].y, 0) / mine.length;
-    const at = mine.reduce((b, i) => Math.hypot(C[i].x - cx, C[i].y - cy) < Math.hypot(C[b].x - cx, C[b].y - cy) ? i : b);
-    const size = Math.min(64, 17 + 4.6 * Math.sqrt(mine.length)) * zoomScale();
+    const mid = mine.reduce((b, i) => Math.hypot(C[i].x - cx, C[i].y - cy) < Math.hypot(C[b].x - cx, C[b].y - cy) ? i : b);
+    const size = Math.min(60, 16 + 4.4 * Math.sqrt(mine.length)) * k;
     t.setAttribute('visibility', 'visible'); t.setAttribute('font-size', size); t.style.strokeWidth = size / 5;
-    t.setAttribute('x', C[at].x); t.setAttribute('y', C[at].y + size * 1.35 + (view.w < box.w * .55 ? 18 * zoomScale() : 0));
+    t.setAttribute('x', C[mid].x); t.setAttribute('y', C[mid].y + size * 1.35 + (close ? 20 * k : 0));
     t.style.opacity = focus >= 0 && f !== focus ? .35 : 1;
   });
-  C.forEach((c, i) => towns[i].tip.textContent = `${c.name}（${L.region[c.region]}）${own[i] < 0 ? '中立' : N[own[i]].name}｜收入 ${c.income}｜${L.terrain[c.terrain]}${c.trait === 'none' ? '' : '｜' + L.trait[c.trait]}`);
+  skies.forEach(s => {
+    s.g.setAttribute('visibility', mode === 'weather' ? 'visible' : 'hidden');
+    s.g.setAttribute('transform', `translate(${s.x} ${s.y}) scale(${k})`);
+    s.a.textContent = `${D.region[s.r]}　${word('weather', val(sky[s.r], at))}`; s.b.textContent = `${warmth[s.r][at]}°C`;
+  });
+  towns.forEach((t, i) => {
+    const show = close || mode === 'terrain';
+    t.glyph.textContent = show ? (MODES[mode].glyph || (c => CASTLE[c.castle]))(C[i]) : '';
+    t.dot.setAttribute('transform', `scale(${show ? (t.home ? 1.5 : 2) : 1})`);
+    t.dot.setAttribute('stroke', t.home ? '#cfa95f' : '#ece6d6');
+  });
 }
+
+/* ---------- 部隊 ---------- */
+const CLASS = { polearm: '槍', blade: '刀', blunt: '鎚', bow: '弓', gun: '銃', thrown: '投', cannon: '砲' };
+const kindOf = unit => BOOK.unit[unit][1].split('。')[0];
+const armOf = k => { const kind = kindOf(K[k][0]); return kind === '騎馬' ? '馬' : kind === '忍' ? '忍' : kind === '工兵' && K[k][0] === 'engineer' ? '工' : CLASS[classOf[K[k][1]]]; };
+const classOf = Object.fromEntries(Object.entries(BOOK.weapon).map(([k, [, text]]) => [k, { 長柄: 'polearm', 刀劍: 'blade', 打擊: 'blunt', 弓: 'bow', 鐵砲: 'gun', 投擲: 'thrown', 砲: 'cannon' }[text.split('。')[0]]]));
+function mainArm(squads) {
+  const sum = {};
+  for (const q of squads) { const g = armOf(q[0]); sum[g] = (sum[g] || 0) + q[2]; }
+  return Object.keys(sum).sort((a, b) => sum[b] - sum[a])[0] ?? '兵';
+}
+function place(a, day) {
+  const s = val(a.spot, day);
+  if (typeof s === 'number') return [C[s].x, C[s].y];
+  const [p, q, t] = s;
+  return [C[p].x + (C[q].x - C[p].x) * t, C[p].y + (C[q].y - C[p].y) * t];
+}
+const flags = new Map();
+function drawArmies() {
+  const seen = new Set(), stack = {}, scale = zoomScale(), close = near(), chosen = picked?.kind === 'army' ? picked.i : -1;
+  // 同一地點、同一國的部隊太多時只畫最強的幾支，其餘合併成「×幾支」
+  const groups = {}, shown = [];
+  for (const a of A) if (present(a, at)) (groups[`${a.f}|${val(a.spot, at)}`] ??= []).push(a);
+  for (const list of Object.values(groups)) {
+    list.sort((a, b) => (b.i === chosen) - (a.i === chosen) || val(b.power, at) - val(a.power, at));
+    list.slice(0, close ? 5 : 1).forEach((a, j, few) => shown.push([a, j === few.length - 1 ? list.length - few.length : 0]));
+  }
+  for (const [a, more] of shown) {
+    seen.add(a.i);
+    let m = flags.get(a.i);
+    if (!m) {
+      const g = sv('g', { class: 'army', 'data-pick': `army:${a.i}` }), s = sv('g');
+      const pole = sv('path', { d: 'M-8 -23V3', stroke: '#fff', 'stroke-width': 1.6 }), flag = sv('path', { fill: N[a.f].color, stroke: '#fff', 'stroke-width': 1.3, 'stroke-linejoin': 'round' });
+      const glyph = sv('text', { class: 'glyph', 'font-size': 12.5, fill: ink(N[a.f].color), x: 1, y: -14.5 }), star = sv('circle', { cx: -8, cy: -24.5, r: 3, fill: '#ffd97a', stroke: '#0b1120', 'stroke-width': .8 });
+      const hull = sv('path', { d: 'M-14 1H14L9 8H-9Z', fill: '#4a3420', stroke: '#fff', 'stroke-width': 1.2 }), count = sv('text', { class: 'tag', style: 'text-anchor:start' });
+      s.append(sv('rect', { x: -13, y: -27, width: 27, height: 33, fill: 'transparent' }), pole, flag, glyph, star, hull);
+      g.append(s, count); armyLayer.append(g);
+      flags.set(a.i, m = { g, s, flag, glyph, star, hull, count });
+    }
+    const [x0, y0] = place(a, at), squads = val(a.squads, at), n = men(a, at), state = val(a.state, at), spot = val(a.spot, at);
+        const size = Math.max(.72, Math.min(1.75, .55 + Math.sqrt(n) / 48)) * scale * (close ? 1 : .82);
+    const lift = stack[spot] ?? (typeof spot === 'number' ? 9 * scale : 0), x = x0, y = y0 - lift;      // 同一地點的旗幟往上疊
+    stack[spot] = lift + 27 * size;
+    m.g.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    m.s.setAttribute('transform', `scale(${size.toFixed(2)})`);
+    m.g.style.opacity = (focus >= 0 && a.f !== focus ? .18 : 1) * (state & 1 ? .55 : 1);
+    m.flag.setAttribute('d', state & 1 ? 'M-8 -23H11L6 -18L11 -14L5 -9L11 -6H-8Z' : 'M-8 -23H11V-6H-8Z');
+    m.flag.setAttribute('stroke-dasharray', state & 4 ? '3 2.5' : 'none');
+    m.glyph.textContent = pixels(12.5 * size) > 7.5 ? mainArm(squads) : '';
+    m.star.setAttribute('visibility', val(a.leader, at) ? 'visible' : 'hidden');
+    m.hull.setAttribute('visibility', state & 2 ? 'visible' : 'hidden');
+    m.count.textContent = [close || a.f === focus || a.i === chosen ? big(n) : '', more ? `＋${more} 隊` : ''].filter(Boolean).join(' ');
+    m.count.setAttribute('font-size', 12 * scale); m.count.setAttribute('x', 15 * size); m.count.setAttribute('y', -10 * size);
+  }
+  for (const [i, m] of flags) if (!seen.has(i)) { m.g.remove(); flags.delete(i); }
+  drawRoute();
+}
+// 地圖上的最短路（供選取部隊時畫出預定路線）
+const links = C.map(() => []);
+for (const [a, b, n] of D.map.roads) { links[a].push([b, n]); links[b].push([a, n]); }
+function roadTo(from, to) {
+  const best = { [from]: 0 }, back = {}, open = [from], done = new Set();
+  while (open.length) {
+    open.sort((a, b) => best[b] - best[a]);
+    const c = open.pop();
+    if (c === to) break;
+    if (done.has(c)) continue;
+    done.add(c);
+    for (const [d, n] of links[c]) if (best[d] === undefined || best[c] + n < best[d]) { best[d] = best[c] + n; back[d] = c; open.push(d); }
+  }
+  const path = [to];
+  while (path[0] !== from) { if (back[path[0]] === undefined) return [from, to]; path.unshift(back[path[0]]); }
+  return path;
+}
+function drawRoute() {
+  routeLayer.replaceChildren();
+  if (!picked) return;
+  const k = zoomScale(), ring = (x, y, r) => routeLayer.append(sv('circle', { class: 'ring', cx: x, cy: y, r: r * k }));
+  if (picked.kind === 'city') ring(C[picked.i].x, C[picked.i].y, 15);
+  if (picked.kind === 'battle') { const [x, y] = fightSpot(D.battles[picked.i]); if (D.battles[picked.i].d === at) ring(x, y, 19); }
+  if (picked.kind !== 'army' || !present(A[picked.i], at)) return;
+  const a = A[picked.i], here = place(a, at), old = [];
+  for (let d = Math.max(a.first, at - 45); d <= at; d++) { const p = place(a, d); if (!old.length || String(old[old.length - 1]) !== String(p)) old.push(p); }
+  if (old.length > 1) routeLayer.append(sv('path', { class: 'trail', d: 'M' + old.map(p => p.map(v => v.toFixed(1)).join(' ')).join('L') }));
+  const goal = val(a.goal, at), spot = val(a.spot, at);
+  if (goal >= 0) { const from = typeof spot === 'number' ? spot : spot[1]; routeLayer.append(sv('path', { class: 'plan', d: 'M' + [here, ...roadTo(from, goal).map(c => [C[c].x, C[c].y])].map(p => p.join(' ')).join('L') })); ring(C[goal].x, C[goal].y, 10); }
+  ring(here[0], here[1] - 8 * k, 21);
+}
+
+/* ---------- 會戰標記 ---------- */
+const fightSpot = b => b.city >= 0 ? [C[b.city].x, C[b.city].y] : [C[b.road[0]].x + (C[b.road[1]].x - C[b.road[0]].x) * b.road[2], C[b.road[0]].y + (C[b.road[1]].y - C[b.road[0]].y) * b.road[2]];
+function drawFights(moving) {
+  const k = zoomScale();
+  fightLayer.replaceChildren(...battlesOn[at].filter(b => focus < 0 || b.sides.some(s => s.f === focus)).flatMap(b => {
+    const [x, y] = fightSpot(b), g = sv('g', { 'data-pick': `battle:${b.i}`, transform: `translate(${x} ${y}) scale(${k})` });
+    g.append(sv('circle', { class: 'wave', r: 13 }));
+    if (!moving) g.append(sv('circle', { cy: 13, r: 10, fill: '#a5281f', stroke: '#fff', 'stroke-width': 1.5 }), sv('text', { class: 'glyph', y: 13.5, 'font-size': 12, fill: '#fff' }, b.kind === 'sea' ? '海' : '戰'));
+    return g;
+  }));
+}
+
+/* ---------- 視野操作 ---------- */
 function setView(v) {
-  v.w = Math.min(box.w, Math.max(box.w / 9, v.w)); v.h = v.w * box.h / box.w;
+  v.w = Math.min(box.w, Math.max(box.w / 10, v.w)); v.h = v.w * box.h / box.w;
   v.x = Math.min(box.x + box.w - v.w, Math.max(box.x, v.x)); v.y = Math.min(box.y + box.h - v.h, Math.max(box.y, v.y));
   view = v;
   svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
-  const k = zoomScale();
-  towns.forEach((t, i) => { t.g.setAttribute('transform', `translate(${C[i].x} ${C[i].y}) scale(${k})`); t.label.setAttribute('visibility', v.w < box.w * .55 ? 'visible' : 'hidden'); });
-  $('zout').disabled = $('zall').disabled = v.w >= box.w; $('zin').disabled = v.w <= box.w / 9;
-  if (at >= 0) { drawLand(at); drawArmies(F[at]); }
+  svg.classList.toggle('free', v.w < box.w);
+  const k = zoomScale(), close = near();
+  towns.forEach((t, i) => { t.g.setAttribute('transform', `translate(${C[i].x} ${C[i].y}) scale(${k})`); t.label.setAttribute('visibility', close ? 'visible' : 'hidden'); });
+  spots.forEach(s => { s.g.setAttribute('transform', `translate(${s.x} ${s.y}) scale(${k})`); s.g.setAttribute('visibility', roomy() ? 'visible' : 'hidden'); });
+  $('zout').disabled = $('zall').disabled = v.w >= box.w; $('zin').disabled = v.w <= box.w / 10;
+  drawLand(); drawArmies(); drawFights(!!timer);
 }
-const zoom = (k, px = .5, py = .5) => { const w = Math.min(box.w, Math.max(box.w / 9, view.w * k)), h = w * box.h / box.w; setView({ x: view.x + (view.w - w) * px, y: view.y + (view.h - h) * py, w, h }); };
+const zoom = (k, px = .5, py = .5) => { const w = Math.min(box.w, Math.max(box.w / 10, view.w * k)), h = w * box.h / box.w; setView({ x: view.x + (view.w - w) * px, y: view.y + (view.h - h) * py, w, h }); };
+const lookAt = (x, y, wide = .4) => { const w = Math.min(view.w, box.w * (C.length < 40 ? 1 : wide)), h = w * box.h / box.w; setView({ x: x - w / 2, y: y - h / 2, w, h }); };
+const inside = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
 $('zin').onclick = () => zoom(.6); $('zout').onclick = () => zoom(1 / .6); $('zall').onclick = () => setView({ ...box });
-svg.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey && !e.altKey) return; e.preventDefault(); const r = svg.getBoundingClientRect(); zoom(e.deltaY < 0 ? .82 : 1.22, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }, { passive: false });
+svg.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey && !e.altKey) return; e.preventDefault(); zoom(e.deltaY < 0 ? .82 : 1.22, ...inside(e)); }, { passive: false });
 let grab = null;
-svg.addEventListener('pointerdown', e => { if (view.w >= box.w) return; grab = { x: e.clientX, y: e.clientY, v: { ...view } }; svg.setPointerCapture(e.pointerId); svg.classList.add('drag'); });
-svg.addEventListener('pointermove', e => { if (!grab) return; const k = view.w / svg.getBoundingClientRect().width; setView({ ...grab.v, x: grab.v.x - (e.clientX - grab.x) * k, y: grab.v.y - (e.clientY - grab.y) * k }); });
-for (const t of ['pointerup', 'pointercancel']) svg.addEventListener(t, () => { grab = null; svg.classList.remove('drag'); });
-svg.addEventListener('dblclick', e => { const r = svg.getBoundingClientRect(); zoom(.5, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); });
-
-/* ---------- 國力消長 ---------- */
-const W = 1400, H = 190, last = F.length - 1, px = i => W * i / Math.max(1, last), py = v => H - 8 - (H - 16) * v / C.length;
-const chart = sv('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': '各國城數消長' });
-const step = Math.max(1, Math.floor(last / 500)), ticks = [];
-for (let i = 0; i < last; i += step) ticks.push(i);
-ticks.push(last);
-const layers = [], floor = ticks.map(() => 0);
-chart.append(sv('rect', { x: 0, y: 8, width: W, height: H - 16, fill: '#1b2540' }));
-for (const f of byHome) {
-  const low = floor.slice();
-  ticks.forEach((d, k) => floor[k] += stat(f, d, 0));
-  const path = 'M' + ticks.map((d, k) => `${px(d).toFixed(1)} ${py(floor[k]).toFixed(1)}`).join('L') + 'L' + ticks.map((d, k) => `${px(d).toFixed(1)} ${py(low[k]).toFixed(1)}`).reverse().join('L') + 'Z';
-  const p = sv('path', { d: path, fill: N[f].color, stroke: '#0e1525', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' });
-  chart.append(p); layers[f] = p;
+svg.addEventListener('pointerdown', e => { if (e.button) return; grab = { x: e.clientX, y: e.clientY, v: { ...view }, on: e.target.closest('[data-pick]'), moved: false }; });
+svg.addEventListener('pointermove', e => {
+  if (grab && (grab.moved || Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > 5)) {
+    if (!grab.moved) { grab.moved = true; if (view.w < box.w) { svg.setPointerCapture(e.pointerId); svg.classList.add('drag'); } }
+    hideTip();
+    if (view.w < box.w) { const k = view.w / svg.clientWidth; setView({ ...grab.v, x: grab.v.x - (e.clientX - grab.x) * k, y: grab.v.y - (e.clientY - grab.y) * k }); }
+    return;
+  }
+  const on = e.target.closest('[data-pick]');
+  if (!on || e.pointerType === 'touch') return hideTip();
+  const [kind, i] = on.dataset.pick.split(':');
+  showTip(e.clientX, e.clientY, brief(kind, +i));
+});
+svg.addEventListener('pointerleave', hideTip);
+svg.addEventListener('pointercancel', () => { grab = null; svg.classList.remove('drag'); });
+svg.addEventListener('pointerup', () => {
+  if (grab && !grab.moved && grab.on) { const [kind, i] = grab.on.dataset.pick.split(':'); stop(); pick(kind, +i); }
+  grab = null; svg.classList.remove('drag');
+});
+svg.addEventListener('dblclick', e => zoom(.5, ...inside(e)));
+function brief(kind, i) {                     // 滑鼠移過時的一眼摘要
+  if (kind === 'army') {
+    const a = A[i];
+    if (!present(a, at)) return [];
+    const boss = val(a.leader, at), food = val(a.food, at);
+    return [el('b', {}, chip(a.f), `${N[a.f].name}「${val(a.name, at)}」`), el('div', { class: 'num' }, `${big(men(a, at))} 人　戰力 ${big(val(a.power, at))}　兵糧 ${food} 天`),
+      boss && el('div', {}, `大將 ${boss[1]}（${word('leader', boss[0])}）`), el('div', { class: 'mute' }, '點選看詳細資料')].filter(Boolean);
+  }
+  if (kind === 'battle') return [el('b', {}, D.battles[i].text)];
+  const c = C[i], o = val(c.owner, at), here = guests(i);
+  return [el('b', {}, chip(o), `${c.name}　${nation(o)}`), el('div', {}, `${word('castle', c.castle)}・${word('terrain', c.terrain)}${c.trait === 'none' ? '' : '・' + word('trait', c.trait)}`),
+    el('div', { class: 'num' }, `城防 ${val(c.defense, at)}/${val(c.max_defense, at)}　民忠 ${val(c.loyalty, at)}　收入 ${val(c.income, at)}`), here.length ? el('div', { class: 'num' }, `城內 ${here.length} 支部隊`) : null].filter(Boolean);
 }
-N.forEach(n => { if (n.fallen_day) chart.append(sv('path', { d: `M${px(n.fallen_day) - 5} 0h10l-5 8z`, fill: '#ece6d6' })); });
-const cursor = sv('line', { y1: 0, y2: H, stroke: '#fff', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' });
-chart.append(cursor);
-const tip = el('div', { class: 'tip num', hidden: '' });
-$('trend').append(chart, tip);
-const dayAt = e => { const r = chart.getBoundingClientRect(); return Math.max(0, Math.min(last, Math.round((e.clientX - r.left) / r.width * last))); };
-chart.addEventListener('pointermove', e => {
-  const d = dayAt(e), r = chart.getBoundingClientRect(), x = e.clientX - r.left;
-  const top = N.map((_, f) => f).filter(f => stat(f, d, 0)).sort((a, b) => stat(b, d, 0) - stat(a, d, 0));
-  tip.hidden = false;
-  tip.replaceChildren(el('div', { class: 'mute' }, `${dayName(d)}，尚存 ${top.length} 國`), ...top.slice(0, 8).map(f => el('div', {}, chip(f), el('b', {}, String(stat(f, d, 0))), ` 城　${N[f].name}`)), top.length > 8 ? el('div', { class: 'mute' }, `另有 ${top.length - 8} 國`) : null);
-  tip.style.left = `${x > r.width * .6 ? x - tip.offsetWidth - 12 : x + 12}px`; tip.style.top = '28px';
-});
-chart.addEventListener('pointerleave', () => tip.hidden = true);
-chart.addEventListener('click', e => { stop(); show(dayAt(e)); });
+const guests = c => A.filter(a => present(a, at) && val(a.spot, at) === c);
 
-/* ---------- 國力表、軍記、會戰 ---------- */
-let focus = -1, at = -1, timer = null;
-const rows = N.map((n, f) => {
-  const pick = el('button', { type: 'button' }, chip(f), n.name), cell = Array.from({ length: 5 }, () => el('td'));
-  const who = el('td', {}, pick, n.author ? el('span', { class: 'mute' }, `　${n.author}`) : null);
-  const tr = el('tr', {}, cell[0], who, ...cell.slice(1));
-  tr.onclick = () => setFocus(focus === f ? -1 : f);
-  return { tr, cell };
+/* ---------- 圖表 ---------- */
+// lines：[{ color, values, name }]；x 為 0..n-1。回傳可滑鼠讀值的折線圖
+function plot({ lines, height = 74, label, onpick, marks = [], cursor = null, x0 = 0, fill = lines.length === 1 }) {
+  const n = Math.max(...lines.map(l => l.values.length)), top = Math.max(1, ...lines.flatMap(l => l.values)), W = 400, h = height;
+  const px = i => n < 2 ? 0 : W * i / (n - 1), py = v => h - 4 - (h - 22) * v / top;
+  const g = sv('svg', { viewBox: `0 0 ${W} ${h}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `${label[0]}，最高 ${big(top)}` });
+  g.append(sv('line', { x1: 0, x2: W, y1: py(0), y2: py(0), stroke: '#2d3856', 'vector-effect': 'non-scaling-stroke' }));
+  const pace = Math.max(1, Math.floor(n / 400));
+  for (const l of lines) {
+    const pts = l.values.map((v, i) => [i, v]).filter(([i]) => i % pace === 0 || i === l.values.length - 1).map(([i, v]) => `${px(i).toFixed(1)} ${py(v).toFixed(1)}`).join('L');
+    if (fill) g.append(sv('path', { d: `M0 ${py(0)}L${pts}L${px(l.values.length - 1)} ${py(0)}Z`, fill: l.color, opacity: .16 }));
+    g.append(sv('path', { d: `M${pts}`, fill: 'none', stroke: l.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' }));
+  }
+  const hair = sv('line', { y1: 0, y2: h, stroke: '#fff', 'stroke-width': 1.2, 'vector-effect': 'non-scaling-stroke', visibility: cursor === null ? 'hidden' : 'visible', x1: px(cursor ?? 0), x2: px(cursor ?? 0) });
+  g.append(hair);
+  const node = el('div', { class: 'plot', style: `--h:${h}px` }, g, el('span', { class: 'top-v num' }, big(top)));
+  for (const m of marks) { const dot = el('i', { style: `position:absolute;left:${px(m.x) / 4}%;top:${py(m.y)}px;width:8px;height:8px;margin:-6px;border-radius:50%;background:${m.color};border:2px solid var(--paper);box-sizing:content-box` }); node.append(dot); }
+  const index = e => { const r = g.getBoundingClientRect(); return Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left) / r.width * (n - 1)))); };
+  node.addEventListener('pointermove', e => {
+    const i = index(e);
+    hair.setAttribute('visibility', 'visible'); hair.setAttribute('x1', px(i)); hair.setAttribute('x2', px(i));
+    showTip(e.clientX, e.clientY, el('div', { class: 'mute' }, label[1](i + x0)), lines.map(l => l.values[i] === undefined ? '' : el('div', { class: 'num' }, l.name ? [Object.assign(el('i', { class: 'chip' }), { style: `background:${l.color}` }), `${l.name}　`] : '', el('b', { style: 'display:inline' }, big(l.values[i])))));
+  });
+  node.addEventListener('pointerleave', () => { hideTip(); if (cursor === null) hair.setAttribute('visibility', 'hidden'); else { hair.setAttribute('x1', px(cursor)); hair.setAttribute('x2', px(cursor)); } });
+  if (onpick) { node.style.cursor = 'pointer'; node.addEventListener('click', e => { hideTip(); onpick(index(e) + x0); }); }
+  return node;
+}
+
+/* ---------- 詳細資料面板 ---------- */
+const past = [];
+function pick(kind, i, keep) {
+  if (kind === null) { picked = null; past.length = 0; if (focus >= 0) { focus = -1; $('focus').value = -1; } }
+  else {
+    if (picked && !keep && !(picked.kind === kind && picked.i === i)) past.push({ ...picked, focus });
+    picked = { kind, i };
+    if (kind === 'nation') { focus = i; $('focus').value = i; } else if (focus >= 0 && kind !== 'battle') { focus = -1; $('focus').value = -1; }
+    if (kind === 'nation') $('learner').value = i;
+    if (kind === 'army') $('learner').value = A[i].f;
+  }
+  $('panel').scrollTop = 0;
+  refresh();
+}
+const open = (kind, i, day) => { stop(); if (day !== undefined && day !== at) { at = day; } pick(kind, i); };
+function back() { const p = past.pop(); if (!p) return pick(null); picked = null; pick(p.kind, p.i, true); }
+function heading(title, lead) {
+  return el('div', { class: 'title' }, lead, el('h2', {}, title),
+    past.length ? el('button', { type: 'button', onclick: back }, '上一個') : null, el('button', { type: 'button', onclick: () => pick(null), 'aria-label': '關閉詳細資料' }, '關閉'));
+}
+const flagOf = f => { const c = chip(f); c.style.cssText += ';width:16px;height:22px;margin-top:4px'; return c; };
+const meter = (name, value, max, text, low = .3) => el('div', { class: `meter num${value / max < low ? ' low' : ''}`, style: `--v:${Math.min(100, 100 * value / Math.max(1, max))}%` }, el('span', { class: 'mute' }, name), el('i', {}), el('span', {}, text));
+const tile = (name, value) => el('div', {}, el('b', {}, value), el('small', {}, name));
+const cityLink = c => link(C[c].name, () => open('city', c));
+const armyRow = a => el('button', { type: 'button', onclick: () => open('army', a.i) }, chip(a.f), `${N[a.f].name}「${val(a.name, at)}」`, el('span', { class: 'end num' }, `${big(men(a, at))} 人・戰力 ${big(val(a.power, at))}`));
+const battleRow = (b, f) => { const s = b.sides.find(x => x.f === f); return el('button', { type: 'button', onclick: () => open('battle', b.i, b.d) }, el('span', { class: 'when num' }, dayName(b.d)), `${b.place}　對 ${b.sides.filter(x => x.f !== f).map(x => N[x.f].name).join('、')}`, el('span', { class: `end ${{ win: 'good', lose: 'bad' }[s?.result] || ''}` }, RESULT[s?.result] ?? '')); };
+const eventRow = e => el('button', { type: 'button', class: e.day === at ? 'now' : '', onclick: () => { stop(); at = e.day; refresh(); if (e.city >= 0 && view.w < box.w) lookAt(C[e.city].x, C[e.city].y); } }, el('span', { class: 'when num' }, dayName(e.day)), el('span', { class: `e-${e.type}` }, e.text));
+const weatherLine = r => [term('weather', val(sky[r], at)), ` ${warmth[r][at]}°C`];
+const gearText = k => [K[k][1], K[k][2], K[k][3]].map((id, j) => id === 'none' ? null : term(['weapon', 'armor', 'gear'][j], id)).filter(Boolean).flatMap((t, j) => j ? ['・', t] : [t]);
+
+function formationMap(squads, color, id) {     // 布陣圖：寬度依人數比例
+  const row = r => squads.filter(q => q[1] === r), total = Math.max(1, ...['front', 'rear', 'reserve'].map(r => row(r).reduce((s, q) => s + q[2], 0)));
+  const cell = (q, tall) => { const e = el('em', { 'data-tip': `${word('unit', K[q[0]][0])}\n${D.rows[q[1]]} ${q[2]} 人` }, word('unit', K[q[0]][0]).slice(0, tall ? 2 : 4)); e.style.cssText = `background:${color};color:${ink(color)};flex-grow:${q[2]}`; return e; };
+  const line = r => { const list = row(r), n = list.reduce((s, q) => s + q[2], 0), e = el('div', { class: 'line' }, list.length ? list.map(q => cell(q)) : el('em', { class: 'void' }, `${D.rows[r]}無人`)); if (list.length) e.style.cssText = `width:${Math.max(28, 100 * n / total)}%;margin:0 auto`; return e; };
+  const side = cls => el('div', { class: `side ${cls}` }, row('wing').length ? row('wing').map(q => cell(q, true)) : el('em', { class: 'void' }, '無側翼'));
+  return el('div', { class: 'array', role: 'img', 'aria-label': `${word('formation', id)}陣，${squads.map(q => `${D.rows[q[1]]}${word('unit', K[q[0]][0])}${q[2]}人`).join('、')}` }, side(''), line('front'), line('rear'), line('reserve'), side('r'));
+}
+
+const CARDS = {
+  army(i) {
+    const a = A[i], gone = !present(a, at), day = Math.min(a.last, Math.max(a.first, at)), get = k => val(a[k], day);
+    const squads = get('squads') || [], n = men(a, day), state = get('state'), boss = get('leader'), spot = get('spot'), food = get('food'), goal = get('goal');
+    const avg = j => squads.reduce((s, q) => s + q[j] * q[2], 0) / Math.max(1, n), top = squads.reduce((s, q) => s + q[4] * q[2], 0) / Math.max(1, n);
+    const parked = typeof spot === 'number', c = C[parked ? spot : spot[2] < .5 ? spot[0] : spot[1]], lane = parked ? null : D.map.roads.find(r => (r[0] === spot[0] && r[1] === spot[1]) || (r[1] === spot[0] && r[0] === spot[1]));
+    const ships = Object.entries(get('ships') || {}), hired = get('hired'), rec = get('record') || [0, 0, 0, 0], days = [];
+    for (let d = a.first; d <= a.last; d++) days.push(men(a, d));
+    const mates = parked && !gone ? guests(spot).filter(x => x !== a) : [];
+    const fights = a.battles.map(b => D.battles[b]).filter(b => b.d <= at).reverse();
+    return [
+      heading(`${N[a.f].name}「${get('name')}」`, flagOf(a.f)),
+      el('p', {}, parked ? ['駐於 ', cityLink(spot)] : [cityLink(spot[0]), ' → ', cityLink(spot[1]), ` 途中 ${Math.round(spot[2] * 100)}%，${lane ? lane[4] || word('route', lane[3]) : ''}`], goal >= 0 && goal !== spot ? ['　目標 ', cityLink(goal)] : null),
+      gone ? el('p', { class: 'bad' }, at < a.first ? `這支部隊在第 ${a.first} 天才成軍` : `這支部隊在第 ${a.last} 天之後消失（覆滅或併入他隊），以下是最後的狀態`) : null,
+      el('div', { class: 'tags' }, link(N[a.f].name, () => open('nation', a.f)), el('span', {}, term('pace', get('pace'))), el('span', {}, '攻城：', term('siege', get('siege_mode'))),
+        state & 1 ? el('span', { class: 'warn' }, '敗退中') : null, state & 2 ? el('span', {}, '海上') : null, state & 4 ? el('span', {}, '敵軍看不見') : null, el('span', {}, weatherLine(c.region))),
+      el('div', { class: 'tiles' }, tile('兵力', big(n)), tile('戰力', big(get('power'))), tile('攻城力/日', big(get('siege'))), tile('速度', get('speed'))),
+      meter('兵糧', food, get('max_food'), `${food} / ${get('max_food')} 天`), meter('士氣', avg(3), top, `${Math.round(avg(3))} / ${Math.round(top)}`), meter('練度', avg(5), 100, Math.round(avg(5)), 0),
+      h3('大將'), boss ? el('p', {}, `${boss[1]}　`, term('leader', boss[0]), `　Lv.${boss[2]}`) : el('p', { class: 'mute' }, '沒有大將'),
+      h3('布陣'), el('p', {}, term('formation', get('formation'), '之陣'), el('span', { class: 'mute' }, `　${BOOK.formation[get('formation')][1]}`)), formationMap(squads, N[a.f].color, get('formation')),
+      ships.length || hired ? [h3('船隊'), el('p', {}, ships.flatMap(([s, k], j) => [j ? '、' : '', term('ship', s), ` ${k} 艘`]), hired ? `${ships.length ? '、' : ''}雇船載 ${hired} 人` : '')] : null,
+      h3(`小隊（${squads.length}）`),
+      squads.slice().sort((x, y) => y[2] - x[2]).map(q => el('div', { class: 'squad' }, el('div', {}, term('unit', K[q[0]][0]), el('small', {}, `　${D.rows[q[1]]}`)), el('b', { class: 'r num' }, `${big(q[2])} 人`),
+        el('small', {}, gearText(q[0])), el('small', { class: `r num${q[3] < q[4] * .4 ? ' bad' : ''}` }, `士氣 ${q[3]}/${q[4]}　練度 ${q[5]}`))),
+      h3('兵力變化'), plot({ lines: [{ color: N[a.f].color, values: days }], label: ['兵力變化', dayName], x0: a.first, cursor: day - a.first, marks: a.battles.map(b => D.battles[b]).filter(b => days[b.d - a.first] !== undefined).sort((x, y) => crowd(y) - crowd(x)).slice(0, 10).map(b => ({ x: b.d - a.first, y: days[b.d - a.first], color: '#ece6d6' })), onpick: d => { stop(); at = d; refresh(); } }),
+      el('p', { class: 'hint' }, `第 ${a.first} 天成軍；圓點是規模最大的幾場會戰，點圖可以跳到那天。`),
+      h3('戰績'), el('p', { class: 'num' }, `會戰 ${rec[0]} 場、勝 ${rec[1]} 場，殺傷 ${big(rec[2])} 人，損失 ${big(rec[3])} 人`),
+      fights.length ? el('div', { class: 'list' }, fights.slice(0, 12).map(b => battleRow(b, a.f))) : null,
+      mates.length ? [h3('同在此城的部隊'), el('div', { class: 'list' }, mates.map(armyRow))] : null,
+    ];
+  },
+  city(i) {
+    const c = C[i], get = k => val(c[k], at), o = get('owner'), here = guests(i), project = get('project'), built = get('buildings');
+    const fate = [];
+    c.owner.d.forEach((d, j) => fate.push([d, (c.owner.d[j + 1] ?? last + 1) - d, c.owner.v[j]]));
+    const coming = A.filter(a => present(a, at) && val(a.goal, at) === i && val(a.spot, at) !== i);
+    const mine = D.events.filter(e => e.city === i && e.day <= at).slice(-14).reverse();
+    return [
+      heading(c.name, flagOf(o)),
+      el('p', {}, `${D.region[c.region]}　`, o < 0 ? '中立' : link(N[o].name, () => open('nation', o)), homes.has(i) ? `　（${N.filter(n => n.home === i).map(n => n.name).join('、')}的居城）` : ''),
+      el('div', { class: 'tags' }, el('span', {}, term('castle', c.castle)), el('span', {}, term('terrain', c.terrain)), c.trait === 'none' ? null : el('span', {}, term('trait', c.trait)), c.port ? el('span', {}, '港口') : null, el('span', {}, weatherLine(c.region))),
+      el('div', { class: 'tiles' }, tile('日收入', get('income')), tile('農產（平季）', get('farm')), tile('每日徵兵上限', get('recruit'))),
+      meter('城防', get('defense'), get('max_defense'), `${big(get('defense'))} / ${big(get('max_defense'))}`), meter('民忠', get('loyalty'), 100, get('loyalty')), meter('存糧', get('stores'), 20, `可撐 ${get('stores')} 天`),
+      h3('建築'), el('div', { class: 'slots' }, built.map(b => el('span', {}, term('building', b))), project ? el('span', { class: 'mute' }, term('building', project[0]), ` 興建中，剩 ${project[1]} 天`) : null,
+        Array.from({ length: Math.max(0, c.slots - built.length - (project ? 1 : 0)) }, () => el('span', { class: 'void' }, '空地'))),
+      h3(`城內部隊（${here.length}）`), here.length ? el('div', { class: 'list' }, here.map(armyRow)) : el('p', { class: 'mute' }, '沒有部隊駐守'),
+      coming.length ? [h3('正在前來的部隊'), el('div', { class: 'list' }, coming.map(armyRow))] : null,
+      h3('歷任城主'), el('div', { class: 'fate' }, fate.map(([d, n, f]) => { const e = el('i', { 'data-tip': `${nation(f)}\n${dayName(d)}起 ${n} 天` }); e.style.cssText = `flex:${n} 0 0;background:${f < 0 ? '#39435c' : N[f].color}`; return e; }), el('b', { style: `left:${100 * at / Math.max(1, last)}%` })),
+      h3('相鄰的城'), el('div', { class: 'list' }, D.map.roads.filter(r => r[0] === i || r[1] === i).map(r => { const d = r[0] === i ? r[1] : r[0]; return el('button', { type: 'button', onclick: () => open('city', d) }, chip(val(C[d].owner, at)), C[d].name, el('span', { class: 'mute' }, nation(val(C[d].owner, at))), el('span', { class: 'end num' }, `${r[4] ? r[4] + '・' : ''}${word('route', r[3])} ${r[2]}`)); })),
+      mine.length ? [h3('此城的大小事'), el('div', { class: 'list' }, mine.map(eventRow))] : null,
+    ];
+  },
+  nation(f) {
+    const n = N[f], day = n.fallen_day ? Math.min(at, n.fallen_day) : at, get = k => stat(f, day, k), [tax, ships, pacts, queue] = val(n.realm, day) || ['normal', {}, [], []];
+    const mine = A.filter(a => a.f === f && present(a, at)).sort((a, b) => men(b, at) - men(a, at)), towns = C.flatMap((c, i) => val(c.owner, at) === f ? [i] : []);
+    const known = Object.entries(n.techs).filter(([, d]) => d <= at), s = n.stats;
+    const spark = (name, k) => el('div', {}, el('small', {}, name, el('b', { class: 'num' }, big(get(k)))), plot({ lines: [{ color: n.color, values: n.history[H[k]] }], height: 48, label: [name, dayName], cursor: day, onpick: d => { stop(); at = d; refresh(); } }));
+    return [
+      heading(n.name, flagOf(f)),
+      el('p', {}, n.author ? `玩家：${n.author}　` : '', '居城 ', cityLink(n.home), n.fallen_day && at >= n.fallen_day ? el('span', { class: 'bad' }, `　第 ${n.fallen_day} 天滅亡${n.fallen_by >= 0 ? `，亡於${N[n.fallen_by].name}` : ''}`) : ''),
+      el('div', { class: 'tags' }, el('span', {}, '家風：', term('doctrine', n.doctrine)), el('span', {}, D.taxes[tax]), at === last ? el('span', {}, `最終第 ${n.rank} 名`) : null),
+      el('div', { class: 'tiles' }, tile('城池', get('cities')), tile('兵力', big(get('men'))), tile('戰力', big(get('power'))), tile('庫存金', big(get('gold'))), tile('日收入', big(get('income'))), tile('存米', big(get('rice'))), tile('今日農產', big(get('farm'))), tile('日研究點', get('study'))),
+      h3('消長'), el('div', { class: 'multi' }, spark('城池', 'cities'), spark('兵力', 'men'), spark('庫存金', 'gold'), spark('存米', 'rice')),
+      h3('盟約'), pacts.length ? el('p', {}, pacts.flatMap(([o, kind, until], j) => [j ? '、' : '', link(N[o].name, () => open('nation', o)), `（${word('pact', kind)}至第 ${until} 天）`])) : el('p', { class: 'mute' }, '沒有盟約'),
+      h3('研究'), el('p', {}, `已完成 ${known.length} 項。`, queue.length ? ['正在研究 ', term('tech', queue[0]), queue.length > 1 ? ['，接著 ', queue.slice(1).flatMap((t, j) => [j ? '、' : '', term('tech', t)])] : ''] : '沒有排定研究。', '　', link('看文明樹', () => $('tree').scrollIntoView({ behavior: 'smooth', block: 'center' }))),
+      Object.values(ships).some(Boolean) ? [h3('港內的船'), el('p', {}, Object.entries(ships).filter(x => x[1]).flatMap(([k, c], j) => [j ? '、' : '', term('ship', k), ` ${c} 艘`]))] : null,
+      h3(`部隊（${mine.length}）`), mine.length ? el('div', { class: 'list' }, mine.map(a => { const p = val(a.spot, at), boss = val(a.leader, at); return el('button', { type: 'button', onclick: () => open('army', a.i) }, `「${val(a.name, at)}」`, el('span', { class: 'mute' }, `${typeof p === 'number' ? C[p].name : `往${C[p[1]].name}`}${boss ? `・${boss[1]}` : ''}`), el('span', { class: 'end num' }, `${big(men(a, at))} 人`)); })) : el('p', { class: 'mute' }, '沒有部隊'),
+      h3(`城池（${towns.length}）`), el('div', { class: 'slots' }, towns.map(c => link(C[c].name, () => open('city', c)))),
+      h3('整場累計'), el('p', { class: 'num' }, `會戰 勝 ${s.wins}、敗 ${s.losses}、平 ${s.draws}；攻下 ${s.taken} 城、失去 ${s.fallen} 城。`),
+      el('p', { class: 'num' }, `徵兵 ${big(s.raised)}，會戰損失 ${big(s.lost)}、殺傷 ${big(s.killed)}；攻城折損 ${big(s.stormed)}、斷糧 ${big(s.starved)}、受凍 ${big(s.frozen)}、海難 ${big(s.drowned)}、逃兵 ${big(s.deserted)}。`),
+      el('p', { class: 'num' }, `建築 ${s.built} 座，調略得手 ${s.plots} 次，奇襲 ${s.ambushes} 次，海戰 ${s.sea_battles} 場，掠得 ${big(s.looted)} 金。`),
+    ];
+  },
+  battle(i) {
+    const b = D.battles[i], foes = b.sides.length;
+    const side = s => {
+      const own = b.armies.filter(x => x[0] >= 0 && A[x[0]].f === s.f);
+      return [h3(`${N[s.f].name}　${RESULT[s.result]}`),
+        el('p', {}, own.flatMap(([k, name, first, boss, pace, ships, hired, form], j) => [j ? '、' : '', link(`「${name}」`, () => open('army', k)), '（', term('formation', first), form !== first ? [' → ', term('formation', form)] : '', boss ? `，${boss[1]}${word('leader', boss[0])}` : '', pace === 'normal' ? '' : `，${word('pace', pace)}`, '）'])),
+        s.squads.slice(0, 16).map(q => {
+          const [, k, row, start, end, , status, kills, , , trace] = q;
+          return el('div', { class: 'squad' }, el('div', {}, term('unit', K[k][0]), el('small', {}, `　${D.rows[row]}`)), el('span', { class: 'r num' }, `${start} → ${end} 人`),
+            el('small', {}, gearText(k)), el('small', { class: 'r num' }, `殺傷 ${big(kills)}　`, el('span', { class: status === 'active' ? '' : 'bad' }, STATUS[status])),
+            el('div', { class: 'trace' }, [...trace].map((t, r) => el('i', { class: 'acfvsni'.includes(t) ? 'hit' : 'wl'.includes(t) ? 'idle' : '', 'data-tip': `第 ${r + 1} 回合\n${TRACE[t][1]}` }, TRACE[t][0]))));
+        }), s.squads.length > 16 ? el('p', { class: 'mute' }, `另有 ${s.squads.length - 16} 支小隊`) : null];
+    };
+    const roles = b.city >= 0 && b.owner >= 0 ? `城主 ${N[b.owner].name}，城防 ${big(b.defense)}（守方少受 ${Math.round(b.wall * 100)}% 傷害）` : b.city >= 0 ? '中立城' : b.kind === 'sea' ? '海路上的遭遇' : '行軍途中的遭遇';
+    return [
+      heading(b.place + (b.kind === 'sea' ? '海戰' : '之戰')),
+      el('p', {}, `${dayName(b.d)}・${season(b.d).name}季　`, b.city >= 0 ? cityLink(b.city) : [cityLink(b.road[0]), '—', cityLink(b.road[1])]),
+      el('p', { class: 'mute' }, roles),
+      el('div', { class: 'tags' }, el('span', {}, term('terrain', b.terrain)), el('span', {}, term('weather', b.weather), ` ${b.temp}°C`), el('span', {}, `${b.rounds} 回合`), b.surprised.length ? el('span', { class: 'warn' }, `奇襲！${b.surprised.map(f => N[f].name).join('、')}措手不及`) : null),
+      el('div', { class: 'vs', style: foes > 2 ? `grid-template-columns:repeat(${Math.min(3, foes)},1fr)` : '' }, b.sides.map(s => el('div', {}, el('h4', {}, chip(s.f), link(N[s.f].name, () => open('nation', s.f))), el('p', { class: { win: 'good', lose: 'bad' }[s.result] || '' }, RESULT[s.result]),
+        el('p', { class: 'num' }, `戰力 ${big(s.power)}`), el('p', { class: 'num' }, `${big(s.men[0])} → ${big(s.after)} 人`), el('p', { class: 'num' }, `殺傷 ${big(s.kills)}`)))),
+      h3('各回合在場人數'), plot({ lines: b.sides.map(s => ({ color: N[s.f].color, name: N[s.f].name, values: s.men })), height: 110, label: ['各回合在場人數', r => r ? `第 ${r} 回合後` : '開戰時'], fill: false }),
+      el('div', { class: 'keys' }, b.sides.map(s => el('span', {}, chip(s.f), N[s.f].name))),
+      b.sides.map(side),
+    ];
+  },
+};
+const TRACE = Object.fromEntries(Object.entries({ a: '攻', c: '突', g: '守', f: '迂', v: '齊', s: '游', n: '佯', i: '火', r: '鼓', h: '換', x: '退', w: '待', l: '裝' }).map(([k, g]) => [k, [g, { w: '接近或等待', l: '裝填' }[k] ?? D.actions[k]]]));
+function overview() {
+  const army = A.filter(a => present(a, at)).sort((a, b) => val(b.power, at) - val(a.power, at)), top = N.map((_, f) => f).filter(f => alive(f, at)).sort((a, b) => stat(b, at, 'cities') - stat(a, at, 'cities') || stat(b, at, 'men') - stat(a, at, 'men'));
+  const bosses = army.filter(a => val(a.leader, at)).sort((a, b) => val(b.leader, at)[2] - val(a.leader, at)[2] || (val(b.record, at)?.[1] ?? 0) - (val(a.record, at)?.[1] ?? 0));
+  const fights = battlesOn[at].slice().sort((a, b) => crowd(b) - crowd(a));
+  return [
+    el('div', { class: 'title' }, el('h2', {}, '天下大勢')),
+    el('p', { class: 'hint' }, '點選地圖上的部隊、城池或會戰標記，這裡就會顯示詳細資料；有虛線底線的詞可以移上去看說明。'),
+    at === last ? el('p', {}, el('b', {}, D.result.reason)) : null,
+    el('div', { class: 'tiles' }, tile('尚存國家', top.length), tile('天下兵力', big(top.reduce((s, f) => s + stat(f, at, 'men'), 0))), tile('今日會戰', fights.length), tile('中立城', C.filter(c => val(c.owner, at) < 0).length)),
+    h3('列強'), el('div', { class: 'list' }, top.slice(0, 6).map(f => el('button', { type: 'button', onclick: () => open('nation', f) }, chip(f), N[f].name, el('span', { class: 'mute' }, word('doctrine', N[f].doctrine)), el('span', { class: 'end num' }, `${stat(f, at, 'cities')} 城・${big(stat(f, at, 'men'))} 人`)))),
+    fights.length ? [h3('今日會戰'), el('div', { class: 'list' }, fights.slice(0, 6).map(b => el('button', { type: 'button', onclick: () => open('battle', b.i) }, b.place, el('span', { class: 'mute' }, b.sides.map(s => N[s.f].name).join(' 對 ')), el('span', { class: 'end num' }, `${big(crowd(b))} 人`))))] : null,
+    h3('最強的部隊'), el('div', { class: 'list' }, army.slice(0, 6).map(armyRow)),
+    bosses.length ? [h3('名將'), el('div', { class: 'list' }, bosses.slice(0, 6).map(a => { const b = val(a.leader, at), r = val(a.record, at) || [0, 0]; return el('button', { type: 'button', onclick: () => open('army', a.i) }, chip(a.f), b[1], el('span', { class: 'mute' }, `${word('leader', b[0])} Lv.${b[2]}`), el('span', { class: 'end num' }, `${r[0]} 戰 ${r[1]} 勝`)); }))] : null,
+    h3('各地天候'), el('div', { class: 'list' }, REGIONS.map(r => el('div', {}, D.region[r], el('span', { class: 'end' }, weatherLine(r))))),
+  ];
+}
+function drawPanel() {
+  $('panel').classList.toggle('open', !!picked);
+  const keep = $('panel').scrollTop;
+  $('panel').replaceChildren(...(picked ? CARDS[picked.kind](picked.i) : overview()).flat(Infinity).filter(Boolean));
+  $('panel').scrollTop = keep;
+}
+
+/* ---------- 各國消長 ---------- */
+const byHome = N.map((_, i) => i).sort((a, b) => C[N[a].home].x - C[N[b].home].x);
+const METRICS = { cities: '城池', men: '兵力', power: '戰力', income: '日收入', farm: '農產' };
+let metric = 'cities', bands = [];
+$('metric').append(...Object.entries(METRICS).map(([k, n]) => el('option', { value: k }, n)));
+$('metric').onchange = e => { metric = e.target.value; drawStream(); };
+const hairline = el('b', { style: 'position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff' });
+function drawStream() {
+  const W = 1000, Hh = 132, pace = Math.max(1, Math.floor(last / 400)), ticks = [];
+  for (let i = 0; i < last; i += pace) ticks.push(i);
+  ticks.push(last);
+  const total = ticks.map(d => N.reduce((s, _, f) => s + stat(f, d, metric), 0)), top = metric === 'cities' ? C.length : Math.max(1, ...total);
+  const px = d => W * d / Math.max(1, last), py = v => Hh - 2 - (Hh - 12) * v / top, floor = ticks.map(() => 0);
+  const g = sv('svg', { viewBox: `0 0 ${W} ${Hh}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `各國${METRICS[metric]}消長` }), names = [];
+  g.append(sv('rect', { x: 0, y: 10, width: W, height: Hh - 12, fill: '#1b2540' }));
+  bands = [];
+  for (const f of byHome) {
+    const low = floor.slice();
+    ticks.forEach((d, k) => floor[k] += stat(f, d, metric));
+    const p = sv('path', { d: 'M' + ticks.map((d, k) => `${px(d).toFixed(1)} ${py(floor[k]).toFixed(1)}`).join('L') + 'L' + ticks.map((d, k) => `${px(d).toFixed(1)} ${py(low[k]).toFixed(1)}`).reverse().join('L') + 'Z', fill: N[f].color, stroke: '#0e1525', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' });
+    g.append(p); bands[f] = p;
+    const k = ticks.reduce((b, _, j) => floor[j] - low[j] > floor[b] - low[b] ? j : b, 0);
+    if (py(low[k]) - py(floor[k]) > 17) { const half = `${N[f].name.length * 6 + 6}px`, t = el('span', {}, N[f].name); t.style.cssText = `left:clamp(${half}, ${px(ticks[k]) / 10}%, calc(100% - ${half}));top:${(py(low[k]) + py(floor[k])) / 2}px;color:${ink(N[f].color)}`; names.push(t); }
+  }
+  N.forEach(n => { if (n.fallen_day) g.append(sv('path', { d: `M${px(n.fallen_day) - 4} 0h8l-4 8z`, fill: '#ece6d6' })); });
+  $('metricNote').textContent = `${METRICS[metric]}由下往上依居城由西到東堆疊${metric === 'cities' ? '，深色為中立城' : ''}；三角形是滅國。點選可跳到該日`;
+  $('stream').replaceChildren(g, ...names, hairline);
+  paintStream();
+}
+function paintStream() { bands.forEach((p, f) => p.setAttribute('opacity', focus < 0 || f === focus ? 1 : .3)); hairline.style.left = `${100 * at / Math.max(1, last)}%`; }
+const dayAt = e => { const r = $('stream').getBoundingClientRect(); return Math.max(0, Math.min(last, Math.round((e.clientX - r.left) / r.width * last))); };
+$('stream').addEventListener('pointermove', e => {
+  const d = dayAt(e), top = N.map((_, f) => f).filter(f => alive(f, d)).sort((a, b) => stat(b, d, metric) - stat(a, d, metric)), s = season(d);
+  showTip(e.clientX, e.clientY, el('div', { class: 'mute' }, `${dayName(d)}（第 ${s.year} 年${s.name}），尚存 ${top.length} 國`), top.slice(0, 8).map(f => el('div', { class: 'num' }, chip(f), el('b', { style: 'display:inline' }, big(stat(f, d, metric))), `　${N[f].name}`)), top.length > 8 ? el('div', { class: 'mute' }, `另有 ${top.length - 8} 國`) : '');
 });
-function drawRanking(day) {
-  const alive = f => stat(f, day, 0) > 0;
-  const order = N.map((_, f) => f).sort((a, b) => alive(b) - alive(a) || (alive(a) ? stat(b, day, 0) - stat(a, day, 0) || stat(b, day, 1) - stat(a, day, 1) : N[a].rank - N[b].rank));
-  $('ranking').replaceChildren(...order.map((f, i) => {
-    const { tr, cell } = rows[f], live = alive(f);
+$('stream').addEventListener('pointerleave', hideTip);
+$('stream').addEventListener('click', e => { stop(); at = dayAt(e); refresh(); });
+for (let d = 1; d <= last; d += D.season_days) {
+  const s = season(d), wide = Math.min(D.season_days, last - d + 1) / last;
+  $('seasons').append(el('span', { style: `left:${100 * (d - 1) / last}%;width:${100 * wide}%` }, wide * $('stream').clientWidth < 24 ? '' : s.index ? s.name : wide * $('stream').clientWidth < 76 ? `${s.year}年` : `${s.name}　第 ${s.year} 年`));
+}
+
+/* ---------- 國力表 ---------- */
+const COLUMNS = [['名次'], ['國家'], ['家風'], ['城', 'cities'], ['兵力', 'men'], ['戰力', 'power'], ['日收入', 'income'], ['庫存金', 'gold'], ['存米', 'rice'], ['技術', 'techs'], ['船', 'ships']];
+let order = 'cities';
+$('heads').append(...COLUMNS.map(([n, k]) => el('th', { scope: 'col', 'data-k': k }, k ? el('button', { type: 'button', onclick: () => { order = k; drawRanking(); } }, n) : n)));
+const rows = N.map((n, f) => {
+  const cells = COLUMNS.map(() => el('td')), tr = el('tr', { onclick: () => picked?.kind === 'nation' && picked.i === f ? pick(null) : open('nation', f) }, cells);
+  cells[1].append(el('button', { type: 'button', class: 'link' }, chip(f), n.name), n.author ? el('span', { class: 'mute' }, `　${n.author}`) : '');
+  cells[2].append(term('doctrine', n.doctrine));
+  return { tr, cells };
+});
+function drawRanking() {
+  for (const th of $('heads').children) if (th.dataset.k === order) th.setAttribute('aria-sort', 'descending'); else th.removeAttribute('aria-sort');
+  const list = N.map((_, f) => f).sort((a, b) => alive(b, at) - alive(a, at) || (alive(a, at) ? stat(b, at, order) - stat(a, at, order) || stat(b, at, 'cities') - stat(a, at, 'cities') || stat(b, at, 'men') - stat(a, at, 'men') : N[a].rank - N[b].rank));
+  $('ranking').replaceChildren(...list.map((f, i) => {
+    const { tr, cells } = rows[f], live = alive(f, at);
     tr.className = (live ? '' : 'dead') + (f === focus ? ' on' : '');
-    const text = live ? [i + 1, stat(f, day, 0), big(stat(f, day, 1)), stat(f, day, 3), big(stat(f, day, 2))] : [N[f].rank, 0, `第 ${N[f].fallen_day} 天滅亡`, '', ''];
-    cell.forEach((c, k) => c.textContent = text[k]);
+    cells[0].textContent = live ? i + 1 : N[f].rank;
+    COLUMNS.forEach(([, k], j) => { if (k) cells[j].textContent = live ? big(stat(f, at, k)) : ''; });
+    if (!live) cells[4].textContent = `第 ${N[f].fallen_day} 天亡`;
     return tr;
   }));
 }
-const entries = [];
-F.forEach((f, i) => f.e.forEach(([type, text, city, who]) => entries.push({ i, type, text, city, who })));
-const heavy = e => e.type === 'eliminated' || e.type === 'end';
-let shown = [];
+
+/* ---------- 軍記 ---------- */
+const TOPICS = {
+  all: ['全部', null], big: ['大事', ['eliminated', 'end', 'harvest', 'leader', 'destroyed']], war: ['會戰', ['battle', 'evaded', 'standoff', 'destroyed', 'leader']],
+  city: ['攻城', ['captured', 'siege', 'raid', 'revolt']], home: ['內政', ['built', 'tech', 'harvest', 'revolt']], talk: ['外交調略', ['pact', 'envoy', 'plot']], sky: ['天災', ['harvest', 'shipwreck']],
+};
+let topic = 'all';
+$('filters').append(...Object.entries(TOPICS).map(([k, [n]]) => el('button', { type: 'button', 'aria-pressed': k === topic, 'data-k': k, onclick: () => { topic = k; for (const b of $('filters').children) b.setAttribute('aria-pressed', b.dataset.k === k); drawLog(); } }, n)));
+const concerns = e => !picked ? focus < 0 || e.who.includes(focus) : picked.kind === 'nation' ? e.who.includes(picked.i) : picked.kind === 'city' ? e.city === picked.i : true;
 function drawLog() {
-  // 全域模式只列大事與當日前後；關注單一國家時列出它的一切
-  const list = focus < 0 ? entries.filter(e => heavy(e) || Math.abs(e.i - at) <= 1) : entries.filter(e => e.who.includes(focus) && Math.abs(e.i - at) <= 40);
-  $('logNote').textContent = focus < 0 ? '列出所有滅國事件，以及目前日期前後一天的會戰與攻城。' : `列出${N[focus].name}在目前日期前後 40 天內的事件。`;
-  shown = list.map(e => {
-    const b = el('button', { type: 'button', class: e.i === at ? 'now' : '' }, el('span', { class: 'when num' }, dayName(e.i)), el('span', { class: e.type }, e.text));
-    b.onclick = () => { stop(); show(e.i); if (e.city >= 0 && view.w < box.w) setView({ ...view, x: C[e.city].x - view.w / 2, y: C[e.city].y - view.h / 2 }); };
-    return { e, b };
-  });
-  $('log').replaceChildren(...shown.map(s => s.b));
-  const now = shown.find(s => s.e.i >= at);
-  $('log').scrollTop = now ? now.b.offsetTop - $('log').offsetTop - 80 : 0;
+  const kinds = TOPICS[topic][1], list = [];
+  let i = D.events.length - 1;
+  while (i >= 0 && D.events[i].day > at) i--;
+  for (; i >= 0 && list.length < 90; i--) { const e = D.events[i]; if ((!kinds || kinds.includes(e.type)) && concerns(e)) list.push(e); }
+  $('log').replaceChildren(...(list.length ? list.map(eventRow) : [el('p', { class: 'mute' }, '到這一天為止還沒有這類事件。')]));
 }
-let chosen = 0;
-function drawFights() {
-  const list = F[at].b.filter(b => focus < 0 || b.s.some(s => s.f === focus)).sort((a, b) => b.s.reduce((n, s) => n + s.n[0], 0) - a.s.reduce((n, s) => n + s.n[0], 0));
-  if (!list.length) { $('fights').replaceChildren(); return; }
-  chosen = Math.min(chosen, list.length - 1);
-  const b = list[chosen], own = b.o < 0 ? '中立' : N[b.o].name;
-  const nav = el('nav', {}, ...list.slice(0, 16).map((x, i) => { const t = el('button', { type: 'button', class: i === chosen ? 'on' : '' }, `${C[x.c].name}（${x.s.map(s => N[s.f].name).join('、')}）`); t.onclick = () => { chosen = i; drawFights(); }; return t; }));
-  const top = Math.max(...b.s.flatMap(s => s.n));
-  const kit = q => [L.weapon[q[1]], q[2] !== 'none' && L.armor[q[2]], q[3] !== 'none' && L.gear[q[3]]].filter(Boolean).join('+');
-  const sides = b.s.map(s => {
-    const line = sv('svg', { viewBox: '0 0 400 64', preserveAspectRatio: 'none', role: 'img', 'aria-label': `每回合在場人數 ${s.n.join('、')}` });
-    const pts = s.n.map((v, i) => `${400 * i / Math.max(1, s.n.length - 1)} ${60 - 54 * v / top}`);
-    line.append(sv('path', { d: `M0 60L${pts.join('L')}L400 60Z`, fill: N[s.f].color, opacity: .35 }), sv('path', { d: 'M' + pts.join('L'), fill: 'none', stroke: N[s.f].color, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
-    return el('div', { class: 'side' }, el('h3', {}, chip(s.f), `${N[s.f].name}　${RESULT[s.r]}`),
-      el('p', { class: 'num' }, `戰力 ${s.p}，${s.n[0]} 人 → 戰後 ${s.a} 人，殺傷 ${s.k}`), line,
-      el('div', { class: 'mute note' }, '每回合在場人數'),
-      el('div', { class: 'scroll' }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, ...['小隊', '裝備', '位置', '人數', '殺傷', '結局'].map(t => el('th', { scope: 'col' }, t)))),
-        el('tbody', {}, ...s.q.slice(0, 14).map(q => el('tr', {}, el('td', {}, L.unit[q[0]]), el('td', { class: 'mute' }, kit(q)), el('td', {}, q[4] === 'front' ? '前排' : '後排'), el('td', {}, `${q[5]}→${q[6]}`), el('td', {}, String(q[9])), el('td', {}, { active: '在場', routed: '潰逃', withdrawn: '撤退' }[q[8]])))))));
-  });
-  $('fights').replaceChildren(el('h2', {}, `${dayName(at)}的會戰`), nav, el('p', { class: 'note' }, b.t, el('span', { class: 'mute' }, `　城主：${own}｜${L.weather[F[at].w]}｜${L.terrain[C[b.c].terrain]}`)), el('div', { class: 'sides' }, ...sides));
+function nextBig() {        // 依目前選取的對象找下一件大事
+  if (picked?.kind === 'army') { const b = A[picked.i].battles.map(b => D.battles[b]).find(b => b.d > at); if (b) return b.d; }
+  if (picked?.kind === 'city' || picked?.kind === 'nation') { const e = D.events.find(e => e.day > at && concerns(e) && ['battle', 'captured', 'eliminated', 'revolt', 'end', 'pact'].includes(e.type)); if (e) return e.day; }
+  return D.events.find(e => e.day > at && (e.type === 'eliminated' || e.type === 'end'))?.day;
+}
+
+/* ---------- 文明樹 ---------- */
+const depth = {};
+const deep = t => depth[t] ??= Math.max(0, ...D.tree[t][2].filter(n => D.tree[n][0] === D.tree[t][0]).map(n => deep(n) + 1));
+Object.keys(D.tree).forEach(deep);
+const columns = Math.max(...Object.values(depth)) + 1;
+$('tree').style.setProperty('--cols', columns);
+$('learner').append(...N.map((n, i) => el('option', { value: i }, n.name)));
+$('learner').onchange = () => drawTree();
+function drawTree() {
+  const f = +$('learner').value, n = N[f], queue = (val(n.realm, at) || [0, 0, 0, []])[3], done = t => n.techs[t] !== undefined && n.techs[t] <= at;
+  const count = Object.keys(n.techs).filter(done).length;
+  $('treeNote').textContent = `${dayName(at)}已完成 ${count} / ${Object.keys(D.tree).length} 項，移到項目上看效果`;
+  $('tree').replaceChildren(...Object.entries(D.branches).flatMap(([b, name], i) => [i ? el('div', { class: 'rule' }) : null, el('h4', {}, name), ...Array.from({ length: columns }, (_, c) => el('div', {}, Object.keys(D.tree).filter(t => D.tree[t][0] === b && depth[t] === c).map(t => {
+    const [, cost, needs] = D.tree[t], state = done(t) ? 'done' : queue[0] === t ? 'next' : '';
+    return el('div', { class: `tech ${state}`, 'data-tip': `${word('tech', t)}（${cost} 點）\n${BOOK.tech[t][1]}${needs.length ? `\n前置：${needs.map(x => word('tech', x)).join('、')}` : ''}` }, el('span', {}, word('tech', t)), el('small', { class: 'num' }, done(t) ? (n.techs[t] ? `第 ${n.techs[t]} 天` : '開局') : state ? '研究中' : cost));
+  })))]).filter(Boolean));
 }
 
 /* ---------- 播放 ---------- */
-function show(day, moving) {
-  at = Math.max(0, Math.min(last, day));
-  const f = F[at];
-  $('day').textContent = dayName(at);
-  $('sub').textContent = `${L.weather[f.w]}，尚存 ${N.filter((_, i) => stat(i, at, 0) > 0).length} 國`;
-  drawLand(at); drawArmies(f);
-  const seen = new Set();
-  clashLayer.replaceChildren(...f.b.filter(b => !seen.has(b.c) && seen.add(b.c)).map(b => sv('circle', { class: 'clash', cx: C[b.c].x, cy: C[b.c].y, r: 24 * zoomScale() })));
-  cursor.setAttribute('x1', px(at)); cursor.setAttribute('x2', px(at));
+let painted = 0;
+function refresh(moving) {
+  at = Math.max(0, Math.min(last, at));
+  const s = season(at);
+  $('day').textContent = dayName(at); $('season').textContent = `第 ${s.year} 年　${s.name}　第 ${s.day} 日`;
+  drawLand(); drawArmies(); drawFights(moving); paintStream();
   $('seek').value = at; $('seek').setAttribute('aria-valuetext', dayName(at));
-  drawRanking(at);
-  if (!moving) { drawLog(); drawFights(); }
+  if (!moving || performance.now() - painted > 300) { painted = performance.now(); drawRanking(); drawPanel(); drawLog(); if (!moving) drawTree(); }
 }
-function setFocus(f) {
-  focus = f; chosen = 0; $('focus').value = f;
-  layers.forEach((p, i) => p.setAttribute('opacity', f < 0 || f === i ? 1 : .3));
-  show(at);
-}
-function stop() { if (timer) { clearInterval(timer); timer = null; $('play').textContent = '播放'; svg.classList.remove('slow'); drawLog(); drawFights(); } }
+function stop() { if (!timer) return; clearInterval(timer); timer = null; $('play').textContent = '播放'; svg.classList.remove('slow'); refresh(); }
 function play() {
-  if (at >= last) show(0);
-  const speed = +$('speed').value, jump = Math.max(1, Math.round(speed / 20));
-  $('play').textContent = '暫停';
-  svg.classList.toggle('slow', speed <= 2);
-  timer = setInterval(() => { if (at >= last) return stop(); show(at + jump, true); if (at >= last) stop(); }, 1000 * jump / speed);
+  if (at >= last) at = 0;
+  const speed = +$('speed').value, jump = Math.max(1, Math.round(speed / 15));
+  $('play').textContent = '暫停'; svg.classList.toggle('slow', speed <= 2);
+  timer = setInterval(() => { at += jump; if (at >= last) { at = last; stop(); } else refresh(true); }, 1000 * jump / speed);
 }
+const go = d => { stop(); at = d; refresh(); };
 $('play').onclick = () => timer ? stop() : play();
 $('speed').onchange = () => { if (timer) { clearInterval(timer); play(); } };
-const go = d => { stop(); show(d); };
-$('prev').onclick = () => go(at - 1);
-$('next').onclick = () => go(at + 1);
-$('nextBig').onclick = () => { const e = entries.find(e => e.i > at && (focus < 0 ? heavy(e) : e.who.includes(focus) && e.type !== 'starving')); if (e) go(e.i); };
-$('seek').max = last;
-$('seek').oninput = e => go(+e.target.value);
+$('prev').onclick = () => go(at - 1); $('next').onclick = () => go(at + 1);
+$('nextBig').onclick = () => { const d = nextBig(); if (d !== undefined) go(d); };
+$('seek').max = last; $('seek').oninput = e => go(+e.target.value);
 $('focus').append(el('option', { value: -1 }, '全部國家'), ...N.map((n, i) => el('option', { value: i }, n.name)));
-$('focus').onchange = e => setFocus(+e.target.value);
-$('title').textContent = `${D.map.name}　${N.length} 國大戰`;
-$('title').title = D.result.reason;
-setView({ ...box });
-show(0);
+$('focus').onchange = e => +e.target.value < 0 ? pick(null) : open('nation', +e.target.value);
+const catalogue = new Map();
+C.forEach((c, i) => catalogue.set(c.name, ['city', i]));
+A.forEach(a => a.leader.v.forEach(b => b && catalogue.set(b[1], ['army', a.i])));
+N.forEach((n, i) => catalogue.set(n.name, ['nation', i]));
+$('names').append(...[...catalogue].map(([name, [kind, i]]) => el('option', { value: name }, { city: '城', nation: '國家', army: `${N[A[i]?.f]?.name ?? ''}大將` }[kind])));
+$('find').onchange = e => {
+  const hit = catalogue.get(e.target.value.trim());
+  if (!hit) return;
+  const [kind, i] = hit;
+  if (kind === 'army' && !present(A[i], at)) at = at < A[i].first ? A[i].first : A[i].last;
+  open(kind, i);
+  if (kind !== 'nation') lookAt(...(kind === 'city' ? [C[i].x, C[i].y] : place(A[i], at)));
+  e.target.value = '';
+};
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'ArrowLeft') go(at - 1); else if (e.key === 'ArrowRight') go(at + 1); else if (e.key === 'Escape') pick(null); else if (e.key === ' ' && !e.target.matches('button')) { e.preventDefault(); $('play').click(); }
+});
+const fit = () => $('panel').style.setProperty('--stage', `${$('board').offsetHeight}px`);
+new ResizeObserver(fit).observe($('board'));
+new ResizeObserver(() => setView(view)).observe(svg);
+$('title').textContent = `${D.map.name}　${N.length} 國大戰`; $('title').title = D.result.reason;
+$('learner').value = D.result.winner;
+drawMode(); drawStream(); refresh(); fit();
 })();
 </script>
 </body>

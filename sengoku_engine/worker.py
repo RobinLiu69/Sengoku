@@ -115,10 +115,10 @@ def expand(world, order):
     cities = {}
     for cid in order:
         city = world["cities"][cid]
-        near = city["neighbors"]
-        cities[cid] = dict(city, neighbors={n: near[n] for n in sorted(near, key=place.get)})
+        near = sorted(city["neighbors"], key=place.get)
+        cities[cid] = dict(city, neighbors={n: city["neighbors"][n] for n in near}, roads={n: city["roads"][n] for n in near})
     rows = world["distance"]
-    return {"cities": cities, "distance": {a: dict(zip(order, pick(rows[column[a]]))) for a in order}}
+    return {"live": world["live"], "cities": cities, "distance": {a: dict(zip(order, pick(rows[column[a]]))) for a in order}}
 
 
 def assemble(static, state):
@@ -134,17 +134,16 @@ class Atlas:
 
     def __init__(self, static):
         self.static = static
-        blank = dict.fromkeys(("owner", "defense", "recruit_left", "visible"))
-        self.cities = {cid: {**city, **blank} for cid, city in static["cities"].items()}
+        self.columns = [*static["live"], "visible"]     # 每日變動的欄位
+        self.cities = {cid: {**city, **dict.fromkeys(self.columns)} for cid, city in static["cities"].items()}
 
     def assemble(self, state):
         changes = state.get("cities")
         if not isinstance(changes, list):
             return assemble(self.static, state)
         for cid, *now in changes:
-            city = self.cities[cid]
-            city["owner"], city["defense"], city["recruit_left"], city["visible"] = now
-        state["cities"] = {cid: city.copy() for cid, city in self.cities.items()}
+            self.cities[cid].update(zip(self.columns, now))
+        state["cities"] = {cid: {**city, "buildings": city["buildings"][:]} for cid, city in self.cities.items()}
         state["distance"] = self.static["distance"]
         if "my_armies" in state:        # command()：部隊與各國資料是序列化好的位元組，由各國共用
             load = marshal.loads

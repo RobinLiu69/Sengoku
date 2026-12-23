@@ -16,9 +16,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 
 from sengoku_engine import docs  # noqa: E402
-from sengoku_engine.catalog import ARMORS, FORMATIONS, GEARS, RULES, UNITS, WEAPONS  # noqa: E402
+from sengoku_engine.catalog import ARMORS, FORMATIONS, GEARS, ROWS, RULES, UNITS, WEAPONS  # noqa: E402
 from sengoku_engine.match import Match  # noqa: E402
-from sengoku_engine.model import muster  # noqa: E402
+from sengoku_engine.realm import DOCTRINES, REALM, TECHS  # noqa: E402
 from sengoku_engine.sandbox import LoadError, LocalPlayer, PlayerProcess  # noqa: E402
 from sengoku_engine.war import capacity, enlist, find_players, run_wars  # noqa: E402
 from sengoku_engine.worldmap import MAPS, load_map  # noqa: E402
@@ -56,17 +56,23 @@ def show_build(path):
             print(f"build() 執行失敗：{error}")
             return False
         faction = match.factions["F1"]
-        warnings = muster(faction, plan)
+        match.settle(faction, plan)
+        match.refresh_economy()
+    home, queue = match.cities[faction.home], [TECHS[t]["name"] for t in faction.queue]
     print(f"\n開局編成（花費 {RULES['start_gold'] - faction.gold}，剩餘 {faction.gold} 金；"
-          f"每日軍餉 {match.upkeep(faction)}，居城日收入 {RULES['home']['income']}）")
+          f"每日軍餉 {match.upkeep(faction)}，居城日收入 {home.income}；"
+          f"每日吃米 {faction.soldiers * RULES['ration']:.0f}，存米 {faction.rice:.0f}）")
+    print(f"  家風：{DOCTRINES[faction.doctrine]['name'] if faction.doctrine else '未選'}｜稅率：{REALM['tax'][faction.tax]['name']}｜"
+          f"研究：{'、'.join(queue[:8]) + '…' * (len(queue) > 8) or '未排定'}")
     for army in faction.armies:
         print(f"  {army.name}｜{FORMATIONS[army.formation]['name']}｜{army.soldiers} 人｜"
-              f"速度 {army.speed}｜戰力 {army.power:.0f}｜攻城 {army.siege:.0f}")
+              f"速度 {army.speed:g}｜戰力 {army.power:.0f}｜攻城 {army.siege():.0f}"
+              + (f"｜大將 {army.leader.name}（{army.leader.data['name']}）" if army.leader else ""))
         for s in army.squads:
             gear = "" if s.gear == "none" else "+" + GEARS[s.gear]["name"]
-            print(f"     {'前排' if s.row == 'front' else '後排'} {pad(UNITS[s.unit]['name'], 9)}{s.soldiers:>5} 人  "
+            print(f"     {ROWS[s.row]} {pad(UNITS[s.unit]['name'], 9)}{s.soldiers:>5} 人  "
                   f"{WEAPONS[s.weapon]['name']}+{ARMORS[s.armor]['name']}{gear}（每人 {s.price} 金）")
-    for line in warnings:
+    for line in match.issues["F1"]:
         print("  [警告]", line)
     return True
 
@@ -84,7 +90,7 @@ def cmd_check(args):
     folder = os.path.join(OUTPUT, "check")
     clean(folder)
     bots = find_players([BOTS])
-    entries, _ = enlist([args.player], bots, len(bots) + 1, args.seed)
+    entries, _ = enlist([args.player], bots, min(len(bots) + 1, capacity(CHECK_MAP)), args.seed)
     print(f"\n在{MAPS[CHECK_MAP]['name']}與陪練試打：", end="")
     standings, _ = run_wars(entries, folder, CHECK_ROUNDS, args.seed, CHECK_MAP)
     show_standings(standings)

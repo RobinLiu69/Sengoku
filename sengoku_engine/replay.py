@@ -7,9 +7,12 @@ import json
 import os
 import zlib
 
-from . import catalog
+from .battle import CODES
+from .catalog import ACTIONS, ROWS, RULES
 from .coastline import COASTLINE
-from .worldmap import REGIONS, TRAITS
+from .describe import glossary
+from .realm import BRANCHES, REALM, SEASONS, TECHS
+from .worldmap import REGIONS
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "replay_template.html")
 # 依「與前面所有顏色差異最大」的順序排列；國家多時顏色仍會相近，所以地圖與圖表一律同時標示國名
@@ -17,14 +20,6 @@ PALETTE = ("d74748 35df8b 2b59c8 437200 c7aff5 f5ae4b b253bc 558a97 14d3f7 82574
            "f3669a f4741e b180fc 9c7b31 6c5594 4bb3a1 15985b ff97ce 6b76d2 98738e b0cd26 3f6e5d 1f6a96 e1b1a3 92339b "
            "9c99c2 9bc4e1 c79512 746208 768b09 b36955 a2a276 a33e23 c1587d 23dbc1 e97873 49ba4e d47abf f592fe 0081e7 "
            "6349c1 9260da 8c4a6d").split()
-
-
-def labels():
-    names = {key: {k: v["name"] for k, v in table.items()} for key, table in (
-        ("unit", catalog.UNITS), ("weapon", catalog.WEAPONS), ("armor", catalog.ARMORS), ("gear", catalog.GEARS),
-        ("formation", catalog.FORMATIONS), ("weather", catalog.WEATHER), ("terrain", catalog.TERRAIN),
-        ("trait", TRAITS))}
-    return dict(names, region=REGIONS)
 
 
 def paint(factions, cities):
@@ -49,44 +44,142 @@ def paint(factions, cities):
     return colors
 
 
-def pack(replay):
-    """轉成精簡格式：國家與城池改用索引，城池歸屬只記變動。"""
-    cities, factions = replay["map"]["cities"], replay["factions"]
-    city = {cid: i for i, cid in enumerate(cities)}
-    who = {fid: i for i, fid in enumerate(factions)}
-    who[None] = -1
-    colors = paint(factions, cities)
-    frames, before = [], [None] * len(city)
-    for frame in replay["frames"]:
-        moved = [[i, who[o]] for i, (o, p) in enumerate(zip(frame["owners"], before)) if o != p]
-        before = frame["owners"]
-        armies = []
-        for aid, name, soldiers, spot, retreating in frame["armies"]:
-            place = [city[spot]] if isinstance(spot, str) else [city[spot[0]], city[spot[1]], spot[2]]
-            armies.append([aid, who[aid.split("-")[0]], name, soldiers, retreating, *place])
-        battles = []
-        for b in frame["battles"]:
-            battles.append({"c": city[b["city"]], "o": who[b["owner"]], "t": b["text"], "h": [[who[x], who[y]] for x, y in b["hostile"]],
-                            "s": [{"f": who[fid], "r": s["result"], "p": s["power"], "k": s["kills"], "a": s["after"],
-                                   "n": b["series"][fid], "q": [r[1:] for r in s["roster"]]}
-                                  for fid, s in b["sides"].items()]})
-        frames.append({"w": frame["weather"], "o": moved, "a": armies, "b": battles,
-                       "e": [[e["type"], e["text"], city[e["city"]] if e["city"] else -1, [who[f] for f in e["who"]]]
-                             for e in frame["events"] if e["type"] not in ("siege", "standoff", "evaded", "caught")]})
-    return {
-        "map": {"name": replay["map"]["name"], "coast": COASTLINE, "cities": [dict(c, id=cid) for cid, c in cities.items()],
-                "roads": [[city[a], city[b], n, int(sea)] for a, b, n, sea in replay["map"]["roads"]]},
-        "factions": [dict(f, home=city[f["home"]], fallen_by=who[f["fallen_by"]], color="#" + colors[fid])
-                     for fid, f in factions.items()],
-        "result": dict(replay["result"], winner=who[replay["result"]["winner"]]), "seed": replay["seed"],
-        "frames": frames, "labels": labels(),
-    }
+class Track(list):
+    """一個欄位隨時間的變化：[隔幾天, 新值, 隔幾天, 新值…]，沒有變動就不記。"""
+    __slots__ = ("day", "value")
+
+    def __init__(self):
+        super().__init__()
+        self.day, self.value = 0, None
+
+    def put(self, day, value):
+        if value != self.value or not self:
+            self += (day - self.day, value)
+            self.day, self.value = day, value
+
+
+def steps(values):
+    """數列改記與前一項的差；變化小的數列壓縮後會短很多。"""
+    return [b - a for a, b in zip([0, *values], values)]
+
+
+CITY_FIELDS = ("defense", "max_defense", "loyalty", "income", "farm", "recruit", "stores", "buildings", "project")
+ARMY_FIELDS = ("name", "formation", "pace", "siege_mode", "leader", "max_food", "goal", "ships", "hired", "siege", "speed", "record")
+SKIPPED = ("caught",)                   # 避戰失敗之後就是會戰，不必重複記
+
+
+class Packer:
+    """把比賽紀錄轉成精簡格式：國家、城池、裝備改用索引，部隊與城池的每個欄位各自只記變動。"""
+
+    def __init__(self, replay):
+        self.replay = replay
+        self.cities, self.factions = replay["map"]["cities"], replay["factions"]
+        self.city = {cid: i for i, cid in enumerate(self.cities)}
+        self.city[None] = -1
+        self.who = {fid: i for i, fid in enumerate(self.factions)}
+        self.who[None] = -1
+        self.kits = {}                  # {（兵種, 武器, 鎧甲, 配件）: 索引}
+        self.army = {}                  # {部隊 id: 索引}
+        self.armies = []
+
+    def kit(self, *parts):
+        return self.kits.setdefault(parts, len(self.kits))
+
+    def spot(self, place):
+        return self.city[place] if isinstance(place, str) else [self.city[place[0]], self.city[place[1]], place[2]]
+
+    def track_armies(self, day, rows):
+        for aid, place, state, _, food, power, head, squads in rows:
+            if aid not in self.army:
+                self.army[aid] = len(self.armies)
+                self.armies.append({"id": aid, "f": self.who[aid.split("-")[0]], "spot": Track(), "state": Track(), "food": Track(),
+                                    "power": Track(), "squads": Track(), **{key: Track() for key in ARMY_FIELDS}})
+            army = self.armies[self.army[aid]]
+            army["last"] = day
+            for key, value in (("spot", self.spot(place)), ("state", state), ("food", food), ("power", power)):
+                army[key].put(day, value)
+            if head:
+                for key, value in zip(ARMY_FIELDS, head):
+                    army[key].put(day, self.city[value] if key == "goal" else value)
+            if squads:
+                army["squads"].put(day, [[self.kit(*s[:4]), *s[4:]] for s in squads])
+
+    def battle(self, day, b):
+        sides = []
+        for fid, s in b["sides"].items():
+            sides.append({"f": self.who[fid], "result": s["result"], "power": s["power"], "kills": s["kills"], "after": s["after"],
+                          "men": b["series"][fid],
+                          "squads": [[self.army.get(r[0].rpartition("-")[0], -1), self.kit(*r[1:5]), *r[5:]] for r in s["roster"]]})
+        return {"d": day, "city": self.city[b["city"]],
+                "road": b["road"] and [*[self.city[c] for c in b["road"]["ends"]], round(b["road"]["at"] / b["road"]["length"], 2)],
+                "place": b["place"], "kind": b["kind"], "terrain": b["terrain"], "weather": b["weather"], "temp": b["temperature"],
+                "owner": self.who[b["owner"]], "wall": b["wall"], "defense": b["defense"], "text": b["text"], "rounds": b["rounds"],
+                "surprised": [self.who[f] for f in b["surprised"]], "hostile": [[self.who[x], self.who[y]] for x, y in b["hostile"]],
+                "armies": [[self.army.get(a[0], -1), *a[1:], b["formations"][a[0]]] for a in b["armies"]], "sides": sides}
+
+    def pack(self):
+        replay, frames = self.replay, self.replay["frames"]
+        cities = [{key: Track() for key in ("owner", *CITY_FIELDS)} for _ in self.cities]
+        realm = {fid: Track() for fid in self.factions}
+        learned = {fid: {} for fid in self.factions}
+        events, battles, sieges = [], [], {}
+        for day, frame in enumerate(frames):
+            for track, owner in zip(cities, frame["owners"]):
+                track["owner"].put(day, self.who[owner])
+            for cid, values in frame["cities"].items():
+                for key, value in zip(CITY_FIELDS, values):
+                    cities[self.city[cid]][key].put(day, value)
+            self.track_armies(day, frame["armies"])
+            for fid, (tax, ships, pacts, queue) in frame["realm"].items():
+                realm[fid].put(day, [tax, ships, [[self.who[o], *p] for o, p in pacts.items()], queue])
+            for e in frame["events"]:
+                if e["type"] == "tech":
+                    learned[e["by"]][e["tech"]] = day
+                if e["type"] in SKIPPED:
+                    continue
+                if e["type"] in ("siege", "standoff"):      # 連日圍攻或對峙只記第一天
+                    key = e["type"], e["city"], e["by"]
+                    fresh, sieges[key] = sieges.get(key, -9) < day - 3, day
+                    if not fresh:
+                        continue
+                events.append([day, e["type"], e["text"], self.city[e["city"]], [self.who[f] for f in e["who"]],
+                               self.who[e["by"]] if e["by"] in self.who else -1, [self.city[c] for c in e["road"]] if e["road"] else 0])
+            battles += [self.battle(day, b) for b in frame["battles"]]
+        colors = paint(self.factions, self.cities)
+        regions = list(frames[0]["weather"])
+        nations = []
+        for fid, f in self.factions.items():
+            nations.append(dict(f, home=self.city[f["home"]], fallen_by=self.who[f["fallen_by"]], color="#" + colors[fid],
+                                techs={t: learned[fid].get(t, 0) for t in f["techs"]}, realm=realm[fid],
+                                history=[steps([row[i] for row in f["history"]]) for i in range(len(f["history"][0]))]))
+        fixed = ("name", "region", "x", "y", "terrain", "castle", "trait", "port", "slots")
+        return {
+            "map": {"name": replay["map"]["name"], "coast": COASTLINE,
+                    "cities": [{key: c[key] for key in fixed} for c in self.cities.values()],
+                    "roads": [[self.city[a], self.city[b], n, kind, name] for a, b, n, kind, name in replay["map"]["roads"]]},
+            "nations": nations, "result": dict(replay["result"], winner=self.who[replay["result"]["winner"]]), "seed": replay["seed"],
+            "last": len(frames) - 1, "season_days": RULES["season_days"],
+            "seasons": [[key, s["name"]] for key, s in SEASONS.items()],
+            "weather": {r: self.series(frames, r) for r in regions},
+            "temperature": {r: steps([f["temperature"][r] for f in frames]) for r in regions}, "cities": cities, "armies": self.armies,
+            "events": events, "battles": battles, "kits": [list(k) for k in self.kits],
+            "book": glossary(), "region": REGIONS, "actions": {CODES[a]: name for a, name in ACTIONS.items()},
+            "rows": ROWS, "tree": {key: [t["branch"], t["cost"], t["needs"]] for key, t in TECHS.items()}, "branches": BRANCHES,
+            "taxes": {key: t["name"] for key, t in REALM["tax"].items()},
+        }
+
+    @staticmethod
+    def series(frames, region):
+        track = Track()
+        for day, frame in enumerate(frames):
+            track.put(day, frame["weather"][region])
+        return track
 
 
 def write_replay(replay, path):
     with open(TEMPLATE, encoding="utf-8") as file:
         page = file.read()
-    raw = json.dumps(pack(replay), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(Packer(replay).pack(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     title = f"{replay['map']['name']}・{len(replay['factions'])} 國大戰"
     page = page.replace("__TITLE__", html.escape(title))
     page = page.replace("__DATA__", base64.b64encode(zlib.compress(raw, 9)).decode("ascii"))

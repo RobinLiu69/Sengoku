@@ -1,14 +1,15 @@
-"""資料模型：小隊、部隊、城池、勢力，以及道具組合的驗證與費用計算。"""
+"""資料模型：小隊、部隊、大將、城池、勢力，以及道具組合的驗證、取得條件與費用計算。"""
 from __future__ import annotations
 
 import functools
 import math
 
-from .catalog import ARMORS, EFFECTS, FORMATIONS, GEARS, MELEE_CLASSES, RULES, UNITS, WEAPON_CLASSES, WEAPONS
-from .worldmap import TRAITS
+from .catalog import (ARMORS, EFFECTS, FORMATIONS, GEARS, MELEE_CLASSES, ROWS, RULES, TERRAIN, UNITS, WEAPON_CLASSES,
+                      WEAPONS)
+from .realm import BUILDINGS, CASTLES, DOCTRINES, HIRED, LEADERS, PACES, REALM, SHIPS, TECHS, TRAITS
 
 SLOTS = {"unit": UNITS, "weapon": WEAPONS, "armor": ARMORS, "gear": GEARS}
-ROWS = ("front", "rear")
+FULL_STAMINA = 100.0
 
 
 class RuleError(Exception):
@@ -59,17 +60,64 @@ def check_loadout(unit, weapon, armor, gear):
                         f"{a['name']}({armor})重量為 {a['weight']}")
 
 
-def unit_price(unit, weapon, armor, gear, trait=None):
-    """每名士兵的費用（含裝備）。trait 為徵募城池的特產，可能有折扣。"""
-    price = UNITS[unit]["cost"] + WEAPONS[weapon]["cost"] + ARMORS[armor]["cost"] + GEARS[gear]["cost"]
-    discount = TRAITS[trait].get("discount") if trait else None
-    if discount:
-        kind, key, rate = discount
-        hit = {"tag": key in UNITS[unit]["tags"], "class": WEAPONS[weapon]["class"] == key,
-               "unit": unit == key}[kind]
-        if hit:
-            price *= rate
-    return price
+@functools.lru_cache(maxsize=None)
+def conditions(need):
+    """把 "trait:temple+tech:hayago" 拆成 (("trait", "temple"), ("tech", "hayago"))。"""
+    return tuple(tuple(part.partition(":")[::2]) for part in need.split("+"))
+
+
+def explain(needs):
+    """取得條件的中文說明。"""
+    def one(kind, key):
+        table = {"tech": (TECHS, "研究"), "trait": (TRAITS, "特產"), "castle": (CASTLES, "城格"), "doctrine": (DOCTRINES, "家風")}
+        if kind == "port":
+            return "港口城"
+        if kind == "region":
+            from .worldmap import REGIONS
+            return f"{REGIONS[key]}的城"
+        return f"{table[kind][1]}「{table[kind][0][key]['name']}」"
+    return "，或".join("＋".join(one(*c) for c in conditions(need)) for need in needs)
+
+
+def met(needs, faction, city):
+    """國家在這座城是否符合取得條件；needs 為空代表人人可用。"""
+    def one(kind, key):
+        if kind == "tech":
+            return key in faction.techs
+        if kind == "doctrine":
+            return key == faction.doctrine
+        if city is None:
+            return False
+        if kind == "port":
+            return city.port
+        return getattr(city, kind) == key
+    return not needs or any(all(one(*c) for c in conditions(need)) for need in needs)
+
+
+def check_unlocked(faction, city, **items):
+    """items：unit、weapon、armor、gear、formation 的 id；還不能取得時丟出 RuleError。"""
+    for slot, key in items.items():
+        item = (FORMATIONS if slot == "formation" else SLOTS[slot])[key]
+        if item["needs"] and not met(item["needs"], faction, city):
+            raise RuleError(f"還不能使用 {item['name']}({key})，需要：{explain(item['needs'])}")
+
+
+def unit_price(unit, weapon, armor, gear, faction=None, city=None):
+    """每名士兵的費用（含裝備）。給了國家與城池時，計入家風、特產與建築的折扣。"""
+    u, w = UNITS[unit], WEAPONS[weapon]
+    price = u["cost"] + w["cost"] + ARMORS[armor]["cost"] + GEARS[gear]["cost"]
+    change = 0.0
+    horse, gun = u["kind"] == "horse", w["class"] in ("gun", "cannon")
+    if faction:
+        bonus = faction.bonus
+        change += bonus.get("horse_cost", 0) * horse + bonus.get("gun_cost", 0) * gun
+    if city:
+        fx = city.fx
+        change += fx.get("horse_cost", 0) * horse + fx.get("gun_cost", 0) * gun + fx.get("kit_cost", 0)
+        discount = TRAITS[city.trait].get("discount")
+        if discount and {"kind": u["kind"], "class": w["class"], "unit": unit}[discount[0]] in discount[1]:
+            price *= discount[2]
+    return price * max(0.4, 1 + change)
 
 
 def total_price(price, soldiers):
@@ -96,18 +144,26 @@ class Kit:
                     fx[name] = max(fx[name], value)
         self.u, self.w = UNITS[unit], WEAPONS[weapon]
         self.a, self.g = ARMORS[armor], GEARS[gear]
-        self.melee = self.w["class"] in MELEE_CLASSES
+        self.kind = self.u["kind"]
+        self.style = self.a["style"]
+        self.weapon_class = self.w["class"]
+        self.melee = self.weapon_class in MELEE_CLASSES
         self.mounted = "mounted" in self.u["tags"]
         self.infiltrator = "infiltrator" in self.u["tags"]
+        self.agile = self.mounted or self.infiltrator               # 可以迂迴，也能在第 1 回合就接敵
+        self.skirmisher = bool(fx.get("skirmisher"))
         self.attack = (self.u["melee"] if self.melee else self.u["ranged"]) + self.w["attack"]
         self.weight = self.a["weight"] + self.w["weight"] + self.g["weight"]
         self.speed = max(1, self.u["speed"] - self.weight // 2)
         self.max_morale = self.u["morale"] + fx.get("morale", 0)
         self.reload = self.w["reload"]
+        self.tiring = fx.get("tiring", 1.0) * (1 + 0.12 * max(0, self.weight - (2 if self.mounted else 1)))
         self.price = unit_price(unit, weapon, armor, gear)
         defense = (self.defense(False) + self.defense(True)) / 2
         self.quality = math.sqrt(self.attack * fx.get("dealt", 1.0) / self.reload * defense) / 10   # 士氣全滿時的每人戰力
-        self.siege = self.u["siege"] + self.w["siege"]
+        self.siege = self.u["siege"] * 0.1 * fx.get("siege_mult", 1.0)
+        self.cannon = self.w["siege"] * 0.1 * fx.get("siege_mult", 1.0)                             # 武器的攻城力，砲類受城格影響
+        self.braced = self.weapon_class == "polearm" or bool(fx.get("barricade"))
 
     def defense(self, ranged, pierce=0.0):
         armor = self.a["ranged_def"] if ranged else self.a["melee_def"]
@@ -120,7 +176,7 @@ kit_for = functools.lru_cache(maxsize=None)(Kit)
 class Squad:
     """一支小隊：同一兵種、同一套裝備。"""
 
-    def __init__(self, sid, unit, weapon, armor, gear, soldiers, row):
+    def __init__(self, sid, unit, weapon, armor, gear, soldiers, row, training=None, pride=0):
         self.id = sid
         self.unit = unit
         self.weapon = weapon
@@ -128,54 +184,90 @@ class Squad:
         self.gear = gear
         self.soldiers = soldiers
         self.row = row
+        self.training = float(RULES["training"]["start"] if training is None else training)     # 練度 0~100
+        self.pride = pride          # 國家加成的士氣上限
         self.refresh()
         self.morale = float(self.max_morale)
 
     def refresh(self):
         """裝備改變時換上新的彙整數值；常用的直接放在小隊上，省去多一層查找。"""
         kit = self.kit = kit_for(self.unit, self.weapon, self.armor, self.gear)
-        self.fx, self.u, self.w, self.a, self.g = kit.fx, kit.u, kit.w, kit.a, kit.g
-        self.melee, self.mounted, self.infiltrator = kit.melee, kit.mounted, kit.infiltrator
-        self.attack, self.weight, self.speed = kit.attack, kit.weight, kit.speed
-        self.max_morale, self.reload, self.price = kit.max_morale, kit.reload, kit.price
+        self.fx, self.w = kit.fx, kit.w
+        self.speed, self.price = kit.speed, kit.price
+        self.max_morale = kit.max_morale + self.pride
 
     @property
     def loadout(self):
         return self.unit, self.weapon, self.armor, self.gear, self.row
 
-    def absorb(self, soldiers, morale):
-        """併入同裝備的士兵，士氣取人數加權平均。"""
+    def absorb(self, soldiers, morale, training):
+        """併入同裝備的士兵，士氣與練度取人數加權平均。"""
         total = self.soldiers + soldiers
         self.morale = (self.morale * self.soldiers + morale * soldiers) / total
+        self.training = (self.training * self.soldiers + training * soldiers) / total
         self.soldiers = total
 
-    def mul(self, name):
-        return self.fx.get(name, 1.0)
+    def lose(self, rate):
+        """損失一定比例的士兵（至少 1 人），回傳人數。"""
+        gone = min(self.soldiers, max(1, round(self.soldiers * rate))) if rate > 0 else 0
+        self.soldiers -= gone
+        return gone
 
     def flag(self, name):
         return bool(self.fx.get(name))
 
     @property
     def power(self):
-        """戰力估計值：只看兵力、攻防與士氣，不含相剋、地形與天候。"""
-        return self.soldiers * self.kit.quality * (0.5 + 0.5 * self.morale / self.max_morale)
-
-    @property
-    def siege(self):
-        return self.soldiers * self.kit.siege * self.mul("siege_mult") * 0.1
+        """戰力估計值：只看兵力、攻防、練度與士氣，不含相剋、地形與天候。"""
+        return (self.soldiers * self.kit.quality * (0.5 + 0.5 * self.morale / self.max_morale)
+                * (1 + RULES["training"]["effect"] * self.training))
 
     @property
     def value(self):
         return self.soldiers * self.price
 
     def view(self):
+        kit = self.kit
         return {
             "id": self.id, "unit": self.unit, "weapon": self.weapon, "armor": self.armor, "gear": self.gear,
             "soldiers": self.soldiers, "row": self.row,
-            "morale": round(self.morale, 1), "max_morale": self.max_morale,
-            "mounted": self.mounted, "ranged": not self.melee, "weapon_class": self.w["class"],
+            "morale": round(self.morale, 1), "max_morale": self.max_morale, "training": round(self.training, 1),
+            "kind": kit.kind, "mounted": kit.mounted, "ranged": not kit.melee, "weapon_class": kit.weapon_class,
             "price": self.price, "power": round(self.power, 1),
         }
+
+
+class Leader:
+    """大將：一支部隊最多一位，效果隨等級提升。"""
+
+    def __init__(self, kind, name):
+        self.kind, self.name = kind, name
+        self.data = LEADERS[kind]
+        self.level, self.exp = 1, 0.0
+
+    @property
+    def scale(self):
+        return 1 + REALM["leader_level"]["step"] * (self.level - 1)
+
+    def battle(self, effect):
+        """會戰效果的倍率；等級越高，離 1 越遠。"""
+        value = self.data["battle"].get(effect)
+        return 1.0 if value is None else 1 + (value - 1) * self.scale
+
+    def trait(self, name):
+        return self.data.get(name, 0) * self.scale
+
+    def learn(self, exp):
+        """累積經驗，回傳是否升級。"""
+        rule, before = REALM["leader_level"], self.level
+        self.exp += exp
+        while self.level < rule["max"] and self.exp >= rule["exp"] * self.level:
+            self.exp -= rule["exp"] * self.level
+            self.level += 1
+        return self.level > before
+
+    def view(self):
+        return {"kind": self.kind, "name": self.name, "level": self.level, "exp": round(self.exp, 1)}
 
 
 class Army:
@@ -185,25 +277,33 @@ class Army:
         self.name = name
         self.formation = formation
         self.city = city            # 所在城池；在道路上時為 None
-        self.road = None            # {"from", "to", "done", "length"}
+        self.road = None            # {"from", "to", "done", "length", "kind"}
         self.destination = None
+        self.route = "any"          # any / land：只走陸路
+        self.pace = "normal"
+        self.siege_mode = "siege"
+        self.leader = None
+        self.ships = {}             # 出海時配給的船 {船種: 艘數}
+        self.hired = 0              # 出海時搭雇船的人數
         self.retreating = False
         self.moved = False
         self.squads = []
         self.next_squad = 1
         self.food = RULES["base_food"]
+        self.max_food = RULES["base_food"]
+        self.record = {"battles": 0, "wins": 0, "kills": 0, "lost": 0}
 
-    def add(self, spec):
-        """加入新兵；部隊裡已有相同裝備與前後排的小隊時直接合併。"""
+    def add(self, spec, training=None, pride=0):
+        """加入新兵；部隊裡已有相同裝備與位置的小隊時直接合併。"""
         key = (spec["unit"], spec["weapon"], spec["armor"], spec["gear"], spec["row"])
+        training = RULES["training"]["start"] if training is None else training
         for squad in self.squads:
             if squad.loadout == key:
-                squad.absorb(spec["soldiers"], squad.max_morale)
+                squad.absorb(spec["soldiers"], squad.max_morale, training)
                 return squad
         if len(self.squads) >= RULES["max_squads"]:
             raise RuleError(f"{self.id} 已有 {RULES['max_squads']} 支小隊")
-        squad = Squad(f"{self.id}-{self.next_squad}", spec["unit"], spec["weapon"], spec["armor"],
-                      spec["gear"], spec["soldiers"], spec["row"])
+        squad = Squad(f"{self.id}-{self.next_squad}", *key[:4], spec["soldiers"], spec["row"], training, pride)
         self.next_squad += 1
         self.squads.append(squad)
         return squad
@@ -212,7 +312,7 @@ class Army:
         """接收從其他部隊改編過來的小隊。"""
         for own in self.squads:
             if own.loadout == squad.loadout:
-                own.absorb(squad.soldiers, squad.morale)
+                own.absorb(squad.soldiers, squad.morale, squad.training)
                 return
         if len(self.squads) >= RULES["max_squads"]:
             raise RuleError(f"{self.id} 已有 {RULES['max_squads']} 支小隊")
@@ -225,27 +325,44 @@ class Army:
         return sum([s.soldiers for s in self.squads])
 
     @property
+    def at_sea(self):
+        return bool(self.road) and self.road["kind"] == "sea"
+
+    @property
     def speed(self):
+        """陸上行軍速度（每天的路程）；海上改用船速，見 sail_speed()。"""
         if not self.squads:
             return 1
-        march = FORMATIONS[self.formation]["effects"].get("march", 0)
-        return max(1, min([s.speed for s in self.squads]) + march)
+        slowest = min([s.speed for s in self.squads]) + FORMATIONS[self.formation]["effects"].get("march", 0)
+        if self.leader and self.leader.data.get("ride") and all([s.kit.mounted for s in self.squads]):
+            slowest += self.leader.data["ride"]
+        return max(1, slowest) * PACES[self.pace].get("speed", 1)
+
+    def sail_speed(self, bonus=0):
+        slowest = min([SHIPS[s]["speed"] for s in self.ships] + ([HIRED["speed"]] if self.hired else []), default=0)
+        slowest += self.leader.data.get("sail", 0) if self.leader else 0
+        return max(1, REALM["sea_speed"] + slowest + bonus) * PACES[self.pace].get("speed", 1)
 
     @property
     def power(self):
         return sum([s.power for s in self.squads])
 
-    @property
-    def siege(self):
-        return sum([s.siege for s in self.squads])
+    def siege(self, cannon=1.0):
+        """每日攻城力。cannon：砲對這種城格的倍率。"""
+        total = 0.0
+        for s in self.squads:
+            kit = s.kit
+            total += s.soldiers * (kit.siege + kit.cannon * (cannon if kit.weapon_class == "cannon" else 1.0))
+        return total * (1 + (self.leader.trait("siege") if self.leader else 0))
 
     @property
     def value(self):
         return sum([s.value for s in self.squads])
 
-    @property
-    def max_food(self):
-        return RULES["base_food"] + int(self.aura("army_food", 0) + 1e-9)
+    def stock(self, bonus):
+        """重新計算兵糧上限；bonus 是國家加成的天數。"""
+        self.max_food = RULES["base_food"] + int(self.aura("army_food", 0) + bonus + 1e-9)
+        return self.max_food
 
     @property
     def stealth(self):
@@ -267,12 +384,16 @@ class Army:
         return neutral - best if EFFECTS[effect][0] == "army_min" else neutral + best
 
     def view(self):
+        road = self.road
         return {
             "id": self.id, "name": self.name, "city": self.city,
-            "road": dict(self.road) if self.road else None,
-            "destination": self.destination, "retreating": self.retreating,
-            "formation": self.formation, "speed": self.speed, "soldiers": self.soldiers,
-            "power": round(self.power, 1), "siege": round(self.siege, 1),
+            "road": dict(road, done=round(road["done"], 2)) if road else None,
+            "destination": self.destination, "route": self.route, "retreating": self.retreating,
+            "formation": self.formation, "pace": self.pace, "siege_mode": self.siege_mode,
+            "leader": self.leader.view() if self.leader else None,
+            "at_sea": self.at_sea, "ships": dict(self.ships), "hired": self.hired,
+            "speed": self.speed, "soldiers": self.soldiers,
+            "power": round(self.power, 1), "siege": round(self.siege(), 1),
             "food": self.food, "max_food": self.max_food,
             "squads": [s.view() for s in self.squads],
         }
@@ -284,27 +405,93 @@ class City:
         self.name = data["name"]
         self.region = data["region"]
         self.x, self.y = data["x"], data["y"]
-        self.income = data["income"]
-        self.max_defense = data["defense"]
-        self.recruit = data["recruit"]
-        self.terrain = data["terrain"]
-        self.trait = data["trait"]
+        self.terrain, self.castle, self.trait = data["terrain"], data["castle"], data["trait"]
+        castle, trait = CASTLES[self.castle], TRAITS[self.trait]
+        self.kind = castle
+        rule = REALM["farm"]
+        self.base_income = data["income"] * castle["income"] * trait.get("income", 1)
+        self.base_farm = ((rule["base"] + rule["recruit"] * data["recruit"]) * TERRAIN[self.terrain]["farm"]
+                          * castle["farm"] * trait.get("farm", 1))
+        self.base_defense = data["defense"] * castle["defense"]
+        self.base_recruit = data["recruit"]
+        self.slots = castle["slots"]
+        self.port = False           # 有海路相連
         self.owner = None           # 國家 id；None 為中立
-        self.neighbors = {}
-        self.reset()
-
-    def reset(self):
+        self.neighbors, self.roads = {}, {}
+        self.buildings = []
+        self.project = None         # 興建中：[建築, 剩餘天數]
+        self.loyalty = float(REALM["loyalty"]["neutral"])
+        self.stores = 0.0           # 被包圍時的存糧（天）
+        self.rebuild()
         self.defense = float(self.max_defense)
         self.recruit_left = self.recruit
+        self.stores = self.max_stores
+        self.income, self.farm = round(self.base_income), round(self.base_farm)
+
+    def rebuild(self, bonus=None):
+        """建築、城主或城主的加成改變後，重新計算由它們決定的數值。"""
+        bonus = bonus or {}
+        self.fx = fx = {}
+        for key in self.buildings:
+            for name, value in BUILDINGS[key]["effects"].items():
+                fx[name] = fx.get(name, 0) + value
+        self.max_defense = round(self.base_defense * (1 + fx.get("defense", 0) + bonus.get("defense", 0)))
+        self.recruit = round(self.base_recruit * (1 + fx.get("recruit", 0) + bonus.get("recruit", 0)))
+        self.max_stores = float(self.kind["stores"] + fx.get("stores", 0) + bonus.get("stores", 0))
+        self.wall = self.kind["wall"] + fx.get("wall", 0)
+        self.stores = min(self.stores, self.max_stores)
+        if hasattr(self, "defense"):
+            self.defense = min(self.defense, float(self.max_defense))
+
+    def economy(self, bonus, tax):
+        """依民忠、建築與國家加成更新每日收入，以及不計季節與收成的農產。"""
+        floor = REALM["loyalty"]["floor"]
+        rate = tax * (floor + (1 - floor) * self.loyalty / 100)
+        fx = self.fx
+        extra = fx.get("income", 0) + bonus.get("income", 0)
+        if self.port:
+            extra += bonus.get("port_income", 0)
+        if self.trait == "mine":
+            extra += bonus.get("mine_income", 0)
+        self.income = round(self.base_income * (1 + extra) * rate)
+        self.farm = round(self.base_farm * (1 + fx.get("farm", 0) + bonus.get("farm", 0)) * rate)
+
+    @property
+    def research(self):
+        return self.fx.get("research", 0) + self.kind.get("research", 0) + TRAITS[self.trait].get("research", 0)
+
+    @property
+    def rest(self):
+        """我軍駐留時每日恢復的士氣。"""
+        return TRAITS[self.trait].get("rest", RULES["rest_home"]) + self.fx.get("rest", 0)
 
     def make_home(self, owner):
-        """成為某國居城：收入、城防與徵兵上限提高到至少居城水準，之後易主也不會改變。"""
+        """成為某國居城：收入、農產、城防與徵兵上限提高到至少居城水準，之後易主也不會改變。"""
         home = RULES["home"]
-        self.income = max(self.income, home["income"])
-        self.max_defense = max(self.max_defense, home["defense"])
-        self.recruit = max(self.recruit, home["recruit"])
+        self.base_income = max(self.base_income, home["income"])
+        self.base_farm = max(self.base_farm, home["farm"])
+        self.base_defense = max(self.base_defense, home["defense"])
+        self.base_recruit = max(self.base_recruit, home["recruit"])
+        self.slots = max(self.slots, home["slots"])
         self.owner = owner
-        self.reset()
+        self.loyalty = float(REALM["loyalty"]["home"])
+        self.rebuild()
+        self.defense, self.recruit_left = float(self.max_defense), self.recruit
+
+    def fixed(self):
+        """整場不變的公開資料。"""
+        return {"id": self.id, "name": self.name, "region": self.region, "x": self.x, "y": self.y, "terrain": self.terrain,
+                "castle": self.castle, "trait": self.trait, "port": self.port, "slots": self.slots,
+                "neighbors": self.neighbors, "roads": self.roads}
+
+    def live(self):
+        """每天會變動的公開資料，順序同 LIVE。"""
+        project = self.project
+        return (self.owner, round(float(self.defense), 1), self.max_defense, self.recruit_left, self.recruit, round(self.loyalty),
+                self.income, self.farm, round(float(self.stores), 1), self.buildings[:], project and project[:])
+
+
+LIVE = ("owner", "defense", "max_defense", "recruit_left", "recruit", "loyalty", "income", "farm", "stores", "buildings", "project")
 
 
 class Faction:
@@ -314,16 +501,29 @@ class Faction:
         self.author = author
         self.home = home
         self.gold = RULES["start_gold"]
+        self.rice = float(RULES["start_rice"])
+        self.doctrine = None
+        self.techs = []             # 已研究的技術，依取得順序
+        self.queue = []             # 接下來要研究的技術
+        self.knowledge = 0.0        # 尚未使用的研究點
+        self.tax = "normal"
+        self.ships = {}             # 停在港內、可調度的船
+        self.bonus = {}
+        self.pacts = {}             # {國家: {"kind", "until"}}
+        self.offers = {}            # 我方提議中的盟約 {國家: {"kind", "days", "until"}}
         self.armies = []
         self.next_army = 1
         self.alive = True
         self.fallen_day = None
         self.fallen_by = None
         self.rank = None
+        self.traded = 0             # 今天已買賣的米
+        self.plotted = 0            # 今天已進行的調略次數
         self.errors = []            # 上一天被拒絕的指令，會回報給玩家
         self.events = []            # 上一天看得到的事件
-        self.stats = {"raised": 0, "lost": 0, "killed": 0, "spent": 0, "wins": 0, "losses": 0, "draws": 0,
-                      "starved": 0, "deserted": 0, "taken": 0, "fallen": 0}
+        self.stats = dict.fromkeys(("raised", "lost", "killed", "spent", "wins", "losses", "draws", "starved", "frozen", "stormed",
+                                    "deserted", "taken", "fallen", "revolts", "built", "looted", "plots", "drowned",
+                                    "sea_battles", "ambushes"), 0)
 
     @property
     def soldiers(self):
@@ -333,6 +533,39 @@ class Faction:
     def value(self):
         """全軍（含裝備）的原價。"""
         return sum([a.value for a in self.armies])
+
+    def adopt(self, doctrine):
+        data = DOCTRINES[doctrine]
+        self.doctrine = doctrine
+        self.techs += [t for t in data.get("techs", ()) if t not in self.techs]
+        self.ships = dict(data.get("ships", {}))
+        self.recount()
+
+    def recount(self):
+        """重新加總家風與技術的加成，並更新所有小隊的士氣上限。"""
+        self.bonus = bonus = {}
+        for source in ([DOCTRINES[self.doctrine]] if self.doctrine else []) + [TECHS[t] for t in self.techs]:
+            for name, value in source["effects"].items():
+                bonus[name] = bonus.get(name, 0) + value
+        pride = bonus.get("morale", 0)
+        for army in self.armies:
+            for squad in army.squads:
+                gain = pride - squad.pride
+                squad.pride = pride
+                squad.max_morale += gain
+                squad.morale = max(1.0, squad.morale + gain)
+
+    def training(self, city=None):
+        """在這座城徵募的新兵練度。"""
+        return min(100.0, RULES["training"]["start"] + self.bonus.get("training", 0) + (city.fx.get("training", 0) if city else 0))
+
+    @property
+    def leader_limit(self):
+        return REALM["max_leaders"] + self.bonus.get("leaders", 0)
+
+    @property
+    def leaders(self):
+        return [a.leader for a in self.armies if a.leader]
 
     def army(self, aid):
         for army in self.armies:
@@ -371,24 +604,27 @@ def parse_squad(data):
     spec["soldiers"] = as_int(data.get("soldiers", 100), "人數 soldiers")
     if spec["soldiers"] < RULES["squad_min"]:
         raise RuleError(f"小隊至少要 {RULES['squad_min']} 人，收到 {spec['soldiers']}")
-    row = data.get("row") or "front"
-    if row not in ROWS:
-        raise RuleError(f"row 必須是 front 或 rear，收到 {short(row)}")
-    spec["row"] = row
+    spec["row"] = lookup(ROWS, data.get("row") or "front", "位置 row")
     return spec
 
 
-def parse_army(data):
-    """解析一支部隊，回傳（名稱, 陣形, 小隊規格, 警告）。單一小隊不合法時只剔除該小隊。"""
+def parse_army(data, faction, city):
+    """解析一支部隊，回傳（名稱, 陣形, 小隊規格, 大將種類或 None, 警告）。單一小隊不合法時只剔除該小隊。"""
     if not isinstance(data, dict):
         raise RuleError(f"部隊必須是 dict，收到 {short(data)}")
     warnings = []
-    formation = data.get("formation") or "gyorin"
+    formation, leader = data.get("formation") or "gyorin", data.get("leader")
     try:
-        lookup(FORMATIONS, formation, "陣形 formation")
+        check_unlocked(faction, city, formation=lookup(FORMATIONS, formation, "陣形 formation"))
     except RuleError as err:
         warnings.append(f"{err}；改用魚鱗 gyorin")
         formation = "gyorin"
+    if leader is not None:
+        try:
+            lookup(LEADERS, leader, "大將 leader")
+        except RuleError as err:
+            warnings.append(f"{err}；未任命")
+            leader = None
     squads = data.get("squads")
     if not isinstance(squads, list) or not squads:
         raise RuleError("部隊的 squads 必須是非空的 list")
@@ -397,18 +633,20 @@ def parse_army(data):
     specs = []
     for index, item in enumerate(squads[:RULES["max_squads"]], 1):
         try:
-            specs.append(parse_squad(item))
+            spec = parse_squad(item)
+            check_unlocked(faction, city, **{slot: spec[slot] for slot in SLOTS})
+            specs.append(spec)
         except RuleError as err:
             warnings.append(f"第 {index} 小隊無效：{err}")
-    return data.get("name"), formation, specs, warnings
+    return data.get("name"), formation, specs, leader, warnings
 
 
-def afford(faction, specs, trait=None, room=None):
+def afford(faction, city, specs, room=None):
     """依序付款，資金或徵兵上限不夠時減員；減到不足最少人數的小隊剔除。回傳（買到的規格, 警告）。"""
     bought, notes = [], []
     for spec in specs:
         name = UNITS[spec["unit"]]["name"]
-        price = unit_price(spec["unit"], spec["weapon"], spec["armor"], spec["gear"], trait)
+        price = unit_price(spec["unit"], spec["weapon"], spec["armor"], spec["gear"], faction, city)
         soldiers = min(spec["soldiers"], int(faction.gold / price + 1e-9))
         why = "資金"
         if room is not None and room < soldiers:
@@ -428,25 +666,65 @@ def afford(faction, specs, trait=None, room=None):
     return bought, notes
 
 
-def muster(faction, build):
-    """依玩家 build() 的結果建立開局部隊，回傳警告清單。"""
+def form_army(faction, city, name, formation, specs):
+    """用已付款的規格建立部隊。"""
+    army = faction.new_army(name, formation, city.id)
+    for spec in specs:
+        army.add(spec, faction.training(city), faction.bonus.get("morale", 0))
+    army.food = army.stock(faction.bonus.get("food", 0))
+    return army
+
+
+def muster(faction, city, build, appoint):
+    """依玩家 build() 的結果決定家風、稅率、研究順序並建立開局部隊，回傳警告清單。
+
+    appoint（部隊, 大將種類）由 Match 提供，費用不足時丟出 RuleError。
+    """
     armies = build.get("armies") if isinstance(build, dict) else build
-    if not isinstance(armies, list):
-        return ["build() 必須回傳 {\"armies\": [...]}，本場以零部隊開局"]
     warnings = []
+    if isinstance(build, dict):
+        for key, table, what, use in (("doctrine", DOCTRINES, "家風 doctrine", faction.adopt),
+                                      ("tax", REALM["tax"], "稅率 tax", lambda v: setattr(faction, "tax", v))):
+            if build.get(key) is not None:
+                try:
+                    use(lookup(table, build[key], what))
+                except RuleError as err:
+                    warnings.append(str(err))
+        if build.get("research") is not None:
+            faction.queue, notes = parse_queue(build["research"])
+            warnings += notes
+    if not isinstance(armies, list):
+        return [*warnings, "build() 必須回傳 {\"armies\": [...]}，本場以零部隊開局"]
     if len(armies) > RULES["max_armies"]:
         warnings.append(f"最多 {RULES['max_armies']} 支部隊，多出的已忽略")
     for index, data in enumerate(armies[:RULES["max_armies"]], 1):
         try:
-            name, formation, specs, notes = parse_army(data)
+            name, formation, specs, leader, notes = parse_army(data, faction, city)
         except RuleError as err:
             warnings.append(f"第 {index} 支部隊無效：{err}")
             continue
-        bought, short_of = afford(faction, specs)
+        bought, short_of = afford(faction, city, specs)
         warnings.extend(f"第 {index} 支部隊：{note}" for note in notes + short_of)
         if bought:
-            army = faction.new_army(name, formation, faction.home)
-            for spec in bought:
-                army.add(spec)
-            army.food = army.max_food
+            army = form_army(faction, city, name, formation, bought)
+            if leader:
+                try:
+                    appoint(army, leader)
+                except RuleError as err:
+                    warnings.append(f"第 {index} 支部隊：{err}")
     return warnings
+
+
+def parse_queue(data):
+    """研究順序：單一技術或 list，回傳（合法的技術, 警告）。"""
+    data = [data] if isinstance(data, str) else data
+    if not isinstance(data, list):
+        return [], [f"research 必須是技術 id 或 list，收到 {short(data)}"]
+    good, notes = [], []
+    for item in data[:len(TECHS) * 2]:
+        if isinstance(item, str) and item in TECHS:
+            if item not in good:
+                good.append(item)
+        else:
+            notes.append(f"技術 {short(item)} 不存在")
+    return good, notes

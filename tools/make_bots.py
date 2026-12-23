@@ -1,0 +1,161 @@
+"""產生 bots/ 內的陪練程式：把共同核心（bot_core.py）與各家性格合併成獨立的單一檔案。
+
+執行：python tools/make_bots.py      修改陪練時請改這裡或 bot_core.py，再重新產生。
+"""
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BOTS = os.path.join(os.path.dirname(HERE), "bots")
+
+# 沒有另外指定時採用的性格
+DEFAULT = {
+    "PEACE": 0.4,           # 接受盟約的傾向 0~1
+    "FLEET": 1,             # 想維持的船數
+    "SAVE": 2200,           # 存到這麼多錢才組建新軍
+    "BOLD": 0.8,            # 目標守軍戰力在我方的幾倍以內才進攻
+    "BRAVE": 0.95,          # 戰力比達到多少主動開戰
+    "STORM": 1.0,           # 城防在強攻幾天內可破時採強攻
+    "RAID": "siege",        # 遇到堅城時的方式
+    "AMBUSH": False, "VOLLEY": True, "FEINT": False, "PLOT": [],
+    "LIKES": ["market", "mine", "capital"],
+    "FORM": ["gyorin", "gyorin"], "FORMS": ["gyorin", "kakuyoku", "hoshi", "ganko", "hoen"], "MARCH_FORM": "gyorin",
+    "HOME_BUILD": ["market", "paddy", "school", "barracks", "office"],
+    "FRONT_BUILD": ["yagura", "barracks", "walls", "granary"],
+    "ARMY_NAMES": ["一番隊", "二番隊", "三番隊", "四番隊", "五番隊"],
+    "LEADERS": ["fierce", "steadfast", "beloved", "sapper", "schemer"],
+}
+SPEARS = [("ashigaru", "nagae_yari", "okegawa", "nobori"), ("ashigaru", "nagae_yari", "domaru", "nobori"), ("ashigaru", "yari", "domaru", "nobori")]
+BOWS = [("archer", "daikyu", "haraate", "none"), ("archer", "yumi", "none", "none")]
+LADDERS = [("engineer", "kakeya", "haraate", "hashigo"), ("ashigaru", "yari", "haraate", "hashigo")]
+GUNS = [("gunner", "tanegashima", "none", "hayago"), ("gunner", "tanegashima", "haraate", "kappa")]
+
+STYLES = {
+    "oda": {
+        "title": "織田流", "text": "重商養兵、三段擊與大筒。鐵砲成形前以長柄槍撐場。", "DOCTRINE": "firearms",
+        "RESEARCH": ["rakuichi", "spear_wall", "drill", "hayago", "irrigation", "volley", "gunpowder", "ozutsu", "kenchi", "tosei",
+                     "retainers", "kunikuzushi", "nanban_armor", "masonry", "heino"],
+        "KITS": {"front": [("ashigaru", "nagae_yari", "okegawa", "bohosaku"), *SPEARS], "wing": [("cavalry", "bajo_yari", "domaru", "none")],
+                 "rear": [("ishibiya", "ozutsu", "none", "none"), ("gunner", "hazama", "haraate", "hayago"), *GUNS, *BOWS],
+                 "siege": LADDERS},
+        "OPENING": [("馬迴眾", "marksman", {"front": 0.6, "rear": 0.4}, 400), ("先手一", None, {"siege": 1}, 150), ("先手二", None, {"siege": 1}, 140)],
+        "SHARES": [{"front": 0.55, "rear": 0.45}, {"front": 0.5, "rear": 0.3, "wing": 0.2}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
+        "LIKES": ["market", "gunsmith", "capital", "nanban"], "FORM": ["ganko", "ganko"], "LEADERS": ["marksman", "sapper", "steadfast", "marksman"],
+        "HOME_BUILD": ["market", "gunworks", "school", "paddy", "barracks"],
+    },
+    "takeda": {
+        "title": "武田流", "text": "騎馬隊擔任兩翼，前排槍隊牽制，鋒矢突擊。", "DOCTRINE": "horse",
+        "RESEARCH": ["spear_wall", "horsemanship", "irrigation", "drill", "eight_formations", "smithing", "rakuichi", "retainers", "tosei",
+                     "kenchi", "council", "masonry", "siegecraft", "denma", "logistics"],
+        "KITS": {"front": SPEARS, "wing": [("cavalry", "bajo_yari", "domaru", "umayoroi"), ("cavalry", "bajo_yari", "domaru", "none")],
+                 "rear": [("yabusame", "yumi", "haraate", "horo"), *BOWS], "siege": LADDERS},
+        "OPENING": [("赤備", "rider", {"front": 0.45, "wing": 0.3, "rear": 0.25}, 380), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 130)],
+        "SHARES": [{"wing": 0.4, "front": 0.4, "rear": 0.2}, {"wing": 1.0}, {"front": 0.5, "rear": 0.2, "siege": 0.3}],
+        "LIKES": ["horse", "mine"], "FORM": ["hoshi", "gyorin"], "BRAVE": 0.9, "PEACE": 0.3, "LEADERS": ["rider", "fierce", "sapper", "rider"],
+        "HOME_BUILD": ["market", "stable", "paddy", "barracks", "dojo"],
+    },
+    "iga": {
+        "title": "伊賀流", "text": "忍者埋伏、調略與火計，盡量不打硬仗。", "DOCTRINE": "shadow",
+        "RESEARCH": ["ninjutsu", "smithing", "gunpowder", "intrigue", "rakuichi", "drill", "irrigation", "masonry", "siegecraft",
+                     "tanegashima", "retainers", "eight_formations", "council", "kenchi"],
+        "KITS": {"front": [("ashigaru", "yari", "okegawa", "makibishi"), ("ashigaru", "yari", "domaru", "makibishi"), *SPEARS],
+                 "wing": [("ninja", "kusarigama", "kikko", "kemuridama"), ("ninja", "katana", "haraate", "kemuridama")],
+                 "rear": [("archer", "dokuya", "none", "hiya"), ("archer", "yumi", "none", "hiya"), ("archer", "dokuya", "none", "none"), *BOWS],
+                 "siege": [("ninja", "katana", "none", "hashigo"), *LADDERS]},
+        "OPENING": [("百地眾", "schemer", {"front": 0.45, "wing": 0.25, "rear": 0.3}, 390), ("下忍一", None, {"siege": 1}, 110), ("下忍二", None, {"siege": 1}, 100)],
+        "SHARES": [{"front": 0.45, "wing": 0.3, "rear": 0.25}, {"front": 0.5, "rear": 0.3, "siege": 0.2}],
+        "LIKES": ["shinobi", "market"], "AMBUSH": True, "PLOT": ["traitor", "incite", "arson", "rumor"], "BRAVE": 1.1, "RAID": "raid",
+        "FORM": ["kakuyoku", "kakuyoku"], "LEADERS": ["schemer", "schemer", "sapper"], "HOME_BUILD": ["market", "paddy", "school", "office"],
+    },
+    "hojo": {
+        "title": "北條流", "text": "築城固守、善待民心、以外交拖延，國力足夠才出兵。", "DOCTRINE": "builder",
+        "RESEARCH": ["masonry", "irrigation", "rakuichi", "kenchi", "sogamae", "spear_wall", "drill", "siegecraft", "smithing", "tosei",
+                     "tenshu", "retainers", "heino", "heavy_bow", "council"],
+        "KITS": {"front": [("samurai", "yari", "tosei", "nobori"), *SPEARS], "wing": [("cavalry", "bajo_yari", "domaru", "none")],
+                 "rear": BOWS, "siege": LADDERS, "reserve": [("samurai", "katana", "domaru", "none")]},
+        "OPENING": [("五色備", "steadfast", {"front": 0.6, "rear": 0.4}, 400), ("先手一", "sapper", {"siege": 1}, 130), ("先手二", None, {"siege": 1}, 100)],
+        "SHARES": [{"front": 0.55, "rear": 0.45}, {"front": 0.4, "rear": 0.3, "siege": 0.3}, {"front": 0.5, "rear": 0.3, "reserve": 0.2}],
+        "PEACE": 0.8, "BRAVE": 1.05, "SAVE": 2600, "FORM": ["hoen", "gyorin"], "LEADERS": ["steadfast", "sapper", "beloved", "steadfast"],
+        "HOME_BUILD": ["market", "paddy", "school", "shrine", "barracks"], "FRONT_BUILD": ["yagura", "walls", "moat", "keep", "granary"],
+    },
+    "shimazu": {
+        "title": "島津流", "text": "釣野伏：前隊佯退誘敵，伏兵與鐵砲反擊。", "DOCTRINE": "martial",
+        "RESEARCH": ["smithing", "tanegashima", "drill", "spear_wall", "irrigation", "retainers", "hayago", "eight_formations", "swordsmith",
+                     "volley", "rakuichi", "council", "tosei", "kenchi"],
+        "KITS": {"front": [("samurai", "jumonji", "tosei", "nobori"), *SPEARS],
+                 "wing": [("ronin", "nodachi", "domaru", "nobori"), ("ronin", "katana", "domaru", "nobori")],
+                 "rear": [*GUNS, *BOWS], "siege": LADDERS},
+        "OPENING": [("釣野伏", "schemer", {"front": 0.5, "wing": 0.15, "rear": 0.35}, 390), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 120)],
+        "SHARES": [{"front": 0.45, "wing": 0.2, "rear": 0.35}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
+        "FEINT": True, "AMBUSH": True, "PEACE": 0.4, "FORM": ["kakuyoku", "gyorin"], "LEADERS": ["schemer", "marksman", "fierce"],
+        "LIKES": ["gunsmith", "market", "nanban"],
+    },
+    "mori": {
+        "title": "毛利流", "text": "水軍掌握制海權，從海上選弱點登陸，兼用調略。", "DOCTRINE": "naval",
+        "RESEARCH": ["rakuichi", "atake", "shuinsen", "irrigation", "ninjutsu", "smithing", "gunpowder", "tanegashima", "ozutsu", "tekko",
+                     "drill", "intrigue", "masonry", "kenchi", "retainers"],
+        "KITS": {"front": [("suigun", "yari", "okegawa", "nobori"), ("suigun", "yari", "domaru", "nobori"), *SPEARS],
+                 "wing": [("suigun", "katana", "haraate", "nobori"), ("ronin", "katana", "domaru", "nobori")],
+                 "rear": [("suigun", "horoku", "haraate", "none"), ("archer", "yumi", "none", "hiya"), *BOWS], "siege": LADDERS},
+        "OPENING": [("村上水軍", "admiral", {"front": 0.6, "rear": 0.4}, 410), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 140)],
+        "SHARES": [{"front": 0.55, "rear": 0.45}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
+        "FLEET": 7, "PEACE": 0.6, "PLOT": ["incite", "traitor"], "FORM": ["gyorin", "funazonae"], "LIKES": ["port", "market", "nanban", "water"],
+        "LEADERS": ["admiral", "schemer", "sapper"], "HOME_BUILD": ["harbor", "market", "paddy", "school", "barracks"],
+    },
+    "honganji": {
+        "title": "本願寺流", "text": "一揆眾與僧兵不畏死，民心穩固，以人海與鐵砲推進。", "DOCTRINE": "faith",
+        "RESEARCH": ["irrigation", "spear_wall", "smithing", "rakuichi", "tanegashima", "kenchi", "drill", "hayago", "masonry", "medicine",
+                     "sogamae", "retainers", "heino", "volley"],
+        "KITS": {"front": [("ikko", "nagae_yari", "haraate", "jindaiko"), ("ikko", "yari", "haraate", "jindaiko"), *SPEARS],
+                 "wing": [("sohei", "naginata", "domaru", "nobori")],
+                 "rear": [("negoro", "tanegashima", "haraate", "none"), ("ikko", "tanegashima", "none", "none"), *BOWS], "siege": LADDERS},
+        "OPENING": [("門徒眾", "beloved", {"front": 0.65, "rear": 0.35}, 430), ("講眾一", None, {"siege": 1}, 150), ("講眾二", None, {"siege": 1}, 150)],
+        "SHARES": [{"front": 0.6, "rear": 0.4}, {"front": 0.45, "wing": 0.25, "rear": 0.3}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
+        "LIKES": ["temple", "granary", "market"], "BRAVE": 0.9, "PLOT": ["incite"], "LEADERS": ["beloved", "steadfast", "fierce"],
+        "HOME_BUILD": ["paddy", "market", "barracks", "shrine", "school"], "FORM": ["gyorin", "gyorin"],
+    },
+    "uesugi": {
+        "title": "上杉流", "text": "少而精的武士與車懸之陣，以預備隊輪番接戰。", "DOCTRINE": "martial",
+        "RESEARCH": ["drill", "eight_formations", "irrigation", "smithing", "retainers", "swordsmith", "tosei", "rakuichi", "council",
+                     "kenchi", "horsemanship", "masonry", "siegecraft", "heino"],
+        "KITS": {"front": [("samurai", "jumonji", "tosei", "nobori"), ("samurai", "naginata", "domaru", "nobori")],
+                 "wing": [("cavalry", "katana", "domaru", "none")], "rear": BOWS, "siege": LADDERS,
+                 "reserve": [("hatamoto", "jumonji", "tosei", "none"), ("samurai", "katana", "domaru", "none")]},
+        "OPENING": [("毘沙門", "fierce", {"front": 0.6, "rear": 0.4}, 330), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 130)],
+        "SHARES": [{"front": 0.45, "reserve": 0.25, "rear": 0.3}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
+        "BRAVE": 0.85, "PEACE": 0.3, "FORM": ["kurumagakari", "gyorin"], "FORMS": ["gyorin", "kakuyoku", "koyaku", "engetsu"],
+        "LEADERS": ["fierce", "steadfast", "fierce", "rider"], "HOME_BUILD": ["market", "dojo", "paddy", "barracks", "school"],
+    },
+}
+
+
+def render(key):
+    """某家陪練的完整程式碼。"""
+    style = dict(STYLES[key])
+    title, text = style.pop("title"), style.pop("text")
+    lines = [f'"""陪練：{title}。{text}', "", "由 tools/make_bots.py 產生；可以當作範例閱讀，但要修改請改 tools/ 內的原始檔。", '"""', "",
+             f'NAME = "{title}"', 'AUTHOR = "陪練"', "", "# ------------------------------------------------------------------ 性格"]
+    for name, value in {**DEFAULT, **style}.items():
+        if name == "KITS":
+            lines.append("KITS = {              # 每個角色想要的裝備，由好到差；取得不到就用下一套")
+            for role, options in value.items():
+                rows = f",\n{' ' * (len(role) + 9)}".join('("' + '", "'.join(o) + '")' for o in options)
+                lines.append(f'    "{role}": [{rows}],')
+            lines.append("}")
+        elif name in ("OPENING", "SHARES"):
+            lines += [f"{name} = [", *[f"    {row!r}," for row in value], "]"]
+        else:
+            lines.append(f"{name} = {value!r}")
+    with open(os.path.join(HERE, "bot_core.py"), encoding="utf-8") as file:
+        core = file.read()
+    return "\n".join(lines) + "\n\n" + core
+
+
+def main():
+    for key in STYLES:
+        with open(os.path.join(BOTS, key + ".py"), "w", encoding="utf-8", newline="\n") as file:
+            file.write(render(key))
+    print(f"已產生 {len(STYLES)} 個陪練：{'、'.join(STYLES)}")
+
+
+if __name__ == "__main__":
+    main()
