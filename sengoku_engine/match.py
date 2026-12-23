@@ -85,6 +85,7 @@ class Match:
             self.cities[b].neighbors[a] = length
         self.distance, self.step = routes(map_id)
         self.reach = {}         # 視野快取：{（城, 半徑）: 半徑內的城池}
+        self.sighted = {}       # 視野快取：{國家: （觀測點, 看得見的城池）}
         self.survey = None
         if homes is None:
             homes = pick_homes(self.world, self.distance, len(players), self.rng)
@@ -151,7 +152,8 @@ class Match:
 
     def strangers(self, city, fid):
         """城內是否有其他國家的部隊。"""
-        return any(other != fid for other in self.garrison.get(city, ()))
+        present = self.garrison.get(city)
+        return bool(present) and (len(present) > 1 or fid not in present)
 
     def ask(self, fn, states):
         """同時呼叫多位玩家的函式；沒寫或出錯的玩家不會出現在結果裡。states 可用 Lazy，輪到該玩家時才準備資料。"""
@@ -183,13 +185,18 @@ class Match:
             owned = [c.id for c in self.cities.values() if c.owner == faction.id]
         spots = {(cid, 1) for cid in owned}
         for army in faction.armies:
-            reach = 1 + army.best("army_scout", 0, max)
+            reach = 1 + max([s.fx.get("army_scout", 0) for s in army.squads], default=0)
             if army.city:
                 spots.add((army.city, reach))
             else:
                 spots.add((army.road["from"], reach - 1))
                 spots.add((army.road["to"], reach - 1))
-        return set().union(*[self.around(city, radius) for city, radius in spots])
+        before = self.sighted.get(faction.id)
+        if before and before[0] == spots:       # 日終與隔天早上看到的通常一樣
+            return before[1]
+        seen = set().union(*[self.around(city, radius) for city, radius in spots])
+        self.sighted[faction.id] = spots, seen
+        return seen
 
     def sightings(self, views):
         """列出每支部隊會在哪裡被看見：[（國家, 地點, 地點, 給他國看的資料）]，以及 {國家: 直接看穿的隱密部隊}。

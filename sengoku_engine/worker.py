@@ -168,10 +168,9 @@ def describe_error(filename):
     return f"{kind.__name__}: {str(value)[:300]}{where}"
 
 
-def main():
-    path, seed = sys.argv[1], int(sys.argv[2])
+def main(path, seed):
     channel = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
-    requests = os.fdopen(os.dup(sys.stdin.fileno()), "rb")
+    requests = os.fdopen(os.dup(sys.stdin.fileno()), "rb", 1 << 16)
     sys.stdin = io.StringIO()
     sys.path[:] = [p for p in sys.path if os.path.abspath(p) != os.path.dirname(os.path.abspath(__file__))]
     spent = 0
@@ -180,9 +179,10 @@ def main():
         """result 是已經轉成 JSON 的回傳值，直接接進回覆，不必再轉一次。"""
         nonlocal spent
         printed = sys.stdout.getvalue()
-        data["log"] = printed[:max(0, MAX_LOG - spent)]
-        spent += len(printed)
-        sys.stdout = io.StringIO()
+        if printed:
+            data["log"] = printed[:max(0, MAX_LOG - spent)]
+            spent += len(printed)
+            sys.stdout = io.StringIO()
         text = json.dumps(data)
         if result is not None:
             text = f'{{"result": {result}, {text[1:]}'
@@ -234,5 +234,55 @@ def main():
             reply({"ok": False, "error": describe_error(filename), "cpu": time.process_time() - began})
 
 
+def nursery():
+    """育成行程：先載入好所有模組，每收到一個請求就分身出一個玩家行程，省去重新啟動 Python 的時間。
+
+    標準輸入是與主程式相連的 socket。收 {"path", "seed"}＋兩個管線，回覆行程編號；收 {"kill": 編號} 則終止該玩家。
+    玩家行程由這裡回收，所以編號不會被系統挪作他用；主程式結束時，殘留的玩家也一併終止。
+    """
+    import signal
+    import socket
+    for name in (*ALLOWED_MODULES, "collections.abc"):
+        importlib.import_module(name)
+    control = socket.socket(fileno=os.dup(0))
+    alive = set()
+    gc.collect()
+    gc.freeze()
+
+    def end(pid):
+        alive.discard(pid)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+
+    while True:
+        data, pipes, _, _ = socket.recv_fds(control, 1 << 16, 2)
+        if not data:
+            for pid in list(alive):
+                end(pid)
+            return
+        request = json.loads(data)
+        if "kill" in request:
+            end(request["kill"])
+            control.sendall(b"ok")
+            continue
+        pid = os.fork()
+        if pid == 0:
+            try:
+                control.close()
+                for target, pipe in enumerate(pipes):
+                    os.dup2(pipe, target)
+                    os.close(pipe)
+                main(request["path"], request["seed"])
+            finally:
+                os._exit(0)
+        for pipe in pipes:
+            os.close(pipe)
+        alive.add(pid)
+        control.sendall(str(pid).encode())
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1] == "--nursery":
+        nursery()
+    else:
+        main(sys.argv[1], int(sys.argv[2]))

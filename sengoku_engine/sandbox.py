@@ -1,11 +1,13 @@
 """主程式端的玩家代理：每位玩家在獨立行程中執行，逾時或當機不會影響比賽。"""
 from __future__ import annotations
 
+import atexit
 import json
 import marshal
 import os
 import queue
 import select
+import socket
 import subprocess
 import sys
 import threading
@@ -31,13 +33,15 @@ class PollChannel:
     def __init__(self, process):
         self.fd = process.stdout.fileno()
         self.buffer = b""
+        self.ready = False          # wait() 已確認有資料可讀，不必再問一次
 
     def read(self, timeout):
         """讀一行回覆；逾時或行程結束時回傳 None。"""
         deadline = time.monotonic() + timeout
         while not self.buffer.endswith(b"\n"):
-            if not self.wait([self], deadline - time.monotonic()):
+            if not self.ready and not self.wait([self], deadline - time.monotonic()):
                 return None
+            self.ready = False
             chunk = os.read(self.fd, 1 << 16)
             if not chunk:
                 return None
@@ -52,7 +56,10 @@ class PollChannel:
         for channel in channels:
             poller.register(channel.fd, select.POLLIN)
             table[channel.fd] = channel
-        return [table[fd] for fd, _ in poller.poll(max(0.0, timeout) * 1000)]
+        found = [table[fd] for fd, _ in poller.poll(max(0.0, timeout) * 1000)]
+        for channel in found:
+            channel.ready = True
+        return found
 
 
 class ThreadChannel:
@@ -81,6 +88,95 @@ class ThreadChannel:
 
 
 Channel = PollChannel if hasattr(select, "poll") else ThreadChannel
+
+
+def launch_python(*args, **streams):
+    env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "LD_LIBRARY_PATH")}
+    env.update(PYTHONHASHSEED="0", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
+    return subprocess.Popen([sys.executable, "-s", WORKER, *args], stderr=subprocess.DEVNULL, env=env, **streams)
+
+
+class Nursery:
+    """主程式端的育成行程代理（見 worker.nursery）；Windows 不支援，改為每位玩家各自啟動 Python。"""
+
+    supported = hasattr(os, "fork") and hasattr(socket, "send_fds")
+    current = None
+
+    def __init__(self):
+        self.owner = os.getpid()
+        self.control, remote = socket.socketpair()
+        with remote:
+            self.process = launch_python("--nursery", stdin=remote, stdout=subprocess.DEVNULL)
+        self.control.settimeout(LOAD_TIMEOUT)
+
+    @classmethod
+    def get(cls):
+        """目前行程專屬的育成行程；多場同時進行時，分身出來的行程要另外建立，不能共用連線。"""
+        if cls.current and cls.current.owner != os.getpid():
+            cls.current.control.close()             # 分身時連帶複製來的連線
+            cls.current.process.returncode = 0      # 那是父行程的子行程，不由這裡等待
+            cls.current = None
+        cls.current = cls.current or cls()
+        return cls.current
+
+    @classmethod
+    def shutdown(cls):
+        nursery, cls.current = cls.current, None
+        if nursery and nursery.owner == os.getpid():
+            nursery.control.close()
+            nursery.process.wait()
+
+    def request(self, message, pipes=()):
+        socket.send_fds(self.control, [json.dumps(message).encode()], pipes)
+        answer = self.control.recv(64)
+        if not answer:
+            raise ConnectionError("育成行程已結束")
+        return answer
+
+    def spawn(self, path, seed):
+        theirs_in, stdin = os.pipe()
+        stdout, theirs_out = os.pipe()
+        child = Offspring(self, open(stdin, "wb"), open(stdout, "rb"))
+        try:
+            child.pid = int(self.request({"path": path, "seed": seed}, [theirs_in, theirs_out]))
+        except OSError:
+            child.stdin.close()
+            child.stdout.close()
+            raise
+        finally:
+            os.close(theirs_in)
+            os.close(theirs_out)
+        return child
+
+
+class Offspring:
+    """由育成行程分身出的玩家行程，介面與 subprocess.Popen 用到的部分相同。"""
+
+    def __init__(self, nursery, stdin, stdout):
+        self.nursery, self.stdin, self.stdout, self.pid = nursery, stdin, stdout, None
+
+    def kill(self):
+        pid, self.pid = self.pid, None
+        if pid and self.nursery is Nursery.current:
+            try:
+                self.nursery.request({"kill": pid})
+            except OSError:         # 育成行程已不在，玩家也已一併終止
+                Nursery.shutdown()
+
+    def wait(self):
+        """kill() 返回時已經回收完畢。"""
+
+
+def start_worker(path, seed):
+    if Nursery.supported:
+        try:
+            return Nursery.get().spawn(path, seed)
+        except OSError:
+            Nursery.shutdown()
+    return launch_python(path, str(seed), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+
+atexit.register(Nursery.shutdown)
 
 
 class PlayerProcess:
@@ -113,11 +209,7 @@ class PlayerProcess:
             raise LoadError("必須定義 build(info) 與 command(state) 兩個函式")
 
     def launch(self):
-        env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "LD_LIBRARY_PATH")}
-        env.update(PYTHONHASHSEED="0", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
-        self.process = subprocess.Popen(
-            [sys.executable, "-s", WORKER, self.path, str(self.seed)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        self.process = start_worker(self.path, self.seed)
         self.channel = Channel(self.process)
         self.known = None
 

@@ -254,10 +254,6 @@ class Army:
                 return False
         return bool(self.squads)
 
-    def best(self, effect, default, pick):
-        """部隊層級（不疊加）的效果取最佳值。"""
-        return pick([default] + [s.fx[effect] for s in self.squads if effect in s.fx])
-
     def aura(self, effect, neutral):
         """「全部隊」效果：不疊加，且攜帶者達到一定比例才有全額，避免只帶幾個人就讓大軍受惠。"""
         carriers = [(abs(s.fx[effect] - neutral), s.soldiers) for s in self.squads if effect in s.fx]
