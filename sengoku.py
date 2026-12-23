@@ -72,6 +72,10 @@ def show_build(path):
             gear = "" if s.gear == "none" else "+" + GEARS[s.gear]["name"]
             print(f"     {ROWS[s.row]} {pad(UNITS[s.unit]['name'], 9)}{s.soldiers:>5} 人  "
                   f"{WEAPONS[s.weapon]['name']}+{ARMORS[s.armor]['name']}{gear}（每人 {s.price} 金）")
+    idle = {WEAPONS[s.weapon]["name"] for a in faction.armies for s in a.squads
+            if s.row == "rear" and not WEAPONS[s.weapon]["rear_power"]}
+    if idle:
+        print(f"  [提醒] {'、'.join(sorted(idle))}不能從後排攻擊，請改放前排或側翼")
     for line in match.issues["F1"]:
         print("  [警告]", line)
     return True

@@ -95,7 +95,7 @@ STYLES = {
                      "drill", "intrigue", "masonry", "kenchi", "retainers"],
         "KITS": {"front": [("suigun", "yari", "okegawa", "nobori"), ("suigun", "yari", "domaru", "nobori"), *SPEARS],
                  "wing": [("suigun", "katana", "haraate", "nobori"), ("ronin", "katana", "domaru", "nobori")],
-                 "rear": [("suigun", "horoku", "haraate", "none"), ("archer", "yumi", "none", "hiya"), *BOWS], "siege": LADDERS},
+                 "rear": [("archer", "yumi", "none", "hiya"), *BOWS], "siege": LADDERS},
         "OPENING": [("村上水軍", "admiral", {"front": 0.6, "rear": 0.4}, 410), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 140)],
         "SHARES": [{"front": 0.55, "rear": 0.45}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
         "FLEET": 7, "PEACE": 0.6, "PLOT": ["incite", "traitor"], "FORM": ["gyorin", "funazonae"], "LIKES": ["port", "market", "nanban", "water"],

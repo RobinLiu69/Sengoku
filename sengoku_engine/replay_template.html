@@ -405,20 +405,32 @@ const skies = REGIONS.map(r => {
   return { r, g, a, b, x: mine.reduce((s, c) => s + c.x, 0) / mine.length, y: mine.reduce((s, c) => s + c.y, 0) / mine.length };
 });
 const signs = N.map(n => { const t = sv('text', { class: 'country' }, n.name); nameLayer.append(t); return t; });
+function drawNames(own, k, close) {             // 國名：由大國排起，避開已經放好的名字；真的沒有空位就不顯示
+  const land = N.map(() => []), taken = [], small = Math.min(1, Math.max(.6, svg.clientWidth / 900));
+  own.forEach((o, i) => o >= 0 && land[o].push(i));
+  const order = N.map((_, f) => f).sort((a, b) => (b === focus) - (a === focus) || land[b].length - land[a].length || a - b);
+  for (const f of order) {
+    const t = signs[f], mine = land[f];
+    t.setAttribute('visibility', 'hidden');
+    if (!mine.length || mode === 'weather') continue;
+    const cx = mine.reduce((s, i) => s + C[i].x, 0) / mine.length, cy = mine.reduce((s, i) => s + C[i].y, 0) / mine.length;
+    const size = Math.min(60, 16 + 4.4 * Math.sqrt(mine.length)) * k * small, wide = size * N[f].name.length / 2, gap = close ? 20 * k : 0;
+    const spots = [...mine].sort((a, b) => Math.hypot(C[a].x - cx, C[a].y - cy) - Math.hypot(C[b].x - cx, C[b].y - cy)).slice(0, 8)
+      .flatMap(i => [[C[i].x, C[i].y + size * 1.35 + gap], [C[i].x, C[i].y - size * .5]]);
+    const clear = ([x, y]) => taken.every(([l, r, top, low]) => x + wide < l || x - wide > r || y < top || y - size > low);
+    const spot = spots.find(clear);
+    if (!spot) continue;
+    taken.push([spot[0] - wide, spot[0] + wide, spot[1] - size, spot[1]]);
+    t.setAttribute('visibility', 'visible'); t.setAttribute('font-size', size); t.style.strokeWidth = size / 5;
+    t.setAttribute('x', spot[0]); t.setAttribute('y', spot[1]);
+    t.style.opacity = focus >= 0 && f !== focus ? .35 : 1;
+  }
+}
 function drawLand() {
   const own = C.map(c => val(c.owner, at)), k = zoomScale(), close = near();
   lands.forEach((p, i) => { const [color, alpha] = MODES[mode].fill(i, own[i]); p.setAttribute('fill', color); p.setAttribute('fill-opacity', alpha); });
   borders.forEach((e, j) => e.setAttribute('visibility', own[edges[j][0]] === own[edges[j][1]] ? 'hidden' : 'visible'));
-  signs.forEach((t, f) => {
-    const mine = own.flatMap((o, i) => o === f ? [i] : []);
-    if (!mine.length || mode === 'weather') { t.setAttribute('visibility', 'hidden'); return; }
-    const cx = mine.reduce((s, i) => s + C[i].x, 0) / mine.length, cy = mine.reduce((s, i) => s + C[i].y, 0) / mine.length;
-    const mid = mine.reduce((b, i) => Math.hypot(C[i].x - cx, C[i].y - cy) < Math.hypot(C[b].x - cx, C[b].y - cy) ? i : b);
-    const size = Math.min(60, 16 + 4.4 * Math.sqrt(mine.length)) * k;
-    t.setAttribute('visibility', 'visible'); t.setAttribute('font-size', size); t.style.strokeWidth = size / 5;
-    t.setAttribute('x', C[mid].x); t.setAttribute('y', C[mid].y + size * 1.35 + (close ? 20 * k : 0));
-    t.style.opacity = focus >= 0 && f !== focus ? .35 : 1;
-  });
+  drawNames(own, k, close);
   skies.forEach(s => {
     s.g.setAttribute('visibility', mode === 'weather' ? 'visible' : 'hidden');
     s.g.setAttribute('transform', `translate(${s.x} ${s.y}) scale(${k})`);
@@ -646,7 +658,8 @@ const gearText = k => [K[k][1], K[k][2], K[k][3]].map((id, j) => id === 'none' ?
 
 function formationMap(squads, color, id) {     // 布陣圖：寬度依人數比例
   const row = r => squads.filter(q => q[1] === r), total = Math.max(1, ...['front', 'rear', 'reserve'].map(r => row(r).reduce((s, q) => s + q[2], 0)));
-  const cell = (q, tall) => { const e = el('em', { 'data-tip': `${word('unit', K[q[0]][0])}\n${D.rows[q[1]]} ${q[2]} 人` }, word('unit', K[q[0]][0]).slice(0, tall ? 2 : 4)); e.style.cssText = `background:${color};color:${ink(color)};flex-grow:${q[2]}`; return e; };
+  const letters = n => { const room = Math.floor(20 * n / total); return room < 2 ? 0 : Math.min(4, room); };      // 太窄的格子不寫字
+  const cell = (q, tall) => { const e = el('em', { 'data-tip': `${word('unit', K[q[0]][0])}\n${D.rows[q[1]]} ${q[2]} 人` }, word('unit', K[q[0]][0]).slice(0, tall ? 2 : letters(q[2]))); e.style.cssText = `background:${color};color:${ink(color)};flex-grow:${q[2]}`; return e; };
   const line = r => { const list = row(r), n = list.reduce((s, q) => s + q[2], 0), e = el('div', { class: 'line' }, list.length ? list.map(q => cell(q)) : el('em', { class: 'void' }, `${D.rows[r]}無人`)); if (list.length) e.style.cssText = `width:${Math.max(28, 100 * n / total)}%;margin:0 auto`; return e; };
   const side = cls => el('div', { class: `side ${cls}` }, row('wing').length ? row('wing').map(q => cell(q, true)) : el('em', { class: 'void' }, '無側翼'));
   return el('div', { class: 'array', role: 'img', 'aria-label': `${word('formation', id)}陣，${squads.map(q => `${D.rows[q[1]]}${word('unit', K[q[0]][0])}${q[2]}人`).join('、')}` }, side(''), line('front'), line('rear'), line('reserve'), side('r'));

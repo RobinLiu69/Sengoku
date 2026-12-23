@@ -232,6 +232,9 @@ class Report:
                          "檢查 `engage()` 的門檻，以及部隊是否分得太散、沒有及時合併。")
         if len(waste) >= 2:
             notes.append(f"**占優勢卻輸**：{len(waste)} 場戰力高於敵方 1.2 倍仍戰敗，多半是被剋制或戰術失當，請對照上方的編成。")
+        idle, total = self.useless_rear()
+        if idle and sum(idle.values()) > 0.05 * total:
+            notes.append(f"**後排無法出手**：{'、'.join(idle)}不能從後排攻擊，排在後排只能乾等。改放前排或側翼，或換成弓、鐵砲。")
         draws = s["draws"]
         if draws >= 5 and draws > 0.25 * len(tried):
             notes.append(f"**會戰拖太久**：{draws} 場打滿回合未分勝負。考慮提高突擊與士氣打擊，或先削弱再決戰。")
@@ -263,6 +266,17 @@ class Report:
         if self.trade < 0.7 and s["lost"] > 200:
             notes.append(f"**交換比偏低**：每損失 1 人只殺傷 {self.trade:.2f} 人。檢查裝備性價比與 `battle()` 的目標選擇。")
         return [f"{i}. {n}" for i, n in enumerate(notes, 1)] or ["沒有偵測到明顯問題。請從轉捩點與重要會戰找靈感。"]
+
+    def useless_rear(self):
+        """排在後排、武器卻不能從後排攻擊的人次（{武器名稱: 人次}），以及全部出戰人次。"""
+        idle, total = {}, 0
+        for b in self.battles:
+            for r in b["sides"][self.fid]["roster"]:
+                total += r[START]
+                if r[ROW] == "rear" and not WEAPONS[r[WEAPON]]["rear_power"]:
+                    name = WEAPONS[r[WEAPON]]["name"]
+                    idle[name] = idle.get(name, 0) + r[START]
+        return idle, total
 
     def loadouts(self):
         """最常用的完整裝備，方便 AI 對照程式。"""

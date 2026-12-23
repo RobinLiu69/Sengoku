@@ -194,8 +194,10 @@ class Domestic:
                 squad.morale = max(1.0, squad.morale - RULES["starve_morale"])
             elif army.pace == "forced" and army.moved:
                 squad.morale = max(1.0, squad.morale - PACES["forced"]["morale"])
+            elif sweating:
+                squad.morale = max(1.0, squad.morale - RULES["heat"]["morale"])
             else:
-                squad.morale = min(float(squad.max_morale), squad.morale + gain - (RULES["heat"]["morale"] + gain) * sweating)
+                squad.morale = min(float(squad.max_morale), squad.morale + gain)
             if home and city.fx.get("training") and city.owner == faction.id:
                 squad.training = max(squad.training, min(80.0, squad.training + 1))
         if frozen:

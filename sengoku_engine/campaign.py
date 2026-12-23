@@ -81,7 +81,7 @@ class Campaign:
         hired = max(0, left)
         fee = round(hired * REALM["hire"])
         if fee > faction.gold:
-            self.problem(faction.id, f"資金不足以雇船渡海（需 {fee} 金），部隊留在港內", army.id)
+            self.problem(faction.id, "資金不足以雇船渡海，部隊留在港內", f"{army.id} 需 {fee} 金")
             return False
         self.pay(faction, fee)
         for kind, count in taken.items():

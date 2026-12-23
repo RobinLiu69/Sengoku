@@ -1,9 +1,9 @@
 """戰國 AI 兵法 — 玩家範例。複製這個檔案、改成自己的戰術，交出這一個 .py 檔即可。
 
 四個函式：
-    build(info)     開局編成部隊（必要）
-    command(state)  每天下達行軍、徵兵等指令（必要）
-    engage(state)   與他國部隊同城時，決定要不要開戰（可省略）
+    build(info)     開局：選家風、排研究順序、編成部隊（必要）
+    command(state)  每天下達行軍、徵兵、建築、研究等指令（必要）
+    engage(state)   與他國部隊相遇時，決定要不要開戰（可省略）
     battle(state)   會戰中每回合指揮各小隊（可省略）
 
 這份範例寫得中規中矩，刻意留了幾個弱點；README「教學」一章示範怎麼看戰報把它們找出來。
@@ -19,8 +19,13 @@ SPEAR = {"unit": "ashigaru", "weapon": "yari", "armor": "domaru", "gear": "nobor
 BOW = {"unit": "archer", "weapon": "yumi", "armor": "none", "gear": "none", "row": "rear"}              # 11 金
 LADDER = {"unit": "ashigaru", "weapon": "yari", "armor": "haraate", "gear": "hashigo", "row": "front"}  # 11 金，攻城快
 
+DOCTRINE = "agrarian"    # 家風：農政（糧多兵多）
+RESEARCH = ["irrigation", "rakuichi", "drill", "spear_wall", "kenchi", "retainers", "heino", "masonry", "siegecraft"]
+BUILDINGS = ["paddy", "market", "school", "barracks"]       # 每座城依序蓋這些
+
 SAVE_UP = 3000           # 存到這麼多錢才組建新軍
 ATTACK_RATIO = 0.9       # 我方戰力 ÷ 敵方戰力達到多少才主動開戰
+RULES = {}               # 開局時記下規則數值，之後每天都能用
 
 
 def men(kit, soldiers):
@@ -31,33 +36,64 @@ def men(kit, soldiers):
 # ------------------------------------------------------------------ 1. 開局編成
 def build(info):
     """一支主力負責會戰，兩支輕裝先遣隊分頭收中立城。"""
-    return {"armies": [
-        {"name": "本隊", "formation": "gyorin", "squads": [men(SPEAR, 240), men(BOW, 160)]},
-        {"name": "先遣一", "formation": "gyorin", "squads": [men(LADDER, 150)]},
-        {"name": "先遣二", "formation": "gyorin", "squads": [men(LADDER, 150)]},
-    ]}
+    RULES.update(info["rules"])
+    return {
+        "doctrine": DOCTRINE,
+        "research": RESEARCH,
+        "armies": [
+            {"name": "本隊", "formation": "gyorin", "leader": "fierce", "squads": [men(SPEAR, 220), men(BOW, 140)]},
+            {"name": "先遣一", "formation": "gyorin", "squads": [men(LADDER, 150)]},
+            {"name": "先遣二", "formation": "gyorin", "squads": [men(LADDER, 150)]},
+        ],
+    }
 
 
 # ------------------------------------------------------------------ 2. 每日指令
 def where(army):
-    """部隊所在城池；在道路上時回傳前方的城池。"""
+    """部隊所在城池；在道路或海上時回傳前方的城池。"""
     return army["city"] or army["road"]["to"]
 
 
+def manage(state, calm, gold):
+    """內政：米不夠就買、錢有餘就蓋建築。回傳（指令, 剩下的錢）。"""
+    orders, me, cities = [], state["me"], state["cities"]
+    shortage = me["ration"] * 10 - me["rice"]               # 存米要夠全軍吃 10 天
+    if shortage > 0 and gold > 500:
+        amount = int(min(shortage, gold / 3, 1500))
+        orders.append({"type": "trade", "rice": amount})
+        gold -= amount * 1.3
+    for cid in calm:
+        city = cities[cid]
+        if city["project"] or len(city["buildings"]) >= city["slots"]:
+            continue                                        # 正在蓋，或建築格滿了
+        for building in BUILDINGS:
+            if building not in city["buildings"]:
+                if gold > 1500:
+                    orders.append({"type": "build", "city": cid, "building": building})
+                    gold -= 700
+                break
+    return orders, gold
+
+
 def command(state):
-    orders = []
-    cities, distance = state["cities"], state["distance"]
-    gold = state["me"]["gold"]
+    cities, distance, me = state["cities"], state["distance"], state["me"]
     mine = [c for c in cities if cities[c]["owner"] == "me"]
 
     # 每座城裡（或正往那裡走）的他國戰力
     guard = {}
     for army in state["enemy_armies"]:
         guard[where(army)] = guard.get(where(army), 0) + army["power"]
+    calm = [c for c in mine if not guard.get(c)]            # 沒有敵軍的城才能徵兵與建造
+    recruits = {c: cities[c]["recruit_left"] for c in calm}
+
+    orders, gold = manage(state, calm, me["gold"])
 
     # 與我方接壤的非我方城池，就是可以進攻的目標
     border = {n for c in mine for n in cities[c]["neighbors"] if cities[n]["owner"] != "me"}
     claimed = {}                                    # 每個目標已經派了幾支部隊
+
+    # 領地的農產養得起多少兵（農產欄位是全年平均）
+    room = sum(cities[c]["farm"] for c in mine) / RULES.get("ration", 0.1) - me["soldiers"]
 
     for army in state["my_armies"]:
         if army["retreating"]:                      # 敗退中無法指揮
@@ -65,13 +101,15 @@ def command(state):
         here, spot, power = army["city"], where(army), army["power"]
         at_home = here in mine
 
-        # 停在自己的城裡就先補員（錢或徵兵上限不夠時，主程式會自動減少人數）
-        if at_home and not guard.get(here) and gold >= 500:
+        # 停在自己的城裡就先補員
+        if here in calm and gold >= 500:
             for squad in army["squads"]:
-                amount = min(cities[here]["recruit_left"] // len(army["squads"]), int(gold / 2 / squad["price"]))
+                amount = int(min(recruits[here], room, gold / 2 / squad["price"]))
                 if amount >= 10:
                     orders.append({"type": "reinforce", "squad": squad["id"], "soldiers": amount})
                     gold -= amount * squad["price"]
+                    recruits[here] -= amount
+                    room -= amount
 
         def value(city):
             """目標的吸引力：收入高、距離近、城防低、還沒有人去。"""
@@ -80,8 +118,9 @@ def command(state):
 
         invaded = [c for c in mine if 0 < guard.get(c, 0) < power and distance[spot][c] <= 10]
         targets = [c for c in border if guard.get(c, 0) < power]
-        if army["food"] <= 3 and not at_home and mine:
-            goal = min(mine, key=lambda c: distance[spot][c])           # 快斷糧，回最近的我方城池
+        nearest = min(mine, key=lambda c: distance[spot][c]) if mine else spot
+        if not at_home and army["food"] <= distance[spot][nearest] / army["speed"] + 2:
+            goal = nearest                                              # 剩下的兵糧只夠走回去
         elif here and not at_home and guard.get(here, 0) < power:
             goal = here                                                 # 正在攻城，留下來打完
         elif invaded:
@@ -94,11 +133,11 @@ def command(state):
         orders.append({"type": "move", "army": army["id"], "to": goal})
 
     # 錢存夠了，就在最靠近前線的城組建新軍
-    if gold >= SAVE_UP and mine:
-        camps = [c for c in mine if cities[c]["recruit_left"] >= 100 and not guard.get(c)]
+    if gold >= SAVE_UP and room >= 100:
+        camps = [c for c in calm if recruits[c] >= 100]
         if camps:
             camp = min(camps, key=lambda c: min((distance[c][b] for b in border), default=0))
-            size = min(cities[camp]["recruit_left"], gold // 11)
+            size = min(recruits[camp], gold // 11, room)
             orders.append({"type": "raise", "city": camp, "name": "援軍", "formation": "gyorin",
                            "squads": [men(SPEAR, size * 0.6), men(BOW, size * 0.4)]})
     return orders
@@ -106,7 +145,7 @@ def command(state):
 
 # ------------------------------------------------------------------ 3. 遭遇：要不要開戰？
 def engage(state):
-    """對城內每個國家分別表態。"""
+    """對在場的每個國家分別表態。"""
     answer = {}
     for rival, power in state["powers"].items():
         ratio = state["my_power"] / max(1, power)
