@@ -11,7 +11,7 @@ from .match import Match, condense
 from .replay import write_index, write_replay
 from .report import write_report
 from .sandbox import LoadError, PlayerProcess
-from .worldmap import CITIES_PER_FACTION, load_map, pick_homes, shortest_paths
+from .worldmap import CITIES_PER_FACTION, load_map, pick_homes, routes
 
 # 用陪練補滿人數時使用的大名名號
 DAIMYO = ("島津", "大友", "龍造寺", "毛利", "長宗我部", "尼子", "宇喜多", "三好", "本願寺", "淺井", "朝倉", "織田", "德川",
@@ -73,11 +73,7 @@ def enlist(paths, bots=(), total=0, seed=0, progress=print):
 
 def seats(count, rounds, turn, seed, map_id):
     """第 turn 場的居城分配。每場重新挑選居城，並讓玩家輪流坐到地圖的不同位置。"""
-    world = load_map(map_id)
-    neighbors = {c: {} for c in world["cities"]}
-    for a, b, length, _ in world["roads"]:
-        neighbors[a][b] = neighbors[b][a] = length
-    homes = pick_homes(world, shortest_paths(neighbors)[0], count, random.Random(seed + turn))
+    homes = pick_homes(load_map(map_id), routes(map_id)[0], count, random.Random(seed + turn))
     chairs = list(range(count))
     random.Random(seed).shuffle(chairs)
     shift = round(turn * count / rounds)
