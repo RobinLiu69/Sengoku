@@ -111,8 +111,7 @@ class Match:
         self.history = {fid: [] for fid in self.factions}     # 每日 [城, 兵, 金, 收入, 小隊價值]
         world = self.pack_static()
         for fid, player in self.players.items():
-            packed = getattr(player, "packed", False)
-            player.setup({"world": marshal.dumps(world), "order": self.order[fid]} if packed
+            player.setup({"world": marshal.dumps(world), "order": self.order[fid]} if self.packed(fid)
                          else expand(world, self.order[fid]))
 
     # ---------------------------------------------------------------- 工具
@@ -198,22 +197,21 @@ class Match:
         self.sighted[faction.id] = spots, seen
         return seen
 
-    def sightings(self, views):
-        """列出每支部隊會在哪裡被看見：[（國家, 地點, 地點, 給他國看的資料）]，以及 {國家: 直接看穿的隱密部隊}。
+    def sightings(self):
+        """列出每支部隊會在哪裡被看見：[（國家, 地點, 地點, 部隊 id）]，以及 {國家: 直接看穿的隱密部隊}。
 
         隱密部隊只有城主與同城的國家看得見，在路上則完全看不見，所以地點改記成部隊自己的 id。
         """
         rows, exposed = [], {}
         for faction in self.factions.values():
             for army in faction.armies:
-                view = dict(views[army.id], faction=faction.id)
                 if not army.stealth:
                     spots = (army.city, army.city) if army.city else (army.road["from"], army.road["to"])
-                    rows.append((faction.id, *spots, view))
+                    rows.append((faction.id, *spots, army.id))
                 elif army.city:
                     for fid in {self.cities[army.city].owner, *self.garrison.get(army.city, ())}:
                         exposed.setdefault(fid, set()).add(army.id)
-                    rows.append((faction.id, army.id, army.id, view))
+                    rows.append((faction.id, army.id, army.id, army.id))
         return rows, exposed
 
     # ---------------------------------------------------------------- 給玩家的狀態
@@ -226,10 +224,14 @@ class Match:
                     "trait": c.trait, "income": c.income, "max_defense": c.max_defense, "recruit": c.recruit,
                     "neighbors": c.neighbors} for c in self.cities.values()}}
 
+    def packed(self, fid):
+        """玩家是否接受精簡格式（獨立行程）；格式由 worker.Atlas 還原。"""
+        return getattr(self.players[fid], "packed", False)
+
     def sight(self, fid, seen):
-        """城池狀態：獨立行程的玩家給 Sight（傳送時只送變動），其他玩家直接給完整內容。"""
+        """城池狀態：精簡格式給 Sight（傳送時只送變動），否則直接給完整內容。"""
         sight = Sight(self.survey, fid, seen, self.order[fid])
-        return sight if getattr(self.players[fid], "packed", False) else sight.full()
+        return sight if self.packed(fid) else sight.full()
 
     def domains(self):
         """一次掃過全國，回傳（{國家: [城池 id]}, {國家: 每日收入}）；城內有他國部隊時沒有收入。"""
@@ -273,23 +275,29 @@ class Match:
     def command_states(self, alive):
         """各國當天的 state；共用的部分只算一次，每國的部分輪到時才算。"""
         views = {a.id: a.view() for f in alive for a in f.armies}
-        rows, exposed = self.sightings(views)
+        rows, exposed = self.sightings()
         owned, income = self.domains()
         nations = self.nations(owned)
         errors = {f.id: f.errors for f in alive}
+        if any([self.packed(f.id) for f in alive]):     # 每份資料只序列化一次，所有看得到的國家共用
+            blobs, all_nations = {aid: marshal.dumps(view) for aid, view in views.items()}, marshal.dumps(nations)
         self.survey = Survey(self.cities, self.survey)
 
         def make(fid):
             me = self.factions[fid]
             seen = self.vision(me, owned[fid])
             spots = seen | exposed[fid] if fid in exposed else seen
+            foes = [(side, aid) for side, a, b, aid in rows if (a in spots or b in spots) and side != fid]
+            if self.packed(fid):
+                factions, mine = all_nations, [blobs[a.id] for a in me.armies]
+                foes = [(side, blobs[aid]) for side, aid in foes]
+            else:
+                factions, mine = {f: info for f, info in nations.items() if f != fid}, [views[a.id] for a in me.armies]
+                foes = [dict(views[aid], faction=side) for side, aid in foes]
             return {
                 "day": self.day, "max_days": self.max_days, "weather": self.weather, "forecast": self.forecast,
-                "me": self.me(me, len(owned[fid]), income[fid]),
-                "factions": {f: info for f, info in nations.items() if f != fid},
-                "cities": self.sight(fid, seen),
-                "my_armies": [views[a.id] for a in me.armies],
-                "enemy_armies": [view for side, a, b, view in rows if (a in spots or b in spots) and side != fid],
+                "me": self.me(me, len(owned[fid]), income[fid]), "factions": factions,
+                "cities": self.sight(fid, seen), "my_armies": mine, "enemy_armies": foes,
                 "events": me.events, "errors": errors[fid],
             }
         return Lazy([f.id for f in alive], make)
@@ -600,6 +608,8 @@ class Match:
         sides = [fid for fid in self.factions if fid in present]
         power = {fid: round(sum(a.power for a in present[fid]), 1) for fid in sides}
 
+        views = {fid: [a.view() for a in present[fid]] for fid in sides}
+
         def state_for(fid):
             return {
                 "day": self.day, "weather": self.weather, "city_id": city.id,
@@ -608,8 +618,8 @@ class Match:
                          "recruit_left": city.recruit_left, "visible": True, "id": city.id, "name": city.name,
                          "terrain": city.terrain, "max_defense": city.max_defense, "income": city.income,
                          "trait": city.trait},
-                "my_armies": [a.view() for a in present[fid]],
-                "enemy_armies": [dict(a.view(), faction=o) for o in sides if o != fid for a in present[o]],
+                "my_armies": views[fid],
+                "enemy_armies": [dict(view, faction=o) for o in sides if o != fid for view in views[o]],
                 "my_power": power[fid], "enemy_power": round(sum([power[o] for o in sides if o != fid]), 1),
                 "powers": {o: power[o] for o in sides if o != fid},
             }

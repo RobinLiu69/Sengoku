@@ -130,7 +130,7 @@ def assemble(static, state):
 
 
 class Atlas:
-    """子行程記住的地圖。每天只會收到有變動的城池，由這裡更新後再交給玩家一份完整的複本。"""
+    """還原主程式的精簡格式：地圖記在這裡，每天只會收到有變動的城池，更新後交給玩家一份完整的複本。"""
 
     def __init__(self, static):
         self.static = static
@@ -146,6 +146,12 @@ class Atlas:
             city["owner"], city["defense"], city["recruit_left"], city["visible"] = now
         state["cities"] = {cid: city.copy() for cid, city in self.cities.items()}
         state["distance"] = self.static["distance"]
+        if "my_armies" in state:        # command()：部隊與各國資料是序列化好的位元組，由各國共用
+            load = marshal.loads
+            state["factions"] = load(state["factions"])
+            del state["factions"][state["me"]["id"]]
+            state["my_armies"] = [load(army) for army in state["my_armies"]]
+            state["enemy_armies"] = [{**load(army), "faction": side} for side, army in state["enemy_armies"]]
         return state
 
 

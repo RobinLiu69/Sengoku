@@ -427,15 +427,18 @@ class Battle:
 
         # 同時結算傷亡與士氣
         losses, shocks = {}, {}
+        surprise = {"charge": TACTICS["charge_shock"], "flank": TACTICS["flank_shock"]}
+        morale_rate, shock_size, uniform = TACTICS["morale_rate"], TACTICS["shock_size"], self.rng.uniform
         for att, tgt, do, men, value in blows:
-            value = min(value * self.rng.uniform(0.9, 1.1), tgt.squad.soldiers)
+            size, fx = tgt.squad.soldiers, att.squad.fx
+            value = min(value * uniform(0.9, 1.1), size)
             att.kills += value
             losses[tgt] = losses.get(tgt, 0) + value
-            morale = TACTICS["morale_rate"] * value / tgt.start * att.squad.mul("morale_damage")
-            if not tgt.squad.flag("fearless"):
-                bonus = att.squad.fx.get("shock", 0)
-                bonus += {"charge": TACTICS["charge_shock"], "flank": TACTICS["flank_shock"]}.get(do, 0)
-                morale += bonus * min(1.0, men / tgt.squad.soldiers / TACTICS["shock_size"])
+            morale = morale_rate * value / tgt.start * fx.get("morale_damage", 1.0)
+            if not tgt.squad.fx.get("fearless"):
+                bonus = fx.get("shock", 0) + surprise.get(do, 0)
+                if bonus:
+                    morale += bonus * min(1.0, men / size / shock_size)
             shocks[tgt] = shocks.get(tgt, 0) + morale
         for f, value in losses.items():
             whole = int(value)
@@ -459,7 +462,7 @@ class Battle:
                 if ally.active and not ally.squad.flag("fearless"):
                     ally.squad.morale -= (TACTICS["rout_shock"] * f.start / self.start[f.side]
                                           * self.auras[id(ally.army)])
-        for f in plans:
+        for f in plans if routed else ():
             if f.active and f.squad.morale <= 0:
                 f.status = "routed"
 
