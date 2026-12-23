@@ -5,6 +5,7 @@ ROADS ：（城, 城, 路程[, 是否為海路]）海路只影響回放畫法，
 """
 from __future__ import annotations
 
+import functools
 import heapq
 
 TRAITS = {
@@ -289,38 +290,73 @@ def shortest_paths(neighbors):
     return distance, step
 
 
-def pick_homes(world, distance, count, rng, tries=6, moves=260):
-    """挑選各國居城，讓離每座居城最近的「勢力圈」收入盡量平均。結果由西往東排列。"""
-    ids = list(world["cities"])
-    income = {c: world["cities"][c]["income"] for c in ids}
-    fair = sum(income.values()) / count
+@functools.lru_cache(maxsize=None)
+def routes(map_id):
+    """整張地圖的 shortest_paths()。同一張地圖只算一次，結果由所有對局共用，請勿修改。"""
+    world = load_map(map_id)
+    neighbors = {c: {} for c in world["cities"]}
+    for a, b, length, _ in world["roads"]:
+        neighbors[a][b] = neighbors[b][a] = length
+    return shortest_paths(neighbors)
 
-    def balance(homes):
-        wealth = dict.fromkeys(homes, 0)
-        for cid in ids:
-            row = distance[cid]
-            wealth[min(homes, key=lambda h: (row[h], h))] += income[cid]
+
+def pick_homes(world, distance, count, rng, tries=6, moves=260):
+    """挑選各國居城，讓離每座居城最近的「勢力圈」收入盡量平均。結果由西往東排列。
+
+    每次只搬動一座居城，所以勢力圈與擁擠程度都只重算受影響的部分。
+    """
+    ids = list(world["cities"])
+    size = len(ids)
+    income = [world["cities"][c]["income"] for c in ids]
+    fair = sum(income) / count
+    number = {c: i for i, c in enumerate(sorted(ids))}
+    # claim[h] 依序是每座城到 h 的「距離 × 城數 + h 的編號」：比大小等於先比距離、再比名稱，取餘數就知道是哪座居城
+    claim = {h: [distance[c][h] * size + number[h] for c in ids] for h in ids}
+    close = {a: {b: 10 - distance[a][b] for b in ids if b != a and distance[a][b] < 10} for a in ids}
+    nearby = {}
+
+    def crowding(home, others):
+        row = close[home]
+        return sum([row[h] for h in others if h in row])
+
+    def balance(homes, nearest, crowd):
+        wealth = [0] * size
+        for key, gold in zip(nearest, income):
+            wealth[key % size] += gold
+        wealth = [wealth[number[h]] for h in homes]
         # 最窮的國家最重要，其次是整體平均程度，並避免兩國居城緊鄰
-        crowd = sum(max(0, 10 - distance[a][b]) for i, a in enumerate(homes) for b in homes[i + 1:])
-        spread = sum(abs(w - fair) for w in wealth.values()) / (fair * count)
-        return min(wealth.values()) / fair - 0.3 * spread - 0.04 * crowd
+        spread = sum([abs(w - fair) for w in wealth]) / (fair * count)
+        return min(wealth) / fair - 0.3 * spread - 0.04 * crowd
 
     best = None
     for _ in range(tries):
         homes = [rng.choice(ids)]
+        gap = dict(distance[homes[0]])
         while len(homes) < count:                   # 起始解：彼此盡量遠離
-            homes.append(max(ids, key=lambda c: (min(distance[c][h] for h in homes), c)))
-        score = balance(homes)
+            spot = max(ids, key=lambda c: (gap[c], c))
+            homes.append(spot)
+            row = distance[spot]
+            gap = {c: d if d < row[c] else row[c] for c, d in gap.items()}
+        nearest = list(map(min, zip(*[claim[h] for h in homes])))
+        crowd = sum(crowding(h, homes[i + 1:]) for i, h in enumerate(homes))
+        score = balance(homes, nearest, crowd)
         for _ in range(moves):                      # 逐步把某座居城移到附近，變好才採用
             i = rng.randrange(count)
-            near = sorted(ids, key=lambda c: distance[homes[i]][c])[1:9]
-            spot = rng.choice(near)
+            old = homes[i]
+            if old not in nearby:
+                nearby[old] = sorted(ids, key=distance[old].get)[1:9]
+            spot = rng.choice(nearby[old])
             if spot in homes:
                 continue
+            rest = homes[:i] + homes[i + 1:]
             trial = homes[:i] + [spot] + homes[i + 1:]
-            value = balance(trial)
+            left, others = number[old], [claim[h] for h in rest]
+            reach = [min(new, *[row[c] for row in others]) if key % size == left else key if key < new else new
+                     for c, (key, new) in enumerate(zip(nearest, claim[spot]))]
+            jam = crowd - crowding(old, rest) + crowding(spot, rest)
+            value = balance(trial, reach, jam)
             if value >= score:
-                homes, score = trial, value
+                homes, nearest, crowd, score = trial, reach, jam, value
         if best is None or score > best[0]:
             best = (score, homes)
     return sorted(best[1], key=lambda c: (world["cities"][c]["x"], c))

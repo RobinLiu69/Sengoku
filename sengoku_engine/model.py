@@ -1,6 +1,7 @@
 """資料模型：小隊、部隊、城池、勢力，以及道具組合的驗證與費用計算。"""
 from __future__ import annotations
 
+import functools
 import math
 
 from .catalog import ARMORS, EFFECTS, FORMATIONS, GEARS, MELEE_CLASSES, RULES, UNITS, WEAPON_CLASSES, WEAPONS
@@ -75,6 +76,47 @@ def total_price(price, soldiers):
     return int(math.ceil(price * soldiers - 1e-9))
 
 
+class Kit:
+    """一套裝備（兵種＋武器＋鎧甲＋配件）彙整後的數值，由所有相同裝備的小隊共用。"""
+
+    def __init__(self, unit, weapon, armor, gear):
+        self.fx = fx = {}
+        for table, key in ((UNITS, unit), (WEAPONS, weapon), (ARMORS, armor), (GEARS, gear)):
+            for name, value in table[key]["effects"].items():
+                kind = EFFECTS[name][0]
+                if name not in fx:
+                    fx[name] = value
+                elif kind == "mul":
+                    fx[name] *= value
+                elif kind == "add":
+                    fx[name] += value
+                elif kind == "army_min":
+                    fx[name] = min(fx[name], value)
+                elif kind == "army_max":
+                    fx[name] = max(fx[name], value)
+        self.u, self.w = UNITS[unit], WEAPONS[weapon]
+        self.a, self.g = ARMORS[armor], GEARS[gear]
+        self.melee = self.w["class"] in MELEE_CLASSES
+        self.mounted = "mounted" in self.u["tags"]
+        self.infiltrator = "infiltrator" in self.u["tags"]
+        self.attack = (self.u["melee"] if self.melee else self.u["ranged"]) + self.w["attack"]
+        self.weight = self.a["weight"] + self.w["weight"] + self.g["weight"]
+        self.speed = max(1, self.u["speed"] - self.weight // 2)
+        self.max_morale = self.u["morale"] + fx.get("morale", 0)
+        self.reload = self.w["reload"]
+        self.price = unit_price(unit, weapon, armor, gear)
+        defense = (self.defense(False) + self.defense(True)) / 2
+        self.quality = math.sqrt(self.attack * fx.get("dealt", 1.0) / self.reload * defense) / 10   # 士氣全滿時的每人戰力
+        self.siege = self.u["siege"] + self.w["siege"]
+
+    def defense(self, ranged, pierce=0.0):
+        armor = self.a["ranged_def"] if ranged else self.a["melee_def"]
+        return self.u["defense"] + armor * (1.0 - pierce)
+
+
+kit_for = functools.lru_cache(maxsize=None)(Kit)
+
+
 class Squad:
     """一支小隊：同一兵種、同一套裝備。"""
 
@@ -89,33 +131,13 @@ class Squad:
         self.refresh()
         self.morale = float(self.max_morale)
 
-    # 裝備改變時重算彙整後的效果
     def refresh(self):
-        self.fx = {}
-        for table, key in ((UNITS, self.unit), (WEAPONS, self.weapon), (ARMORS, self.armor), (GEARS, self.gear)):
-            for name, value in table[key]["effects"].items():
-                kind = EFFECTS[name][0]
-                if name not in self.fx:
-                    self.fx[name] = value
-                elif kind == "mul":
-                    self.fx[name] *= value
-                elif kind == "add":
-                    self.fx[name] += value
-                elif kind == "army_min":
-                    self.fx[name] = min(self.fx[name], value)
-                elif kind == "army_max":
-                    self.fx[name] = max(self.fx[name], value)
-        self.u, self.w = UNITS[self.unit], WEAPONS[self.weapon]
-        self.a, self.g = ARMORS[self.armor], GEARS[self.gear]
-        self.melee = self.w["class"] in MELEE_CLASSES
-        self.mounted = "mounted" in self.u["tags"]
-        self.infiltrator = "infiltrator" in self.u["tags"]
-        self.attack = (self.u["melee"] if self.melee else self.u["ranged"]) + self.w["attack"]
-        self.weight = self.a["weight"] + self.w["weight"] + self.g["weight"]
-        self.speed = max(1, self.u["speed"] - self.weight // 2)
-        self.max_morale = self.u["morale"] + self.fx.get("morale", 0)
-        self.reload = self.w["reload"]
-        self.price = unit_price(self.unit, self.weapon, self.armor, self.gear)
+        """裝備改變時換上新的彙整數值；常用的直接放在小隊上，省去多一層查找。"""
+        kit = self.kit = kit_for(self.unit, self.weapon, self.armor, self.gear)
+        self.fx, self.u, self.w, self.a, self.g = kit.fx, kit.u, kit.w, kit.a, kit.g
+        self.melee, self.mounted, self.infiltrator = kit.melee, kit.mounted, kit.infiltrator
+        self.attack, self.weight, self.speed = kit.attack, kit.weight, kit.speed
+        self.max_morale, self.reload, self.price = kit.max_morale, kit.reload, kit.price
 
     @property
     def loadout(self):
@@ -133,20 +155,14 @@ class Squad:
     def flag(self, name):
         return bool(self.fx.get(name))
 
-    def defense(self, ranged, pierce=0.0):
-        armor = self.a["ranged_def"] if ranged else self.a["melee_def"]
-        return self.u["defense"] + armor * (1.0 - pierce)
-
     @property
     def power(self):
         """戰力估計值：只看兵力、攻防與士氣，不含相剋、地形與天候。"""
-        defense = (self.defense(False) + self.defense(True)) / 2
-        quality = math.sqrt(self.attack * self.mul("dealt") / self.reload * defense) / 10
-        return self.soldiers * quality * (0.5 + 0.5 * self.morale / self.max_morale)
+        return self.soldiers * self.kit.quality * (0.5 + 0.5 * self.morale / self.max_morale)
 
     @property
     def siege(self):
-        return self.soldiers * (self.u["siege"] + self.w["siege"]) * self.mul("siege_mult") * 0.1
+        return self.soldiers * self.kit.siege * self.mul("siege_mult") * 0.1
 
     @property
     def value(self):
@@ -206,26 +222,26 @@ class Army:
 
     @property
     def soldiers(self):
-        return sum(s.soldiers for s in self.squads)
+        return sum([s.soldiers for s in self.squads])
 
     @property
     def speed(self):
         if not self.squads:
             return 1
         march = FORMATIONS[self.formation]["effects"].get("march", 0)
-        return max(1, min(s.speed for s in self.squads) + march)
+        return max(1, min([s.speed for s in self.squads]) + march)
 
     @property
     def power(self):
-        return sum(s.power for s in self.squads)
+        return sum([s.power for s in self.squads])
 
     @property
     def siege(self):
-        return sum(s.siege for s in self.squads)
+        return sum([s.siege for s in self.squads])
 
     @property
     def value(self):
-        return sum(s.value for s in self.squads)
+        return sum([s.value for s in self.squads])
 
     @property
     def max_food(self):
@@ -233,16 +249,17 @@ class Army:
 
     @property
     def stealth(self):
-        return bool(self.squads) and all(s.flag("stealth") for s in self.squads)
-
-    def best(self, effect, default, pick):
-        """部隊層級（不疊加）的效果取最佳值。"""
-        return pick([default] + [s.fx[effect] for s in self.squads if effect in s.fx])
+        for squad in self.squads:
+            if not squad.fx.get("stealth"):
+                return False
+        return bool(self.squads)
 
     def aura(self, effect, neutral):
         """「全部隊」效果：不疊加，且攜帶者達到一定比例才有全額，避免只帶幾個人就讓大軍受惠。"""
-        carriers = sorted(((abs(s.fx[effect] - neutral), s.soldiers) for s in self.squads if effect in s.fx),
-                          reverse=True)
+        carriers = [(abs(s.fx[effect] - neutral), s.soldiers) for s in self.squads if effect in s.fx]
+        if not carriers:
+            return float(neutral)
+        carriers.sort(reverse=True)
         total, count, best = max(1, self.soldiers), 0, 0.0
         for gain, soldiers in carriers:
             count += soldiers
@@ -310,7 +327,12 @@ class Faction:
 
     @property
     def soldiers(self):
-        return sum(a.soldiers for a in self.armies)
+        return sum([a.soldiers for a in self.armies])
+
+    @property
+    def value(self):
+        """全軍（含裝備）的原價。"""
+        return sum([a.value for a in self.armies])
 
     def army(self, aid):
         for army in self.armies:

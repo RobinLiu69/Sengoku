@@ -7,13 +7,14 @@ import re
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from sengoku_engine import catalog, docs  # noqa: E402
+from sengoku_engine import catalog, docs, sandbox  # noqa: E402
 from sengoku_engine.battle import Battle  # noqa: E402
 from sengoku_engine.match import Match  # noqa: E402
 from sengoku_engine.model import Army, City, RuleError, check_loadout, muster, unit_price  # noqa: E402
@@ -651,6 +652,78 @@ if __name__ == '__main__':
             self.assertEqual(player.call("engage", {})[0], "hold")
         player.call("engage", {"x": 1})
         self.assertFalse(player.has("engage"))
+
+
+    def test_many_players_answer_in_order_even_if_one_hangs(self):
+        code = self.BASE + "def engage(n):\n    while n['i'] == 2: pass\n    return n['i']\n"
+        players = [self.player(code) for _ in range(6)]
+        for player in players:
+            player.timeout = 0.5
+        jobs = [(p, "engage", lambda i=i: {"i": i}) for i, p in enumerate(players)]
+        answers = sandbox.call_many(jobs, width=2)
+        self.assertEqual([a[0] for a in answers], [0, 1, None, 3, 4, 5])
+        self.assertIn("逾時", answers[2][1])
+
+    ECHO = """
+import copy
+
+NAME = '測試'
+
+def check(value):
+    assert type(value) in (dict, list, str, int, float, bool, type(None)), type(value)
+    for item in (value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()):
+        check(item)
+
+def build(info):
+    check(info)
+    return {'armies': [{'squads': [{'unit': 'ninja', 'weapon': 'shuriken', 'soldiers': 90},
+                                   {'unit': 'engineer', 'weapon': 'yari', 'soldiers': 400}]} for _ in range(2)]}
+
+def command(state):
+    check(state)
+    received = copy.deepcopy(state)
+    for city in state['cities'].values():       # 玩家改動 state 不能影響隔天收到的內容
+        city['owner'] = city['junk'] = 'changed'
+    spots = list(state['cities'])
+    return [{'type': 'move', 'army': a['id'], 'to': spots[state['day'] // 4 % 3 + i]}
+            for i, a in enumerate(state['my_armies'])] + [received]
+"""
+
+    def test_compact_transfer_is_identical_to_plain_state(self):
+        """獨立行程收到的是精簡格式，還原後必須和直接給的完整 state 一模一樣，包括行程重新啟動之後。"""
+        def replies(player):
+            """進行一場比賽，記下 player 每天的回傳（內含它收到的 state）。"""
+            match = Match([player, LocalPlayer(module), LocalPlayer(module)], 4, "chubu", max_days=40)
+            answers, collect = [], sandbox.call_many
+
+            def record(jobs, *args):
+                results = collect(jobs, *args)
+                answers.extend(r for (p, fn, _), r in zip(jobs, results) if p is player and fn == "command")
+                if len(answers) == 20 and isinstance(player, PlayerProcess):
+                    player.close()
+                return results
+            with unittest.mock.patch("sengoku_engine.match.call_many", record):
+                match.play()
+            return answers
+        module = {}
+        exec(self.ECHO, module)
+        remote, local = replies(self.player(self.ECHO)), replies(LocalPlayer(module))
+        self.assertGreater(len(remote), 25)
+        for day, (one, two) in enumerate(zip(remote, local), 1):
+            self.assertIsNone(one[1], day)
+            self.assertEqual(json.dumps(one[0]), json.dumps(two[0]), day)
+        self.assertTrue(any(orders[-1]["enemy_armies"] for orders, _ in remote))
+        self.assertEqual(len(remote), len(local))
+
+
+class PortableSandboxTest(SandboxTest):
+    """在不支援 fork 與 poll 的平台（Windows）使用的替代做法，行為必須相同。"""
+
+    def setUp(self):
+        for patch in (unittest.mock.patch.object(sandbox.Nursery, "supported", False),
+                      unittest.mock.patch.object(sandbox, "Channel", sandbox.ThreadChannel)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
 
 class DocumentTest(unittest.TestCase):

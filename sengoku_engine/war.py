@@ -10,8 +10,8 @@ import re
 from .match import Match, condense
 from .replay import write_index, write_replay
 from .report import write_report
-from .sandbox import LoadError, PlayerProcess
-from .worldmap import CITIES_PER_FACTION, load_map, pick_homes, shortest_paths
+from .sandbox import LoadError, PlayerProcess, load_players
+from .worldmap import CITIES_PER_FACTION, load_map, pick_homes, routes
 
 # 用陪練補滿人數時使用的大名名號
 DAIMYO = ("島津", "大友", "龍造寺", "毛利", "長宗我部", "尼子", "宇喜多", "三好", "本願寺", "淺井", "朝倉", "織田", "德川",
@@ -47,15 +47,23 @@ def capacity(map_id):
 def enlist(paths, bots=(), total=0, seed=0, progress=print):
     """載入所有玩家，人數不足 total 時以陪練補滿。回傳（參賽名單, [（檔案, 無法載入的原因）]）。"""
     entries, failed = [], []
+    bots = bots[:max(0, total)]
+    loaded = {}                 # 同一個陪練檔案只需載入一次
+    for path, player in zip([*paths, *bots], load_players([(path, 0) for path in [*paths, *bots]])):
+        if isinstance(player, PlayerProcess):
+            player.close()
+        loaded[path] = player
 
     def add(path, name=None, author=None):
-        with PlayerProcess(path) as player:
-            tag = base = safe_filename(name or os.path.splitext(os.path.basename(path))[0])
-            count = 2
-            while tag in [e["tag"] for e in entries]:
-                tag, count = f"{base}_{count}", count + 1
-            entries.append({"path": os.path.abspath(path), "tag": tag, "name": name or player.name,
-                            "author": player.author if author is None else author, "bot": name is not None})
+        player = loaded[path]
+        if isinstance(player, Exception):
+            raise player
+        tag = base = safe_filename(name or os.path.splitext(os.path.basename(path))[0])
+        count = 2
+        while tag in [e["tag"] for e in entries]:
+            tag, count = f"{base}_{count}", count + 1
+        entries.append({"path": os.path.abspath(path), "tag": tag, "name": name or player.name,
+                        "author": player.author if author is None else author, "bot": name is not None})
 
     for path in paths:
         try:
@@ -73,11 +81,7 @@ def enlist(paths, bots=(), total=0, seed=0, progress=print):
 
 def seats(count, rounds, turn, seed, map_id):
     """第 turn 場的居城分配。每場重新挑選居城，並讓玩家輪流坐到地圖的不同位置。"""
-    world = load_map(map_id)
-    neighbors = {c: {} for c in world["cities"]}
-    for a, b, length, _ in world["roads"]:
-        neighbors[a][b] = neighbors[b][a] = length
-    homes = pick_homes(world, shortest_paths(neighbors)[0], count, random.Random(seed + turn))
+    homes = pick_homes(load_map(map_id), routes(map_id)[0], count, random.Random(seed + turn))
     chairs = list(range(count))
     random.Random(seed).shuffle(chairs)
     shift = round(turn * count / rounds)
@@ -88,10 +92,11 @@ def play_war(entries, seed=0, map_id="japan", homes=None, max_days=None):
     """進行一場大戰，回傳（回放資料, [每位玩家的 {"issues", "printed"}]）。"""
     players = []
     try:
-        for index, entry in enumerate(entries):
-            player = PlayerProcess(entry["path"], seed * 1000 + index)
+        players = load_players([(entry["path"], seed * 1000 + index) for index, entry in enumerate(entries)])
+        for player, entry in zip(players, entries):
+            if isinstance(player, Exception):
+                raise player
             player.name, player.author = entry["name"], entry["author"]
-            players.append(player)
         match = Match(players, seed, map_id, homes, max_days)
         match.play()
         notes = [{"issues": condense(match.issues[fid]), "printed": "".join(match.players[fid].printed)}
@@ -99,7 +104,8 @@ def play_war(entries, seed=0, map_id="japan", homes=None, max_days=None):
         return match.replay(), notes
     finally:
         for player in players:
-            player.close()
+            if isinstance(player, PlayerProcess):
+                player.close()
 
 
 def war_job(job):

@@ -1,13 +1,18 @@
-"""玩家程式的執行行程（子行程）。由 sandbox.py 啟動，以每行一個 JSON 溝通。
+"""玩家程式的執行行程（子行程）。由 sandbox.py 啟動。
+
+收：4 位元組長度＋marshal（只有主程式會寫入，內容可信）；送：每行一個 JSON（來自玩家，不可信，所以不用 marshal）。
 
 防護分三層：AST 檢查 → 受限的內建函式與模組 → 獨立行程（逾時即終止、記憶體上限）。
 目的是防止作弊與意外，並非能抵擋惡意攻擊者的安全沙箱。
 """
 import ast
 import builtins
+import gc
 import importlib
 import io
 import json
+import marshal
+import operator
 import os
 import random
 import sys
@@ -102,12 +107,52 @@ def make_builtins():
     return safe
 
 
+def expand(world, order):
+    """由各國共用的地圖資料，展開成某國的版本：城池一律依 order（離該國居城由近到遠）排列。"""
+    place = {cid: i for i, cid in enumerate(order)}
+    column = {cid: i for i, cid in enumerate(world["names"])}
+    pick = operator.itemgetter(*[column[cid] for cid in order])
+    cities = {}
+    for cid in order:
+        city = world["cities"][cid]
+        near = city["neighbors"]
+        cities[cid] = dict(city, neighbors={n: near[n] for n in sorted(near, key=place.get)})
+    rows = world["distance"]
+    return {"cities": cities, "distance": {a: dict(zip(order, pick(rows[column[a]]))) for a in order}}
+
+
 def assemble(static, state):
     """把開局時收到的地圖資料併入每次的 state，省去每天重複傳送。"""
     if static and "cities" in state:
         state["cities"] = {cid: {**static["cities"][cid], **now} for cid, now in state["cities"].items()}
         state["distance"] = static["distance"]
     return state
+
+
+class Atlas:
+    """還原主程式的精簡格式：地圖記在這裡，每天只會收到有變動的城池，更新後交給玩家一份完整的複本。"""
+
+    def __init__(self, static):
+        self.static = static
+        blank = dict.fromkeys(("owner", "defense", "recruit_left", "visible"))
+        self.cities = {cid: {**city, **blank} for cid, city in static["cities"].items()}
+
+    def assemble(self, state):
+        changes = state.get("cities")
+        if not isinstance(changes, list):
+            return assemble(self.static, state)
+        for cid, *now in changes:
+            city = self.cities[cid]
+            city["owner"], city["defense"], city["recruit_left"], city["visible"] = now
+        state["cities"] = {cid: city.copy() for cid, city in self.cities.items()}
+        state["distance"] = self.static["distance"]
+        if "my_armies" in state:        # command()：部隊與各國資料是序列化好的位元組，由各國共用
+            load = marshal.loads
+            state["factions"] = load(state["factions"])
+            del state["factions"][state["me"]["id"]]
+            state["my_armies"] = [load(army) for army in state["my_armies"]]
+            state["enemy_armies"] = [{**load(army), "faction": side} for side, army in state["enemy_armies"]]
+        return state
 
 
 def limit_resources():
@@ -129,21 +174,25 @@ def describe_error(filename):
     return f"{kind.__name__}: {str(value)[:300]}{where}"
 
 
-def main():
-    path, seed = sys.argv[1], int(sys.argv[2])
-    channel = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
-    requests = os.fdopen(os.dup(sys.stdin.fileno()), "r", encoding="utf-8")
+def main(path, seed):
+    channel = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
+    requests = os.fdopen(os.dup(sys.stdin.fileno()), "rb", 1 << 16)
     sys.stdin = io.StringIO()
     sys.path[:] = [p for p in sys.path if os.path.abspath(p) != os.path.dirname(os.path.abspath(__file__))]
     spent = 0
 
-    def reply(data):
+    def reply(data, result=None):
+        """result 是已經轉成 JSON 的回傳值，直接接進回覆，不必再轉一次。"""
         nonlocal spent
         printed = sys.stdout.getvalue()
-        data["log"] = printed[:max(0, MAX_LOG - spent)]
-        spent += len(printed)
-        sys.stdout = io.StringIO()
-        channel.write(json.dumps(data) + "\n")
+        if printed:
+            data["log"] = printed[:max(0, MAX_LOG - spent)]
+            spent += len(printed)
+            sys.stdout = io.StringIO()
+        text = json.dumps(data)
+        if result is not None:
+            text = f'{{"result": {result}, {text[1:]}'
+        channel.write(text.encode("ascii") + b"\n")
         channel.flush()
 
     sys.stdout = sys.stderr = io.StringIO()
@@ -167,22 +216,79 @@ def main():
     reply({"ok": True, "hooks": hooks, "name": str(module.__dict__.get("NAME", ""))[:100],
            "author": str(module.__dict__.get("AUTHOR", ""))[:100]})
 
-    static = None
-    for line in requests:
-        request = json.loads(line)
-        if "static" in request:
-            static = request["static"]
+    atlas = None
+    gc.set_threshold(20000, 20, 20)         # state 都是短命的資料，少做幾次全面掃描
+    while True:
+        size = requests.read(4)
+        if len(size) < 4:
+            return
+        request = marshal.loads(requests.read(int.from_bytes(size, "little")))
+        if "fn" not in request:
+            atlas = Atlas(request["static"] if "static" in request
+                          else expand(marshal.loads(request["world"]), request["order"]))
+            gc.collect()
+            gc.freeze()                     # 地圖整場不變，之後的垃圾回收不必再掃描
             continue
         began = time.process_time()
         try:
-            result = module.__dict__[request["fn"]](assemble(static, request["state"]))
-            text = json.dumps(result)
-            if len(text) > MAX_REPLY:
+            state = request["state"]
+            result = json.dumps(module.__dict__[request["fn"]](atlas.assemble(state) if atlas else state))
+            if len(result) > MAX_REPLY:
                 raise ValueError("回傳內容過大")
-            reply({"ok": True, "result": json.loads(text), "cpu": time.process_time() - began})
+            reply({"ok": True, "cpu": time.process_time() - began}, result)
         except BaseException:
             reply({"ok": False, "error": describe_error(filename), "cpu": time.process_time() - began})
 
 
+def nursery():
+    """育成行程：先載入好所有模組，每收到一個請求就分身出一個玩家行程，省去重新啟動 Python 的時間。
+
+    標準輸入是與主程式相連的 socket。收 {"path", "seed"}＋兩個管線，回覆行程編號；收 {"kill": 編號} 則終止該玩家。
+    玩家行程由這裡回收，所以編號不會被系統挪作他用；主程式結束時，殘留的玩家也一併終止。
+    """
+    import signal
+    import socket
+    for name in (*ALLOWED_MODULES, "collections.abc"):
+        importlib.import_module(name)
+    control = socket.socket(fileno=os.dup(0))
+    alive = set()
+    gc.collect()
+    gc.freeze()
+
+    def end(pid):
+        alive.discard(pid)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+
+    while True:
+        data, pipes, _, _ = socket.recv_fds(control, 1 << 16, 2)
+        if not data:
+            for pid in list(alive):
+                end(pid)
+            return
+        request = json.loads(data)
+        if "kill" in request:
+            end(request["kill"])
+            control.sendall(b"ok")
+            continue
+        pid = os.fork()
+        if pid == 0:
+            try:
+                control.close()
+                for target, pipe in enumerate(pipes):
+                    os.dup2(pipe, target)
+                    os.close(pipe)
+                main(request["path"], request["seed"])
+            finally:
+                os._exit(0)
+        for pipe in pipes:
+            os.close(pipe)
+        alive.add(pid)
+        control.sendall(str(pid).encode())
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1] == "--nursery":
+        nursery()
+    else:
+        main(sys.argv[1], int(sys.argv[2]))

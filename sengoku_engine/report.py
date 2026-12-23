@@ -97,10 +97,14 @@ class Report:
         lines, used = [], []
         for sign, word in ((-1, "失守"), (1, "擴張")):
             spans = []
-            for day, s, _, _ in moves:
-                group = [m for m in moves if m[1] == sign and day <= m[0] < day + 20]
-                if s == sign and len(group) >= 3:
-                    spans.append((len(group), -day, group))
+            same = [m for m in moves if m[1] == sign]           # 已依日期排序
+            days, end = [m[0] for m in same], 0
+            for i, day in enumerate(days):
+                while end < len(days) and days[end] < day + 20:
+                    end += 1
+                first = days.index(day)
+                if end - first >= 3:
+                    spans.append((end - first, -day, same[first:end]))
             for size, day, group in sorted(spans, key=lambda x: (-x[0], x[1])):
                 start, end = group[0][0], group[-1][0]
                 if len([u for u in used if u[0] == sign]) >= 2 or any(
