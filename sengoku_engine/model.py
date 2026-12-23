@@ -331,7 +331,12 @@ class Faction:
 
     @property
     def soldiers(self):
-        return sum(a.soldiers for a in self.armies)
+        return sum([a.soldiers for a in self.armies])
+
+    @property
+    def value(self):
+        """全軍（含裝備）的原價。"""
+        return sum([a.value for a in self.armies])
 
     def army(self, aid):
         for army in self.armies:

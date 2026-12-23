@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import marshal
 import os
 import queue
+import select
 import subprocess
 import sys
 import threading
@@ -23,18 +25,86 @@ class LoadError(Exception):
     """玩家檔案無法載入。"""
 
 
+class PollChannel:
+    """直接向作業系統等待子行程的輸出（Linux、macOS）。"""
+
+    def __init__(self, process):
+        self.fd = process.stdout.fileno()
+        self.buffer = b""
+
+    def read(self, timeout):
+        """讀一行回覆；逾時或行程結束時回傳 None。"""
+        deadline = time.monotonic() + timeout
+        while not self.buffer.endswith(b"\n"):
+            if not self.wait([self], deadline - time.monotonic()):
+                return None
+            chunk = os.read(self.fd, 1 << 16)
+            if not chunk:
+                return None
+            self.buffer += chunk
+        line, self.buffer = self.buffer, b""
+        return line
+
+    @staticmethod
+    def wait(channels, timeout):
+        """等到至少一個有輸出，回傳它們；逾時則回傳空的 list。"""
+        poller, table = select.poll(), {}
+        for channel in channels:
+            poller.register(channel.fd, select.POLLIN)
+            table[channel.fd] = channel
+        return [table[fd] for fd, _ in poller.poll(max(0.0, timeout) * 1000)]
+
+
+class ThreadChannel:
+    """用執行緒讀取子行程的輸出（Windows 不能對管線使用 poll）。"""
+
+    def __init__(self, process):
+        self.lines = queue.Queue()
+        threading.Thread(target=self.pump, args=(process, self.lines), daemon=True).start()
+
+    @staticmethod
+    def pump(process, lines):
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    def read(self, timeout):
+        try:
+            return self.lines.get(timeout=max(0.0, timeout))
+        except queue.Empty:
+            return None
+
+    @staticmethod
+    def wait(channels, timeout):
+        """無法同時等待多個佇列：有人已經回覆就先收，否則從最早送出的開始收。"""
+        return [c for c in channels if not c.lines.empty()] or channels[:1]
+
+
+Channel = PollChannel if hasattr(select, "poll") else ThreadChannel
+
+
 class PlayerProcess:
-    def __init__(self, path, seed=0, timeout=CALL_TIMEOUT):
+    packed = True               # 告訴 Match：地圖與城池可以用精簡格式傳送
+
+    def __init__(self, path, seed=0, timeout=CALL_TIMEOUT, wait=True):
+        """wait=False 時只啟動行程就返回，之後要呼叫 join()；用來同時載入許多玩家。"""
         self.path = os.path.abspath(path)
         self.seed = seed
         self.timeout = timeout
         self.crashes = 0
         self.thinking = 0.0
         self.static = None      # 整場不變的地圖資料，重新啟動時要再送一次
+        self.known = None       # 子行程目前記得的城池狀態（Sight）
         self.printed = []       # 玩家程式 print 的內容
         self.process = None
-        hello = self.start()
-        stem = os.path.splitext(os.path.basename(path))[0]
+        self.launch()
+        if wait:
+            self.join()
+
+    def join(self):
+        """等待載入完成並讀取玩家資訊；檔案有問題時丟出 LoadError。"""
+        hello = self.greet()
+        stem = os.path.splitext(os.path.basename(self.path))[0]
         self.name = as_text(hello.get("name"), stem, 16)
         self.author = as_text(hello.get("author"), "", 24)
         self.hooks = set(hello["hooks"])
@@ -42,34 +112,30 @@ class PlayerProcess:
             self.close()
             raise LoadError("必須定義 build(info) 與 command(state) 兩個函式")
 
-    def start(self):
+    def launch(self):
         env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "LD_LIBRARY_PATH")}
         env.update(PYTHONHASHSEED="0", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
         self.process = subprocess.Popen(
             [sys.executable, "-s", WORKER, self.path, str(self.seed)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
-        self.replies = queue.Queue()
-        threading.Thread(target=self.pump, args=(self.process, self.replies), daemon=True).start()
+        self.channel = Channel(self.process)
+        self.known = None
+
+    def greet(self):
         hello = self.receive(LOAD_TIMEOUT)
         if hello is None or not hello.get("ok"):
             self.close()
             raise LoadError(hello["error"] if hello else "載入逾時或行程異常結束")
         return hello
 
-    @staticmethod
-    def pump(process, replies):
-        for line in process.stdout:
-            replies.put(line)
-        replies.put(None)
-
     def receive(self, timeout):
-        try:
-            line = self.replies.get(timeout=timeout)
-        except queue.Empty:
-            return None
+        line = self.channel.read(timeout)
         if line is None:
             return None
-        data = json.loads(line)
+        try:
+            data = json.loads(line.decode("ascii"))
+        except (ValueError, RecursionError) as err:      # 例如巢狀太深的回傳值
+            return {"ok": False, "error": f"{type(err).__name__}: 回傳內容無法解析"}
         if data.get("log"):
             self.printed.append(data["log"])
         return data
@@ -78,24 +144,34 @@ class PlayerProcess:
         return fn in self.hooks and self.crashes < MAX_CRASHES and self.thinking < MAX_THINKING
 
     def write(self, message):
-        self.process.stdin.write((json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
+        data = marshal.dumps(message)
+        self.process.stdin.write(len(data).to_bytes(4, "little") + data)
         self.process.stdin.flush()
 
     def setup(self, static):
-        """送出整場不變的資料；沒有回覆，錯誤會在下一次呼叫時發現。"""
-        self.static = static
+        """送出整場不變的資料；沒有回覆，錯誤會在下一次呼叫時發現。
+
+        static 是 {"cities", "distance"}，或 Match.pack_static() 的精簡格式。
+        """
+        self.static = static if "world" in static else {"static": static}
         try:
-            self.write({"static": static})
+            self.write(self.static)
         except OSError:
             self.close()
 
     def send(self, fn, state):
+        """送出一次呼叫；state["cities"] 若是 Sight，只傳與子行程所知不同的城池。"""
         self.deadline = time.monotonic() + self.timeout
         try:
             if self.process is None:
-                self.start()
+                self.launch()
+                self.greet()
                 if self.static is not None:
-                    self.write({"static": self.static})
+                    self.write(self.static)
+            sight = state.get("cities")
+            if hasattr(sight, "since"):
+                state = dict(state, cities=sight.since(self.known))
+                self.known = sight
             self.write({"fn": fn, "state": state})
         except (OSError, LoadError):
             self.close()
@@ -135,14 +211,52 @@ class PlayerProcess:
 
 
 def call_many(jobs, width=max(1, (os.cpu_count() or 2))):
-    """jobs：[（玩家, 函式名, state）]。獨立行程的玩家分批同時運算，結果依序回傳。"""
-    results = []
-    for start in range(0, len(jobs), width):
-        batch = jobs[start:start + width]
-        for player, fn, state in batch:
-            if hasattr(player, "send"):
-                player.send(fn, state)
-        results += [p.collect() if hasattr(p, "send") else p.call(fn, state) for p, fn, state in batch]
+    """jobs：[（玩家, 函式名, 產生 state 的函式）]，結果依序回傳。
+
+    獨立行程的玩家同時運算，最多 width 位；有人算完就立刻補上下一位，準備 state 時前面的玩家也不必等。
+    """
+    results, running = [None] * len(jobs), {}
+
+    def finish():
+        """收下至少一位已完成、逾時或沒能啟動的玩家。"""
+        ready = [p for p in running if not p.process]
+        if not ready:
+            rest = min([p.deadline for p in running]) - time.monotonic()
+            done = Channel.wait([p.channel for p in running], rest)
+            now = time.monotonic()
+            ready = [p for p in running if p.channel in done or p.deadline <= now]
+        for player in ready:
+            results[running.pop(player)] = player.collect()
+
+    for index, (player, fn, make) in enumerate(jobs):
+        state = make()
+        if not hasattr(player, "send"):
+            results[index] = player.call(fn, state)
+            continue
+        while len(running) >= width:
+            finish()
+        player.send(fn, state)
+        running[player] = index
+    while running:
+        finish()
+    return results
+
+
+def load_players(jobs):
+    """jobs：[（檔案, 亂數種子）]。同時載入，回傳與 jobs 同順序的 PlayerProcess 或 LoadError / OSError。"""
+    players, results = [], []
+    for path, seed in jobs:
+        try:
+            players.append(PlayerProcess(path, seed, wait=False))
+        except OSError as err:
+            players.append(err)
+    for player in players:
+        try:
+            if isinstance(player, PlayerProcess):
+                player.join()
+            results.append(player)
+        except LoadError as err:
+            results.append(err)
     return results
 
 
