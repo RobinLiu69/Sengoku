@@ -5,11 +5,12 @@
 """
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .catalog import (ACTIONS, FORMATIONS, NIGHT, ROUGH, ROWS, RULES, STAMINA, TACTICS, TERRAIN, VS_ARMOR, WEATHER, WET)
-from .model import FULL_STAMINA, RuleError, short
+from .model import FULL_STAMINA, RuleError, kit_for, short
 from .realm import HIRED, PACES, SHIPS
 
 RATES = {}              # {（天候, 地形）: {（攻方條件, 守方條件, 動作, 守方動作…）: per_man 中與個別小隊狀況無關的部分}}，所有會戰共用
@@ -127,6 +128,14 @@ class Fighter:
             if works and not (site.defender == self.side and site.wall):        # 野戰築陣：壕溝與柵欄
                 self.ward *= 1 - RULES["works"]["shield"] * works
                 self.width = [self.width[0], *(w * (1 - RULES["works"]["gap"] * works) for w in self.width[1:])]
+
+        # 反擊突擊時用的裝備：靠馬防柵反擊的弓砲手視為持素槍，與手上的武器和裝填無關
+        self.pike, self.pike_edge = kit, 1.0
+        if kit.braced and not kit.melee:
+            self.pike = kit_for(squad.unit, "yari", squad.armor, squad.gear)
+            self.pike_edge = (1 + bonus.get("polearm", 0)) / (1 + bonus.get(kit.weapon_class, 0))
+            if site.terrain == "sea":
+                self.pike_edge *= self.pike.fx.get("sea", 1) / kit.fx.get("sea", 1)
         self.settle()
 
     def settle(self):
@@ -222,10 +231,14 @@ class Battle:
         """更新每支小隊的戰鬥條件編號；陣形改變時也要重算。"""
         for side in self.sides:
             for f in self.actives[side]:
-                leader = f.army.leader
-                key = (f.kit, f.army.formation, leader and (leader.kind, leader.level), f.hidden, f.charged)
-                f.condition = CONDITIONS.get(key) or CONDITIONS.setdefault(key, len(CONDITIONS) + 1)
+                f.condition = self.condition_of(f)
         self.views = {}             # 本回合已算好的小隊資料與戰力
+
+    @staticmethod
+    def condition_of(f):
+        leader = f.army.leader
+        key = (f.kit, f.army.formation, leader and (leader.kind, leader.level), f.hidden, f.charged)
+        return CONDITIONS.get(key) or CONDITIONS.setdefault(key, len(CONDITIONS) + 1)
 
     def headcount(self):
         return {side: sum([f.squad.soldiers for f in self.actives[side]]) for side in self.sides}
@@ -703,15 +716,26 @@ class Battle:
             loser.leader = None
         self.duels.append([self.round, ours.id, foe.id, *names, "won" if winner is ours else "lost", dead])
 
+    def counter(self, f, foe):
+        """f 反擊突擊者 foe 時，每人的期望殺傷。"""
+        if f.kit.melee:
+            return self.per_man(f, foe, "attack") * TACTICS["counter"]
+        spear = copy.copy(f)
+        spear.kit, spear.force = f.pike, f.force * f.pike_edge
+        spear.condition = self.condition_of(spear)
+        return self.per_man(spear, foe, "attack") * TACTICS["counter"] * TACTICS["counter_ranged"]
+
     def react(self, blows):
         """守方動作對攻方的反制：槍衾反擊突擊、佯退誘敵、火計延燒。會把反擊加進 blows。"""
-        fooled = {}
+        fooled, charging = {}, {}
+        for _, tgt, do, men, _ in blows:
+            if do == "charge":
+                charging[tgt] = charging.get(tgt, 0) + men
         for att, tgt, do, men, _ in list(blows):
             size = tgt.squad.soldiers
             if do == "charge" and tgt.do == "guard" and tgt.kit.braced:
-                guards = min(size, men)
-                rate = self.per_man(tgt, att, "attack") * TACTICS["counter"] * (1 if tgt.kit.melee else 0.5)
-                blows.append((tgt, att, "counter", guards, guards * rate))
+                guards = min(size, charging[tgt]) * men / charging[tgt]     # 每人每回合只反擊一次，依人數分給各隊突擊者
+                blows.append((tgt, att, "counter", guards, guards * self.counter(tgt, att)))
                 att.stumbled = True
             elif tgt.do == "feint" and att.kit.melee and do in ("attack", "charge", "flank"):
                 fooled[att] = fooled.get(att, 0) + men
@@ -729,7 +753,7 @@ class Battle:
         losses, shocks = {}, {}
         morale_rate, shock_size, uniform = TACTICS["morale_rate"], TACTICS["shock_size"], self.rng.uniform
         for att, tgt, do, men, value in blows:
-            size, fx = tgt.squad.soldiers, att.kit.fx
+            size, fx = tgt.squad.soldiers, (att.pike if do == "counter" else att.kit).fx
             value = min(value * uniform(0.9, 1.1), size)
             att.kills += value
             losses[tgt] = losses.get(tgt, 0) + value

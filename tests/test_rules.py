@@ -1445,6 +1445,37 @@ class BattleTest(unittest.TestCase):
         self.fight([RIDER], [SPEAR], watch, lambda s: {"all": "guard"})
         self.assertEqual(seen[:3], [False, True, False])                    # 撞上槍陣後混亂一回合
 
+    def counters(self, chargers, guard, seed=0):
+        """第 1 回合 chargers 全部突擊堅守的 guard，回傳各筆反擊的（人數, 期望殺傷, 士氣打擊用的裝備效果）。"""
+        _, _, battle, _ = self.fight(chargers, [guard], lambda s: {"all": "charge"}, lambda s: {"all": "guard"}, seed=seed)
+        riders, wall = battle.fighters["F1"], battle.fighters["F2"][0]
+        for f in battle.everyone:           # 把會戰還原到剛接敵的樣子，直接檢查反擊
+            f.squad.soldiers, f.status, f.do, f.disordered, f.exposed = f.start, "active", "charge", False, 1.0
+            f.stamina = 100.0
+            f.settle()
+        wall.do = "guard"
+        battle.refresh()
+        blows = [(f, wall, "charge", f.start, 0.0) for f in riders]
+        battle.react(blows)
+        return [(men, value, wall.pike.fx) for att, _, do, men, value in blows if do == "counter" and att is wall]
+
+    def test_barricaded_gunners_counter_with_spears(self):
+        def rate(unit, weapon, gear="bohosaku"):
+            (men, value, fx), = self.counters([RIDER], {"unit": unit, "weapon": weapon, "gear": gear, "soldiers": 100})
+            self.assertFalse(fx.get("shock"), weapon)                       # 沒有鐵砲、大砲的額外士氣打擊
+            return value / men
+        spears = rate("ashigaru", "yari", "none")
+        for unit, weapon in (("ishibiya", "ozutsu"), ("ishibiya", "kunikuzushi"), ("gunner", "tanegashima"), ("archer", "yumi")):
+            self.assertLess(rate(unit, weapon), spears, weapon)
+        self.assertAlmostEqual(rate("ishibiya", "ozutsu"), rate("ishibiya", "kunikuzushi"))         # 與手上的砲無關
+
+    def test_each_guard_counters_once_however_many_squads_charge(self):
+        wall = dict(SPEAR, soldiers=100)
+        whole, split = (self.counters([dict(RIDER, soldiers=300 // k, armor=a) for a in ("domaru", "none", "haraate")[:k]], wall) for k in (1, 3))
+        self.assertEqual((len(whole), len(split)), (1, 3))
+        for rows in (whole, split):
+            self.assertAlmostEqual(sum(men for men, _, _ in rows), 100)
+
     def test_infantry_cannot_strike_in_first_round(self):
         report, _, _, _ = self.fight([SPEAR], [SPEAR], lambda s: {"all": "attack"}, lambda s: {"all": "attack"})
         self.assertEqual(report["series"]["F1"][:2], [100, 100])

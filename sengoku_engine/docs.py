@@ -264,7 +264,7 @@ def actions_table():
             f"該回合受到傷害 ×{t['charge_taken']}"),
         row("guard", "堅守", EMPTY, f"受近戰傷害 ×{t['guard_melee_taken']}、受遠程傷害 ×{t['guard_ranged_taken']}，士氣 +{t['guard_morale']}；"
             f"仍會攻擊但傷害 ×{t['guard']}。持長柄或馬防柵者被突擊時，抵銷對方的突擊加成、立刻反擊（普通攻擊的 {t['counter']} 倍），"
-            "並使對方下回合混亂"),
+            f"並使對方下回合混亂。每人每回合只反擊一次；持弓、鐵砲、投擲、砲者反擊時視為持素槍，傷害再 ×{t['counter_ranged']}"),
         row("flank", "迂迴", "騎馬兵種、忍者", f"無視前後排，可打任何目標；傷害 ×{t['flank']}，額外打擊士氣 {t['flank_shock']}。"
             f"敵方前面有人堅守時，打後排的傷害再 ×{t['flank_blocked']}"),
         row("volley", "齊射", "遠程武器", f"傷害 ×{t['volley']}，額外打擊士氣 {t['volley_shock']}；下一回合要重新裝填"),

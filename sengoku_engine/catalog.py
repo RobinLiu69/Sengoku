@@ -414,6 +414,7 @@ TACTICS = {
     "guard_ranged_taken": 0.75,     # 堅守時受遠程傷害
     "guard_morale": 2,              # 堅守每回合恢復士氣
     "counter": 0.8,                 # 長柄堅守反擊突擊者的傷害（相對普通攻擊）
+    "counter_ranged": 0.5,          # 靠馬防柵反擊的弓、鐵砲、投擲、砲手，反擊再乘上此值（視為持素槍）
     "volley": 1.6,                  # 齊射造成傷害（下一回合要重新裝填）
     "volley_shock": 3,              # 齊射命中的額外士氣打擊
     "skirmish": 0.75,               # 游擊造成傷害
