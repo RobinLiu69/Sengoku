@@ -146,11 +146,11 @@ class Fighter:
 
 class Battle:
     def __init__(self, site, armies, hostile, rng, ask, note, bonuses=None, surprised=(), permits=None, trap=None,
-                 works=None):
+                 works=None, blind=()):
         """armies: {國家 id: [Army]}；hostile: {國家 id: 敵對國家 id 的集合}；bonuses: {國家 id: 國家加成}
         trap：{國家 id: 追擊損失倍率}，退路被切斷時大於 1
         works：{部隊 id: 築陣完成的比例}
-        surprised：被奇襲的國家；permits（國家, 陣形）檢查能否使用該陣形，不行時丟出 RuleError
+        surprised：被奇襲的國家；blind：看不清對方、自己卻被看清的國家；permits（國家, 陣形）檢查能否使用該陣形，不行時丟出 RuleError
         ask（{國家: state}） 取得各國命令，state 在查詢時才計算；note（國家, text） 回報錯誤。
         """
         self.site = site
@@ -175,11 +175,13 @@ class Battle:
                          if self.power[side] < TACTICS["cornered"] * sum(self.power[foe] for foe in self.sides if foe in hostile[side])}
         self.surprised = {side for side in surprised
                           if not all(a.leader and a.leader.data.get("cunning") for a in armies[side])}
+        self.blind = set(blind)
         for f in self.everyone:
+            f.exposed = self.fog(f, 1)
             if f.army.pace == "forced":
                 f.stamina = float(PACES["forced"]["stamina"])
             if f.side in self.surprised:
-                f.exposed = TACTICS["surprise_taken"]
+                f.exposed *= TACTICS["surprise_taken"]
                 if not f.squad.flag("fearless"):
                     f.squad.morale = max(1.0, f.squad.morale - TACTICS["surprise_morale"])
             f.settle()
@@ -187,6 +189,10 @@ class Battle:
         self.refresh()
         self.series, self.guard = [self.headcount()], [self.guarding()]
         self.duels, self.dueled = [], set()     # 一騎討的紀錄；本場已經單挑（或叫陣）過的部隊
+
+    def fog(self, f, turn):
+        """敵情不明的一方，最初幾回合受到較多傷害。"""
+        return TACTICS["blind_taken"] if f.side in self.blind and turn <= TACTICS["blind_rounds"] else 1.0
 
     @staticmethod
     def deploy(armies):
@@ -427,7 +433,7 @@ class Battle:
             "terrain": site.terrain, "weather": site.weather, "temperature": site.temperature,
             "defending": site.defender == side, "wall": round(site.wall, 3), "night": site.night,
             "my_leaders": chiefs[side], "enemy_leaders": [x for foe in rivals for x in chiefs[foe]],
-            "surprised": side in self.surprised,
+            "surprised": side in self.surprised, "blind": side in self.blind,
             "fire_chance": round(self.fire, 2),
             "retreat_loss": round(sum([f.squad.soldiers * self.pursued(f, press, ground, "withdrawn") for f in mine])
                                   / max(1, sum([f.squad.soldiers for f in mine])), 3),
@@ -804,7 +810,7 @@ class Battle:
             f.trace += CODES[f.do]
             f.charged = f.charged or f.do == "charge"
             f.cooldown = max(0, f.cooldown - 1)
-            f.disordered, f.stumbled, f.exposed = f.stumbled, False, 1.0
+            f.disordered, f.stumbled, f.exposed = f.stumbled, False, self.fog(f, self.round + 1)
         for f in plans:
             if f.do == "rally" and f.squad.soldiers > 0:
                 mates = [x for x in self.actives[f.side] if x.army is f.army and x.squad.morale > 0]

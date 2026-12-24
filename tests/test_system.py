@@ -13,7 +13,7 @@ import unittest.mock
 import zipfile
 import zlib
 
-from helpers import BOTS, BOW, EXAMPLE, ROOT, SPEAR, give, place, ready
+from helpers import BOTS, BOW, EXAMPLE, ROOT, SPEAR, agent, give, place, ready
 
 from sengoku import sparring
 from sengoku_engine import catalog, docs, lockdown, realm, sandbox, worldmap
@@ -653,6 +653,8 @@ class DocumentTest(unittest.TestCase):
                 match.cities["gifu"].buildings.append(order["building"])
             if order["type"] == "break":
                 one.pacts["F2"] = two.pacts["F1"] = {"kind": "truce", "until": 50}
+            if order["type"] == "feed":
+                two.spies[order["city"]] = agent("stay", lie=1.8, by="F1")
             if order["type"] == "plot":
                 give(match, "F2", order["city"])
                 place(match, one.armies[1], order["city"])

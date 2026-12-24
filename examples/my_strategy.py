@@ -70,9 +70,9 @@ def scouting(state, border, gold):
     me, cities, orders = state["me"], state["cities"], []
     seats = [nation["home"] for nation in state["factions"].values() if nation["alive"] and nation["home"]]     # 沒探到居城在哪裡是 None
     seats = [c for c in seats if cities[c]["owner"] not in ("me", "neutral")]
-    stale = [c for c in border if cities[c]["garrison"] is None]        # None 是不知道有沒有守軍
+    stale = [c for c in border if cities[c]["garrison"] is None and c not in seats]        # None 是不知道有沒有守軍
     near = state["distance"][me["home"]].get
-    plans = [(c, "stay", 100) for c in sorted(seats, key=near)[:1]] + [(c, "scout", 40) for c in sorted(stale, key=near)[:1]]
+    plans = [(c, "stay", 80) for c in sorted(seats, key=near)[:1]] + [(c, "scout", 40) for c in sorted(stale, key=near)[:1]]
     for city, act, cost in plans:
         if city not in me["spies"] and len(me["spies"]) + len(orders) < me["max_spies"] and gold > 800:
             orders.append({"type": "spy", "city": city, "act": act})

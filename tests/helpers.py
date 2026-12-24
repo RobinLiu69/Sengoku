@@ -57,6 +57,11 @@ def on_road(match, army, start, end, done=0.0):
     match.locate()
 
 
+def agent(act="stay", lie=None, since=0, by="F2"):
+    """已經在城內的細作；lie：已被 by 收買，送回的數字是實際的幾倍。"""
+    return {"act": act, "arrive": 0, "inside": True, "since": since, "lie": lie, "by": by if lie else None, "heard": {}}
+
+
 def give(match, fid, *cities):
     for cid in cities:
         match.cities[cid].owner = fid

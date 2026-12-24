@@ -107,6 +107,7 @@ class Domestic:
         chance -= 0.2 if any(a.stealth for a in self.armies_in(city.id, victim.id)) else 0
         chance += 0.15 if any(a.stealth for a in self.armies_in(city.id, faction.id)) else 0
         chance += self.insider(faction.id, city.id, "plot")
+        chance -= 0 if self.informed(faction, city) else REALM["intel"]["unknown"]["plot"]
         done = self.rng.random() < min(0.95, max(0.05, chance))
         if done:
             faction.stats["plots"] += 1

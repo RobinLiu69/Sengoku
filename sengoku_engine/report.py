@@ -163,7 +163,7 @@ class Report:
              f"{len(self.factions[self.rival]['techs'])} / {top['built']}"],
             ["一揆／調略得手／奇襲", f"{s['revolts']} / {s['plots']} / {s['ambushes']}",
              f"{top['revolts']} / {top['plots']} / {top['ambushes']}"],
-            ["派出細作／捕獲敵諜／截獲使番／誤信偽報", f"{s['spies']} / {s['caught']} / {s['intercepts']} / {s['fooled']}",
+            ["派出細作／捕獲敵諜／探得軍令／誤信假消息", f"{s['spies']} / {s['caught']} / {s['intercepts']} / {s['fooled']}",
              f"{top['spies']} / {top['caught']} / {top['intercepts']} / {top['fooled']}"],
             ["勸降／夜襲得手／一騎討", f"{s['persuaded']} / {s['nights']} / {s['duels']}",
              f"{top['persuaded']} / {top['nights']} / {top['duels']}"]])
@@ -185,6 +185,7 @@ class Report:
             land = f"{WEATHER[b['weather']]['name']}／{TERRAIN[b['terrain']]['name']}"
             role = "守城" if b["owner"] == self.fid else {"city": "攻城", "sea": "海戰"}.get(b["kind"], "野戰")
             trick = "，遭夜襲" if b["night"] and self.fid in b["surprised"] else "，夜襲" if b["night"] else "，遭奇襲" if self.fid in b["surprised"] else "，奇襲" if b["surprised"] else ""
+            trick += "，敵情不明" if self.fid in b["blind"] else ""
             rows.append([b["day"], f"{b['place']}（{role}，{land}{trick}）", "、".join(map(self.name, foes)),
                          f"{mine['power']}：{power}", RESULT[mine["result"]], f"{mine['before']}→{mine['after']}" + (f"（追擊 -{mine['hunted']}）" if mine["hunted"] else ""),
                          composition(mine["roster"]), composition([r for f in foes for r in b["sides"][f]["roster"]])])

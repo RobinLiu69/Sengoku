@@ -14,7 +14,7 @@ class Orders:
     """Match 的一部分：指令的入口是 apply_orders()，每種指令對應一個 order_ 開頭的方法。"""
 
     KINDS = ("move", "pace", "siege", "formation", "row", "guise", "recruit", "reinforce", "raise", "equip", "transfer", "merge",
-             "appoint", "build", "demolish", "ship", "research", "tax", "trade", "plot", "spy", "home", "pact", "break", "envoy")
+             "appoint", "build", "demolish", "ship", "research", "tax", "trade", "plot", "spy", "feed", "decoy", "home", "pact", "break", "envoy")
 
     def apply_orders(self, faction, orders):
         if orders is None:
@@ -34,6 +34,8 @@ class Orders:
                     raise RuleError(f"指令類型 {short(kind)} 不存在，可用：{', '.join(self.KINDS)}")
                 if kind not in DISPATCHED or not self.dispatch(faction, order):
                     getattr(self, "order_" + kind)(faction, order)
+                if kind == "move":
+                    self.overheard(faction, order)
             except RuleError as err:
                 if known and self.outdated(faction, order):
                     about = next((order[k] for k in ("army", "squad", "city") if isinstance(order.get(k), str)), None)

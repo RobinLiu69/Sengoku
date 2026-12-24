@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 
 from .model import RuleError, lookup
-from .realm import GUISES, REALM
+from .realm import GUISES, MISSIONS, REALM
 from .sight import relation
 
 # 要靠使番送到部隊手上的軍令；對城池與國政的指令當天就生效
 DISPATCHED = ("move", "pace", "siege", "formation", "row", "guise", "transfer", "merge", "recruit", "reinforce", "equip", "appoint")
-SPY_ACTS = {"scout": "探查", "stay": "潛伏", "recall": "召回"}
+SPY_ACTS = {**MISSIONS, "recall": {"name": "召回"}}
+TALES = {"large": 1, "small": 0}            # 要讓反間誇大還是縮小：REALM["intel"]["spy"]["lie"] 的第幾項
 
 
 class Intel:
@@ -102,7 +103,7 @@ class Intel:
                 self.event("undelivered", f"第 {letter['sent']} 天發給 {letter['army']} 的軍令（{order['type']}）送達時已無法執行：{err}",
                            [faction.id], faction=faction.id, order=order["type"], target=letter["army"], private=True)
 
-    def intercepted(self, faction, aid, place, target):
+    def intercepted(self, faction, aid, place, target, fake=False):
         """使番途經敵國的城時可能被截獲：對方得知這支部隊的去向，軍令則改派人重送而多花一天。"""
         rule, here = REALM["intel"], faction.home
         step, captors = self.paths["any"][1], []
@@ -110,17 +111,56 @@ class Intel:
             here = step[here][place]
             owner = self.cities[here].owner
             if owner and owner != faction.id and not self.friendly(owner, faction.id):
-                captors.append(owner)
+                captors.append((owner, here))
         if not captors or not isinstance(target, str) or target not in self.cities:
             return False
         army = next((a for a in faction.armies if a.id == aid), None)
         if not army or self.rng.random() >= min(rule["intercept_max"], rule["intercept"] * len(captors)):
             return False
-        captor = self.rng.choice(captors)
-        self.factions[captor].stats["intercepts"] += 1
+        captor, spot = self.rng.choice(captors)
+        self.factions[captor].stats["fooled" if fake else "intercepts"] += 1
         self.event("intercept", f"{self.name(captor)}截獲{faction.name}的使番：「{army.name}」（{army.soldiers} 人）奉命前往{self.cities[target].name}",
-                   [captor], faction=faction.id, by=captor, army=aid, to=target, soldiers=army.soldiers, private=True)
+                   [captor], city=spot, faction=faction.id, by=captor, army=aid, to=target, soldiers=army.soldiers, source="courier", private=True, fake=fake)
         return True
+
+    def overheard(self, faction, order, fake=False):
+        """探聽中的他國細作，可能探得剛下達的移動軍令：居城的聽得到全國的，其他城的只聽得到城內部隊的。被收買的細作送回假的去向。
+
+        fake：這是假軍令，聽到的人分不出來。
+        """
+        aid, target = order.get("army"), order.get("to")
+        army = next((a for a in faction.armies if a.id == aid), None)
+        if not army or army.city == target:
+            return
+        for other in self.alive():
+            place = next((c for c in (faction.home, army.city) if c and other is not faction and other.spies.get(c, {}).get("inside")
+                          and other.spies[c]["act"] == "listen" and other.spies[c]["heard"].get(aid) != target), None)
+            if not place:
+                continue
+            spy = other.spies[place]
+            spy["heard"][aid] = target                      # 同一道軍令只有一次機會
+            if self.rng.random() >= abs(self.insider(other.id, place, "leak")):
+                continue
+            goal, men = target, army.soldiers
+            if spy["lie"]:
+                goal = spy.get("decoy") or self.rng.choice([c for c in self.cities if self.cities[c].owner == other.id] or [target])
+                men = max(1, round(men * spy["lie"]))
+            other.stats["fooled" if fake or spy["lie"] else "intercepts"] += 1
+            self.event("intercept", f"{other.name}的細作在{self.cities[place].name}探得軍令：{faction.name}的「{army.name}」（{men} 人）將前往{self.cities[goal].name}",
+                       [other.id], city=place, faction=faction.id, by=other.id, army=aid, to=goal, soldiers=men, source="spy", private=True,
+                       fake=bool(fake or spy["lie"]))
+
+    def order_decoy(self, faction, order):
+        """假軍令：部隊不會真的動，但探聽的細作與截獲使番的敵國會信以為真。"""
+        army = faction.army(order.get("army"))
+        target = lookup(self.cities, order.get("to"), "目的地 to")
+        if faction.gold < REALM["intel"]["decoy"]:
+            raise RuleError("資金不足以散布假軍令")
+        self.pay(faction, REALM["intel"]["decoy"])
+        spots = (army.road["from"], army.road["to"]) if army.road else (army.city,)
+        if min(self.rides(faction)[0][c] for c in spots):
+            self.intercepted(faction, army.id, spots[-1], target, fake=True)
+        self.overheard(faction, order, fake=True)
 
     def outdated(self, faction, order):
         """指令所指的部隊或城還有消息沒傳到居城；根據舊消息下令而失敗，不算玩家寫錯。"""
@@ -226,10 +266,11 @@ class Intel:
     # ---------------------------------------------------------------- 細作
     @staticmethod
     def spy_limit(faction):
-        return REALM["intel"]["spy"]["limit"] + faction.bonus.get("spies", 0)
+        rule = REALM["intel"]["spy"]
+        return rule["limit"] + faction.count.get("me", 0) // rule["per"] + faction.bonus.get("spies", 0)
 
     def order_spy(self, faction, order):
-        """派細作去一座城：scout 探查一次就回來，stay 潛伏到被發現為止，recall 召回。"""
+        """派細作去一座城執行 MISSIONS 的任務，或命令已在城內的細作改做別的任務；recall 召回。"""
         rule, act = REALM["intel"]["spy"], lookup(SPY_ACTS, order.get("act", "scout"), "細作 act")
         city = self.cities[lookup(self.cities, order.get("city"), "城池 city")]
         spy = faction.spies.get(city.id)
@@ -237,56 +278,107 @@ class Intel:
             if not spy:
                 raise RuleError(f"{city.name}沒有我方細作")
             del faction.spies[city.id]
+            if spy["lie"]:
+                self.event("spy", f"{faction.name}召回{city.name}的細作，查明他早已被{self.name(spy['by'])}收買", [faction.id],
+                           faction=faction.id, by=spy["by"], city=city.id, turned=True, private=True)
             return
-        if spy:
+        if spy and (spy["act"] == act or not spy["inside"] or act == "scout"):
             raise RuleError(f"已有細作在{city.name}或正在途中")
-        if city.owner == faction.id:
-            raise RuleError("不必對自己的城派細作")
-        if len(faction.spies) >= self.spy_limit(faction):
+        if (city.owner == faction.id) != (act == "guard"):
+            raise RuleError("自己的城只能派目付 guard" if act != "guard" else "目付只能派在自己的城")
+        if not spy and len(faction.spies) >= self.spy_limit(faction):
             raise RuleError(f"細作人數已達上限 {self.spy_limit(faction)}")
         if faction.gold < rule[act]:
             raise RuleError("資金不足以派出細作")
         self.pay(faction, rule[act])
+        if spy:                                         # 改做別的任務：要重新經營
+            spy.update(act=act, since=self.day, heard={})
+            return
         faction.stats["spies"] += 1
         start = min(self.distance[c.id][city.id] for c in self.cities.values() if c.owner == faction.id)
-        faction.spies[city.id] = {"act": act, "arrive": self.day + 1 + int(start / rule["speed"]), "inside": False, "lie": None}
+        faction.spies[city.id] = {"act": act, "arrive": self.day + 1 + int(start / rule["speed"]), "inside": False, "since": None, "lie": None, "by": None, "heard": {}}
 
     def vigilance(self, faction, city):
-        """城內的警戒：奉行所、忍者與忍術。"""
+        """城內的警戒：奉行所、忍者、忍術與目付。"""
         rule, owner = REALM["intel"]["spy"], self.factions.get(city.owner)
         if not owner:
             return 0.0
         ninja = any(a.stealth for a in self.armies_in(city.id, owner.id))
-        return city.fx.get("guard", 0) + rule["ninja"] * ninja + owner.bonus.get("watch", 0)
+        return city.fx.get("guard", 0) + rule["ninja"] * ninja + owner.bonus.get("watch", 0) + self.insider(owner.id, city.id, "watch")
 
     def spies_at_work(self):
-        """細作抵達與潛伏：可能被捕；有些被捕的人會被收買，繼續送回假消息。"""
+        """細作抵達、執行任務：可能被捕；有些被捕的人會被收買，繼續送回假消息。"""
         rule = REALM["intel"]["spy"]
         for faction in self.alive():
             for cid, spy in list(faction.spies.items()):
                 city = self.cities[cid]
-                if spy["inside"] and spy["act"] == "scout" or city.owner == faction.id:
-                    del faction.spies[cid]              # 探查完畢，或城已歸我方
+                if spy["inside"] and spy["act"] == "scout" or (city.owner == faction.id) != (spy["act"] == "guard"):
+                    del faction.spies[cid]              # 探查完畢，或城已易主
                     continue
+                if spy["lie"] and spy["by"] != city.owner:              # 收買他的人已經丟了這座城
+                    spy.update(lie=None, by=None, decoy=None)
                 if spy["arrive"] > self.day or spy["lie"]:
+                    continue
+                if spy["act"] == "guard":
+                    spy.update(inside=True, since=spy["since"] or self.day)
                     continue
                 guard = self.vigilance(faction, city)
                 if spy["inside"]:
-                    risk = rule["risk"] + rule["alert"] * guard
+                    risk = (rule["risk"] + rule["alert"] * guard) * MISSIONS[spy["act"]]["risk"]
                 else:
                     risk = 1 - min(0.95, max(0.1, rule["chance"] + faction.bonus.get("plot", 0) - guard)) if city.owner else 0.0
+                    spy["since"] = self.day
                 spy["inside"] = True
                 if city.owner and self.rng.random() < risk:
                     self.catch(faction, city, spy)
+                elif city.owner and spy["act"] in ("sabotage", "sow"):
+                    self.corrupt(faction, city, spy["act"])
+
+    def corrupt(self, faction, city, act):
+        """破壞與離間：每天一點一點地損害這座城，偶爾會被城主察覺有異。"""
+        def much(kind):
+            return self.insider(faction.id, city.id, kind)
+        if act == "sabotage":
+            city.stores = max(0.0, city.stores - much("stores"))
+            city.defense = max(1.0, city.defense - city.max_defense * much("defense"))
+            if city.project and self.rng.random() < much("delay"):
+                city.project[1] += 1
+        else:
+            city.loyalty = max(0.0, city.loyalty - much("loyalty"))
+            for army in self.armies_in(city.id, city.owner):
+                for squad in army.squads:
+                    if not squad.flag("fearless"):
+                        squad.morale = max(1.0, squad.morale - much("morale"))
+        if self.rng.random() < REALM["intel"]["spy"]["trace"]:
+            self.event("trace", f"{city.name}有人暗中" + ("破壞，糧倉與城牆受損" if act == "sabotage" else "散布流言，人心浮動"), [city.owner],
+                       faction=city.owner, city=city.id, act=act, private=True)
+
+    def turned(self, faction):
+        """我方收買、正在替我方送假消息的他國細作。"""
+        return [{"city": c, "faction": other.id, "act": spy["act"], "as": "large" if spy["lie"] > 1 else "small", "to": spy.get("decoy")}
+                for other in self.alive() for c, spy in other.spies.items() if spy["lie"] and self.cities[c].owner == faction.id]
+
+    def order_feed(self, faction, order):
+        """指示收買來的細作要送回什麼假消息：誇大還是縮小，以及我方部隊的假去向。"""
+        city = self.cities[lookup(self.cities, order.get("city"), "城池 city")]
+        owner = self.factions.get(order.get("from")) if isinstance(order.get("from"), str) else None
+        spy = owner and owner.spies.get(city.id)
+        if city.owner != faction.id or not spy or not spy["lie"]:
+            raise RuleError(f"{city.name}沒有收買到這一國的細作")
+        if order.get("as") is not None:
+            spy["lie"] = REALM["intel"]["spy"]["lie"][TALES[lookup(TALES, order["as"], "假消息 as")]]
+        if order.get("to") is not None:
+            spy["decoy"] = lookup(self.cities, order["to"], "假的去向 to")
 
     def catch(self, faction, city, spy):
         rule, owner = REALM["intel"]["spy"], self.factions[city.owner]
         owner.stats["caught"] += 1
         turned = self.rng.random() < rule["turn"] + owner.bonus.get("watch", 0)
         if turned:                                      # 反間：對方以為細作安然無恙
-            spy["lie"] = rule["lie"][self.rng.random() < 0.5]
+            spy.update(lie=rule["lie"][self.rng.random() < 0.5], by=owner.id)
         else:
             del faction.spies[city.id]
         who = [owner.id] if turned else [owner.id, faction.id]
+        self.confessions.setdefault(owner.id, []).append((faction.id, city.id))
         self.event("spy", f"{owner.name}在{city.name}捕獲{faction.name}的細作" + ("，並收買為反間" if turned else ""), who,
                    faction=faction.id, by=owner.id, city=city.id, turned=turned, private=True)

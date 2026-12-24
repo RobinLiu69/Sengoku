@@ -44,7 +44,7 @@ RULES = {
     "trapped": 1.6,            # 前一天就被包圍的城，守軍敗走時追擊損失的倍率
     "works": {"daily": 0.34, "shield": 0.2, "gap": 0.3},   # 築陣：每天完成的比例；完成時少受的傷害、圍攻效率的折減
     "night": {"base": 0.45, "stealth": 0.2, "fog": 0.1, "cunning": 0.25, "watch": 0.2, "works": 0.15, "min": 0.1, "max": 0.9,
-              "wall": 0.6, "pursuit": 0.5},     # 夜襲成功率的各項加減；成功時城牆只剩幾成效果；夜間追擊的倍率
+              "blind": 0.15, "wall": 0.6, "pursuit": 0.5},     # 夜襲成功率的各項加減（blind：敵情不明）；成功時城牆只剩幾成效果；夜間追擊的倍率
     "duel": {"accept": 0.25, "luck": 6, "death": 0.4, "refuse": 4, "lose": 14, "win": 8, "exp": 10},   # 一騎討
     "snow": {"fall": {"snow": 1.5, "blizzard": 3.0}, "max": 10, "slow": 0.08},     # 積雪深度：每天增加、上限、每層拖慢行軍的程度
     "swell": {"rise": {"rain": 1.5, "storm": 4.0}, "max": 6, "fall": 1.0, "slow": 0.12},   # 河川增水：同上，只影響渡河道
@@ -443,6 +443,8 @@ TACTICS = {
     "formation_edge": 1.1,          # 陣形相剋的傷害
     "surprise_taken": 1.25,         # 被奇襲的一方第 1 回合受到傷害
     "surprise_morale": 10,          # 被奇襲的一方開戰時損失士氣
+    "blind_taken": 1.5,             # 敵情不明、對方卻看得清我方時，最初幾回合受到傷害
+    "blind_rounds": 3,
     "shock_size": 0.5,              # 額外士氣打擊達到全額所需的攻擊方人數（相對目標人數）
     "rout_shock": 25,               # 我軍全數潰逃時對應的士氣損失，依潰逃人數比例計
     "tired": 0.7,                   # 體力歸零時造成傷害的倍率（體力 100 時為 1，按比例）

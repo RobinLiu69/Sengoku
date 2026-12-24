@@ -68,7 +68,7 @@ CITY_FIELDS = ("defense", "max_defense", "loyalty", "income", "farm", "recruit",
 ARMY_FIELDS = ("name", "formation", "pace", "siege_mode", "leader", "max_food", "goal", "ships", "hired", "siege", "speed", "record",
                "works")
 SKIPPED = ("caught",)                   # 避戰失敗之後就是會戰，不必重複記
-SECRET = ("envoy", "spy", "intercept", "exposed")       # 只有當事國知道的事件；暗中失敗或匿名的調略另外判斷
+SECRET = ("envoy", "spy", "intercept", "exposed", "trace")       # 只有當事國知道的事件；暗中失敗或匿名的調略另外判斷
 VERBS = ("攻打", "包圍", "圍攻", "水攻")    # 攻城每日的代碼：a + 3 ×（方式）+（0 沒人抵抗、1 抵抗、2 死守）
 
 
@@ -120,7 +120,7 @@ class Packer:
                 "place": b["place"], "kind": b["kind"], "terrain": b["terrain"], "weather": b["weather"], "temp": b["temperature"],
                 "owner": self.who[b["owner"]], "wall": b["wall"], "defense": b["defense"], "text": b["text"], "rounds": b["rounds"],
                 "night": b["night"], "duels": [[turn, self.army.get(a, -1), self.army.get(o, -1), *rest] for turn, a, o, *rest in b["duels"]],
-                "surprised": [self.who[f] for f in b["surprised"]], "hostile": [[self.who[x], self.who[y]] for x, y in b["hostile"]],
+                "surprised": [self.who[f] for f in b["surprised"]], "blind": [self.who[f] for f in b["blind"]], "hostile": [[self.who[x], self.who[y]] for x, y in b["hostile"]],
                 "armies": [[self.army.get(a[0], -1), *a[1:], b["formations"][a[0]]] for a in b["armies"]], "sides": sides}
 
     def secrecy(self, e):
@@ -213,7 +213,7 @@ class Packer:
                         continue
                 events.append([day, e["type"], e["text"], self.city[e["city"]], [self.who[f] for f in e["who"]],
                                self.who[e["by"]] if e["by"] in self.who else -1, [self.city[c] for c in e["road"]] if e["road"] else 0,
-                               self.secrecy(e)])
+                               self.secrecy(e), *([1] if e["fake"] else [])])
             battles += [self.battle(day, b) for b in frame["battles"]]
         colors, eyes = paint(self.factions, self.cities), self.insight()
         regions = list(frames[0]["weather"])

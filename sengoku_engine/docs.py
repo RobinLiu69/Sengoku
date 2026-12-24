@@ -12,7 +12,7 @@ from .catalog import (ARMORS, FORMATIONS, GEARS, KINDS, NIGHT, RULES, STAMINA, S
 from .intel import DISPATCHED
 from .match import Match
 from .orders import MAX_ORDERS
-from .realm import (BRANCHES, BUILDING_EFFECTS, BUILDINGS, CASTLES, CLIMATES, DOCTRINES, GUISES, HARVESTS, HIRED, LEADERS, PACES, PACTS,
+from .realm import (BRANCHES, BUILDING_EFFECTS, BUILDINGS, CASTLES, CLIMATES, DOCTRINES, GUISES, HARVESTS, HIRED, LEADERS, MISSIONS, PACES, PACTS,
                     PLOTS, REALM, ROUTES, SEASONS, SHIPS, SIEGES, TECHS, TRAITS)
 from .sandbox import CALL_TIMEOUT, MAX_THINKING, PlayerProcess
 from .sight import HIDING
@@ -251,7 +251,7 @@ def diplomacy_text():
         f"範圍 {r['pact_days'][0]}~{r['pact_days'][1]} 天。每國最多 {r['max_pacts']['truce']} 個停戰、{r['max_pacts']['alliance']} 個同盟。",
         f"- **毀約**：片面毀約後盟約還會維持 {r['break_notice']} 天，而且自己所有城池民忠 -{r['break_loyalty']}、威信 {r['prestige']['break']}。",
         f"- **天下公敵**：擁有全國 {r['hegemon']:.0%} 以上城池的國家不能有任何盟約；只剩兩國時所有盟約失效。",
-        f"- **調略**：每天最多 {r['plots']} 次，目標城要在視野內，當天立即判定。目標城內有敵方忍者部隊時成功率 -20%，有我方忍者部隊時 +15%，有我方細作接應時 +{r['intel']['spy']['inside']['plot']:.0%}，"
+        f"- **調略**：每天最多 {r['plots']} 次，目標城要在視野內，當天立即判定。目標城內有敵方忍者部隊時成功率 -20%，有我方忍者部隊時 +15%，有我方細作接應時 +{r['intel']['spy']['plot']:.0%}，"
         "再加上威信、技術、家風與外交僧的加成，扣掉奉行所的防備。得手時對方不知道是誰做的，見[虛實與偽報](#虛實與偽報)。`persuade` 勸降另有條件，見[威信與勸降](#威信與勸降)。",
     ])
 
@@ -306,6 +306,7 @@ def formula_text():
 - **體力**：每支小隊從 100 開始，依動作消耗，裝備越重消耗越多。體力越低傷害越低，歸零時剩 {t['tired']:.0%}。預備隊每回合恢復 {t['reserve_rest']}。
 - **混亂**：造成傷害 ×{t['disorder_dealt']}、受到傷害 ×{t['disorder_taken']}，持續一回合。
 - **奇襲**：埋伏的一方主動攻擊時，被奇襲者開戰先失去 {t['surprise_morale']} 士氣，第 1 回合受到傷害 ×{t['surprise_taken']}。
+- **敵情不明**：對方看得清我方、我方卻看不清對方時（見[遇敵](#視野與詳細程度)），前 {t['blind_rounds']} 回合受到傷害 ×{t['blind_taken']}。
 - **士氣**：損失 = {t['morale_rate']} × 該回合傷亡 ÷ 會戰開始時人數，再加上突擊、迂迴、鐵砲等額外打擊（攻擊者達到目標人數的 {t['shock_size']} 倍才有全額）。
 - **潰逃**：士氣歸零即潰逃，退出該場會戰，並打擊友軍士氣：損失 {t['rout_shock']} × 潰逃人數 ÷ 我軍開戰人數。
 - **戰後**：戰場上的傷亡有一部分會歸隊——勝方 {r['wounded_return']['win']:.0%}、未分勝負 {r['wounded_return']['draw']:.0%}、敗方只有 {r['wounded_return']['lose']:.0%}（來不及帶走傷兵）；金創醫術、名醫等再加成。
@@ -396,15 +397,15 @@ def night_text():
     return f"""`engage()` 回傳 `"night"` 就是夜襲：和 `attack` 一樣開戰，但有成敗之分。
 
 ```text
-成功率 = {n['base']} + 全隊隱密 {n['stealth']} + 霧天 {n['fog']} + 夜討名手 0.15 + 忍術、諜報的加成 + 城內有我方細作 {REALM['intel']['spy']['inside']['night']}
-         − 對方有智將 {n['cunning']} − 對方已築陣 {n['works']} − 守方城內有櫓或奉行所 {n['watch']}      （限制在 {n['min']}~{n['max']}）
+成功率 = {n['base']} + 全隊隱密 {n['stealth']} + 霧天 {n['fog']} + 夜討名手 0.15 + 忍術、諜報的加成 + 城內有我方細作策反 {MISSIONS['gate']['effects']['night']}
+         − 對方有智將 {n['cunning']} − 對方已築陣 {n['works']} − 守方城內有櫓或奉行所 {n['watch']} − 敵情不明 {n['blind']}      （限制在 {n['min']}~{n['max']}）
 ```
 
 - **得手**：對方遭到奇襲（開戰先失去士氣、第 1 回合受傷加重）；攻城時城牆的保護只剩 {n['wall']:.0%}。
 - **被識破**：反過來是自己中伏，遭到奇襲。
 - 不論成敗都是夜戰：{say.mods_text(NIGHT)}，追擊損失 ×{n['pursuit']}。海上沒有夜襲。
 
-`state["night_chance"]` 是對每個國家的成功率。"""
+`state["night_chance"]` 是對每個國家的成功率，看不出來的事（例如遠望時對方有沒有智將）不會算進去。"""
 
 
 def duel_text():
@@ -440,7 +441,16 @@ def sight_text():
 
 城池也分成兩半：**城外**看得到的（歸屬、城防、水攻堤防）只要在視野內就會更新；**城內**的情況（徵兵、民忠、收入、農產、存糧、建築）要有細作或全隊忍者的部隊在城內才會更新，我方與盟友的城則一直都知道。
 沒有新消息時，`cities` 停在**上次所知**的樣子：`seen` 是城外情況的日期，`probed` 是城內情況的日期。你不知道的城可能早就換了主人。
-**開局只知道自己的城**：地圖上的資料（位置、地形、城格、特產、港口、道路）人人都有，但別的城是誰的、城防多少、城內如何，都要看到或探到才知道；在那之前這些欄位（從 `owner` 到 `project`）與 `seen`、`probed` 都是 `None`，計算前要先判斷。"""
+**開局只知道自己的城**：地圖上的資料（位置、地形、城格、特產、港口、道路）人人都有，但別的城是誰的、城防多少、城內如何，都要看到或探到才知道；在那之前這些欄位（從 `owner` 到 `project`）與 `seen`、`probed` 都是 `None`，計算前要先判斷。
+
+**遇敵**：兩軍碰頭時，前線大將在 `engage()` 看到的敵軍也有 `detail`，`powers`、`enemy_power` 與 `night_chance` 都以他看到的為準：
+
+- **內情（3）**：我軍斥候沒有被驅離，或城內有我方細作接應。斥候人數不到對方斥候的 {i['screen']:.0%} 就會被驅離，等於沒有斥候。
+- **偵知（2）**：在我方或盟國的城，或我軍當天沒有移動。
+- **遠望（1）**：其餘情況，也就是行軍途中突然撞上。人數與戰力只是估計，虛實也會影響。這時如果對方看得清我方，開戰後就是[敵情不明](#傷害與士氣)的一方。
+- **識破埋伏**：看得到內情的一方，有 {i['spot']:.0%} 機率發現埋伏的敵軍，不會遭到奇襲；全隊都是忍者的部隊除外。
+
+**探明**：{i['fresh']} 天內知道過城內情況（`day - probed` 不超過 {i['fresh']}）的城才算探明。沒有探明的他國城池，我方攻城力 -{i['unknown']['siege']:.0%}、調略成功率 -{i['unknown']['plot']:.0%}；中立城不受影響。"""
 
 
 def courier_text():
@@ -449,36 +459,42 @@ def courier_text():
 
 - **報告**：`cities`、`my_armies`、`enemy_armies` 與 `events` 都是使番送來的，內容是出發那天早上的樣子，日期寫在 `seen`（事件是 `day`）。遠方的部隊可能已經走到別處，甚至已經覆沒。
 - **軍令**：{'、'.join(f'`{k}`' for k in DISPATCHED)} 這些對部隊下的指令，等使番到了才執行，路上的寫在 `me["couriers"]`。之後下的同類軍令如果先到，舊的就作廢。送達時情勢已變而無法執行，會收到 `undelivered` 事件，不算錯誤。
-- **當天就生效的**：對城池與國政的指令（組建新軍、建築、造船、研究、稅率、買賣、外交、調略、細作），由各地奉行照預定的方針處理。`engage()` 與 `battle()` 是前線大將當場的判斷，看到的是眼前的敵軍，不受影響。
+- **當天就生效的**：對城池與國政的指令（組建新軍、建築、造船、研究、稅率、買賣、外交、調略、細作），由各地奉行照預定的方針處理。`engage()` 與 `battle()` 是前線大將當場的判斷，不必等使番。
 - **加快**：研究傳馬制 +{TECHS['denma']['effects']['courier']:.0%}；有{beacon}的我方城池早 1 天。
 - **音訊斷絕**：我方的城被切斷補給後，除非城內有全隊忍者的部隊，否則往來都要 {i['max_delay']} 天，這些城列在 `me["silent"]`。居城被包圍時，所有訊息再晚 {i['siege']} 天。
-- **截獲**：移動的軍令每經過一座敵國的城，有 {i['intercept']:.0%} 機率被截獲（最多 {i['intercept_max']:.0%}）。對方會收到 `intercept` 事件，得知是哪支部隊、多少人、要去哪裡；你不會知道，只會發現軍令晚了一天。
+- **截獲**：移動的軍令每經過一座敵國的城，有 {i['intercept']:.0%} 機率被截獲（最多 {i['intercept_max']:.0%}）。對方會收到 `intercept` 事件（`source` 是 `courier`），得知是哪支部隊、多少人、要去哪裡；你不會知道，只會發現軍令晚了一天。
 - **外交**：提議與遣使也要等使者走完兩國居城之間的路。
 
 **居城可以遷移**：`{{"type": "home", "city": "kiyosu"}}`，{i['move']['cost']} 金，要是民忠 {i['move']['loyalty']} 以上的我方城池，{i['move']['days']} 天內只能遷一次，走到新居城（至少一天）之後才生效。居城失守時會自動退往最近的我方城池，並損失威信。"""
 
 
 def spy_text():
-    s = REALM["intel"]["spy"]
-    return f"""`{{"type": "spy", "city": "kofu", "act": "scout"}}` 派細作去任何一座不屬於自己的城。同時最多 {s['limit']} 人（忍術 +{TECHS['ninjutsu']['effects']['spies']}、家風「諜報」 +{DOCTRINES['shadow']['effects']['spies']}），從最近的我方城池出發，一天走 {s['speed']} 路程，抵達後的報告再由使番送回。
+    s, watch = REALM["intel"]["spy"], MISSIONS["guard"]["effects"]["watch"]
+    words = {"siege": "攻城力 +{:.0%}", "night": "夜襲守軍的成功率 +{:.0%}", "gate": "攻城會戰時城牆的保護 -{:.0%}", "calm": "攻下後民忠多 {:g}",
+             "leak": "每道軍令探得的機率 {:.0%}", "stores": "存糧每天 -{:g} 天", "defense": "城防每天 -{:.0%}", "delay": "工程每天有 {:.0%} 機率延誤一天",
+             "loyalty": "民忠每天 -{:g}", "morale": "守軍士氣每天 -{:g}", "watch": "警戒 +{:g}"}
+    rows = table(["`act`", "名稱", "費用", "風險", "作用", "效果"], [
+        [f"`{k}`", m["name"], m["cost"], f"×{m['risk']:g}" if m["risk"] else "—", m["desc"],
+         "、".join(words[e].format(v) for e, v in m["effects"].items()) or "—"] for k, m in MISSIONS.items()])
+    return f"""`{{"type": "spy", "city": "kofu", "act": "gate"}}` 派細作去一座城執行任務。同時最多 {s['limit']} 人（每有 {s['per']} 座城 +1、忍術 +{TECHS['ninjutsu']['effects']['spies']}、家風「諜報」 +{DOCTRINES['shadow']['effects']['spies']}），從最近的我方城池出發，一天走 {s['speed']} 路程。除了目付，都只能派去不屬於自己的城。
 
-| `act` | 費用 | 效果 |
-|---|---|---|
-| `scout` 探查 | {s['scout']} | 抵達當天看清城內與城裡的所有部隊（`detail` 3），然後回來 |
-| `stay` 潛伏 | {s['stay']} | 抵達後每天都看得一清二楚，直到被發現或召回 |
-| `recall` 召回 | — | 召回潛伏或途中的細作，空出名額 |
+{rows}
 
-- **探得國情**：在他國的**居城**，還能知道該國的金、米、總兵力與技術（`factions` 裡的 `gold`、`rice`、`soldiers`、`techs`，日期是 `spied`）。
-- **內應**：細作在城內時可以裡應外合：我方對這座城的調略成功率 +{s['inside']['plot']:.0%}、夜襲守軍的成功率 +{s['inside']['night']:.0%}、攻城力 +{s['inside']['siege']:.0%}。細作若已被收買，這些加成全部**反過來變成扣減**。
-- **被捕**：潛入他國城池的成功率 = {s['chance']} + 調略加成 − 警戒；潛伏中每天有 {s['risk']:.1%} + 警戒 × {s['alert']} 的機率被發現。警戒 = 奉行所 {BUILDINGS['office']['effects']['guard']} + 城內有該國忍者部隊 {s['ninja']} + 忍術、諜報各 {TECHS['ninjutsu']['effects']['watch']}。去中立城不會失手。
-- **反間**：被捕的細作有 {s['turn']:.0%}（再加忍術、諜報的加成）機率被收買，你**不會收到任何通知**，只會繼續收到假報告：部隊人數、存糧與民忠都變成實際的 {s['lie'][0]:g} 倍或 {s['lie'][1]:g} 倍。"""
+- **看得一清二楚**：除了目付，細作在城內時每天都看得到城內情況與城裡的所有部隊（`detail` 3），報告由使番送回。在他國的**居城**，還能知道該國的金、米、總兵力與技術（`factions` 裡的 `gold`、`rice`、`soldiers`、`techs`，日期是 `spied`）。
+- **經營**：任務效果隨日子增強，滿 {s['roots']} 天時加倍（從 `since` 算起）。對這座城的調略成功率另外 +{s['plot']:.0%}，同樣會加倍。
+- **換任務**：對已經在城內的細作再下一次 `spy`，付新任務的費用就能改做別的，但要重新經營。
+- **召回**：`"act": "recall"` 召回細作，空出名額。
+- **被捕**：潛入他國城池的成功率 = {s['chance']} + 調略加成 − 警戒；在城內每天有（{s['risk']:.1%} + 警戒 × {s['alert']}）× 任務風險的機率被發現。警戒 = 奉行所 {BUILDINGS['office']['effects']['guard']} + 城內有該國忍者部隊 {s['ninja']} + 忍術、諜報各 {TECHS['ninjutsu']['effects']['watch']} + 目付 {watch}（經營後加倍）。去中立城不會失手。捕獲細作的一方會問出派遣國的國情，寫進 `factions`。
+- **痕跡**：破壞與離間每天有 {s['trace']:.0%} 機率讓城主察覺有人搞鬼（`trace` 事件），但不知道是誰。
+- **反間**：被捕的細作有 {s['turn']:.0%}（再加忍術、諜報的加成）機率被收買。派出者**不會收到任何通知**，只會繼續收到假報告：部隊人數、存糧與民忠都變成實際的 {s['lie'][0]:g} 倍或 {s['lie'][1]:g} 倍，探得的軍令去向是假的，遇敵時前線大將看到的敵軍也是假的，任務效果全部**反過來變成扣減**（破壞與離間則是不動手）。把他召回來時才會查明；收買他的一方丟了那座城，他就恢復原樣。
+- **操控反間**：你收買來的細作列在 `me["turned"]`。`{{"type": "feed", "city": "gifu", "from": "F2", "as": "small", "to": "kofu"}}` 決定他送回什麼：`as` 是把人數誇大（`large`）還是縮小（`small`），`to` 是我方部隊的假去向；省略的維持原樣（一開始都是隨機的）。"""
 
 
 def deceit_text():
     i, forge = REALM["intel"], PLOTS["forge"]
     rows = table(["`as`", "名稱", "作法", "遠望的人數", "行軍速度"], [
         [f"`{k}`", g["name"], g["desc"], f"×{g['seems']:g}", f"×{g['speed']:g}"] for k, g in GUISES.items()])
-    return f"""**虛實**：`{{"type": "guise", "army": "F1-1", "as": "large"}}` 改變敵人從遠處估計你的人數，會記住。對方派斥候、細作，或在同一座城碰面時就看得出來。
+    return f"""**虛實**：`{{"type": "guise", "army": "F1-1", "as": "large"}}` 改變敵人從遠處估計你的人數，會記住。對方[看得清楚](#視野與詳細程度)（`detail` 2 以上）時就看得出來。
 
 {rows}
 
@@ -489,6 +505,8 @@ def deceit_text():
 ```
 
 `men` 是虛報的人數（{i['forge']['men'][0]}~{i['forge']['men'][1]}），`as` 嫁禍給另一國，省略則是自己。對方在那附近有斥候或細作時會立刻識破，並知道是誰造的謠（`exposed` 事件）。
+
+**假軍令**：`{{"type": "decoy", "army": "F1-1", "to": "kofu"}}`，{i['decoy']} 金。部隊不會動，但這道軍令和真的一樣可能被截獲或被細作探得，對方分不出真假。
 
 **匿名**：其他調略得手時，受害者只知道出了事（事件的 `faction` 是 `None`）；失手才會被查出是誰做的。"""
 

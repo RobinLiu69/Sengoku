@@ -398,8 +398,12 @@ class Army:
     @property
     def scouts(self):
         """有足夠的早馬或忍者外出偵察時為 1。"""
-        men = sum([s.soldiers for s in self.squads if "army_scout" in s.fx])
-        return int(men >= REALM["intel"]["scouts"])
+        return int(self.lookouts >= REALM["intel"]["scouts"])
+
+    @property
+    def lookouts(self):
+        """擔任斥候的人數。"""
+        return sum([s.soldiers for s in self.squads if "army_scout" in s.fx])
 
     def aura(self, effect, neutral):
         """「全部隊」效果：不疊加，且攜帶者達到一定比例才有全額，避免只帶幾個人就讓大軍受惠。"""

@@ -34,7 +34,7 @@ def condense(issues):
 
 
 MAX_ISSUES = 5000               # 每國最多記錄幾筆執行問題
-SECRETS = ("envoy", "spy", "intercept", "exposed", "plot")       # 只有當事國知道、但回放會公開的事件
+SECRETS = ("envoy", "spy", "intercept", "exposed", "trace", "plot")       # 只有當事國知道、但回放會公開的事件
 
 
 class Match(Vision, Intel, Orders, Campaign, Domestic):
@@ -87,6 +87,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         self.issues = {fid: [] for fid in self.factions}      # 給主辦者與玩家看的完整問題清單
         self.day_events, self.day_battles = [], []
         self.frames = []
+        self.confessions = {}           # 今天捕獲的細作招出的國情，見 sight.Page
         self.insight = []               # 各國每天早上所知的情況，見 sight.chronicle()
         self.drawn = {}                 # 紀錄用：每支部隊、每座城上次寫進回放的內容
         self.history = {fid: [] for fid in self.factions}     # 每日國力，欄位見 HISTORY
@@ -336,7 +337,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
                 (fid, "realm"), [f.tax, dict(f.ships), {o: [p["kind"], p["until"]] for o, p in f.pacts.items()}, f.queue[:3]]))},
             "events": [{"type": e["type"], "text": e["text"], "city": e.get("city"), "road": e.get("road"),
                         "who": [f for f in self.factions if f in e["involved"]], "by": e.get("faction"),
-                        "from": e.get("from"), "tech": e.get("tech"), "act": e.get("act")}
+                        "from": e.get("from"), "tech": e.get("tech"), "act": e.get("act"), "fake": e.get("fake", False)}
                        for e in self.day_events if not e.get("private") or e["type"] in SECRETS],
             "battles": self.day_battles,
         })

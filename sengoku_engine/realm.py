@@ -43,16 +43,18 @@ REALM = {
     "intel": {
         "courier": 25,                                        # 使番一天跑的路程：每滿一天的路程，報告與軍令就晚一天
         "max_delay": 6, "siege": 2,                           # 最多晚幾天（被包圍的城也是）；居城被包圍時全部再晚幾天
-        "blur": 0.25, "typical": 1.7,                         # 遠望人數的誤差；估計戰力時每名士兵的戰力
-        "scouts": 30,                                         # 部隊裡有這麼多早馬或忍者，才算有斥候
+        "blur": 0.35, "typical": 1.7,                         # 遠望人數的誤差；估計戰力時每名士兵的戰力
+        "scouts": 30, "screen": 0.5, "spot": 0.5,             # 部隊裡有這麼多早馬或忍者，才算有斥候；遇敵時少於對方斥候的這個比例就被驅離；識破埋伏的機率
+        "fresh": 30, "unknown": {"siege": 0.5, "plot": 0.2},          # 城內情況幾天內探過才算探明；沒有探明的他國城池，攻城力與調略成功率的扣減
         "intercept": 0.08, "intercept_max": 0.4,              # 軍令途經每座敵城被截獲的機率、上限
         "move": {"cost": 500, "days": 20, "loyalty": 50},     # 遷移居城：費用、間隔天數、民忠要求
-        "spy": {"scout": 40, "stay": 100, "limit": 3, "speed": 12,      # 細作：探查與潛伏的費用、人數上限、一天的路程
+        "spy": {"limit": 4, "per": 6, "speed": 12,            # 細作：人數上限（每有幾座城再多 1 人）、一天的路程；各種任務的費用見 MISSIONS
                 "chance": 0.85, "ninja": 0.25,                # 抵達時的成功率；城內有對方忍者時的扣減
-                "risk": 0.015, "alert": 0.15,                 # 潛伏中每天被發現的機率、對方每點警戒增加的機率
+                "risk": 0.015, "alert": 0.15,                 # 在城內每天被發現的機率、對方每點警戒增加的機率；再乘上任務的風險
                 "turn": 0.25, "lie": [0.5, 1.8],              # 被捕後遭收買的機率；假情報把數字縮小或誇大的倍率
-                "inside": {"plot": 0.2, "night": 0.15, "siege": 0.2}},     # 城內有細作接應時，調略、夜襲成功率與攻城力的加成；遭收買則相反
+                "plot": 0.2, "roots": 30, "trace": 0.15},      # 城內有細作時調略成功率的加成；經營滿這麼多天，任務效果加倍；破壞與離間每天留下痕跡的機率
         "forge": {"men": [200, 4000], "days": 6, "most": 12}, # 偽報：可以虛報的人數、持續天數、一國同時最多信幾支
+        "decoy": 50,                                          # 發一道假軍令的費用
     },
 }
 
@@ -300,6 +302,20 @@ PACTS = {
     "truce":    {"name": "停戰", "desc": "雙方不能互相攻擊，也不能攻對方的城"},
     "alliance": {"name": "同盟", "desc": "停戰，再加上共享視野、可在對方城池補給與休息"},
 }
+# 細作的任務。risk：每天被發現機率的倍率。effects 的數字在經營滿 REALM["intel"]["spy"]["roots"] 天時加倍：
+# siege 攻城力、night 夜襲成功率、gate 攻城會戰時城牆保護的減少、calm 攻下後多出的民忠、leak 探得軍令的機率、
+# stores 每天毀掉幾天的存糧、defense 每天毀掉城防上限的比例、delay 每天讓工程延誤一天的機率、loyalty 每天降低的民忠、morale 每天降低的守軍士氣、watch 警戒
+MISSIONS = {
+    "scout":    {"name": "探查", "cost": 40, "risk": 0, "effects": {}, "desc": "抵達當天看清城內與城裡的所有部隊，然後回來"},
+    "stay":     {"name": "潛伏", "cost": 80, "risk": 1, "effects": {}, "desc": "只看不動手"},
+    "gate":     {"name": "策反", "cost": 120, "risk": 1.5, "effects": {"siege": 0.2, "night": 0.15, "gate": 0.35, "calm": 20}, "desc": "收買守將與豪族，等我軍攻城時打開城門"},
+    "listen":   {"name": "探聽", "cost": 100, "risk": 1.5, "effects": {"leak": 0.5}, "desc": "打聽部隊的移動軍令：在他國居城可以聽到全國的，在其他城只聽得到城內部隊的"},
+    "sabotage": {"name": "破壞", "cost": 120, "risk": 3, "effects": {"stores": 2, "defense": 0.05, "delay": 0.3}, "desc": "燒糧倉、毀城牆、拖延工程"},
+    "sow":      {"name": "離間", "cost": 120, "risk": 2.5, "effects": {"loyalty": 1.5, "morale": 3}, "desc": "散布流言，讓百姓與守軍離心"},
+    "guard":    {"name": "目付", "cost": 60, "risk": 0, "effects": {"watch": 0.15}, "desc": "派在自己的城裡，抓出敵國細作"},
+}
+REALM["intel"]["spy"].update({act: mission["cost"] for act, mission in MISSIONS.items()})
+
 PLOTS = {
     "incite":   {"name": "煽動", "cost": 200, "chance": 0.55, "desc": "目標城民忠 -18", "loyalty": 18},
     "arson":    {"name": "燒糧", "cost": 250, "chance": 0.5, "desc": "目標國損失 15% 存米（最多 1500），目標城存糧減半", "rice": 0.15, "limit": 1500},

@@ -58,6 +58,7 @@ class Page:
         self.places = {}        # {國家: {部隊 id: （地點, 地點）}}
         self.outlook = {}       # {國家: （{城: 詳細程度}, 路上看得清楚的城, {城: 假情報的倍率}）}
         self.courts = {}        # {國家: 國情}
+        self.confess = {}       # {國家: [（派出細作的國家, 捕獲的城）]}，被捕的細作招出的國情
         self.blobs = {}         # 序列化好的部隊資料，由看得到的國家共用
 
     def blob(self, aid, detail):
@@ -117,7 +118,7 @@ class Vision:
     def own_outlook(self, faction, owned=None):
         """只靠自己的城池、部隊與細作得到的視野：（{城: 詳細程度}, 路上看得清楚的城）。"""
         spots = self.posts(faction, owned)
-        spies = frozenset(c for c, spy in faction.spies.items() if spy["inside"])
+        spies = frozenset(c for c, spy in faction.spies.items() if spy["inside"] and spy["act"] != "guard")
         before = self.sighted.get(faction.id)
         if before and before[0] == (spots, spies):      # 日終與隔天早上看到的通常一樣
             return before[1]
@@ -178,6 +179,7 @@ class Vision:
     def write_page(self, alive, owned):
         """記下今天早晨的實況。"""
         page = Page(self.day)
+        page.confess, self.confessions = self.confessions, {}
         page.rows = {c.id: c.live() for c in self.cities.values()}
         for faction in alive:
             fid = faction.id
@@ -199,6 +201,7 @@ class Vision:
             page.courts[fid] = {"gold": faction.gold, "rice": round(faction.rice), "soldiers": faction.soldiers,
                                 "techs": list(faction.techs), "home": faction.home}
         if self.diary and self.diary[0].day == self.day:
+            page.confess = {**self.diary[0].confess, **page.confess}
             self.diary[0] = page
         else:
             self.diary.appendleft(page)
@@ -248,6 +251,9 @@ class Vision:
             ring = rings[late]
             if not ring or fid not in page.outlook:
                 continue
+            for sender, c in page.confess.get(fid, ()):
+                if c in ring and sender in page.courts:
+                    faction.dossiers[sender].update(page.courts[sender], spied=page.day)
             levels, patrol, lies = page.outlook[fid]
             spots = levels.keys() & ring
             best = {}
@@ -323,9 +329,12 @@ class Vision:
 
     def foe_view(self, fid, page, side, aid, detail, lie):
         """某支他國部隊在 fid 眼中的樣子（不含 faction 與 seen）。"""
-        view = page.views[aid]
+        return self.appearance(fid, page.views[aid], page.day, detail, lie)
+
+    def appearance(self, fid, view, day, detail, lie=None):
+        """某天的一支他國部隊，以某種詳細程度看起來的樣子。"""
         if detail == FAR:
-            men, power = self.estimate(fid, view, page.day)
+            men, power = self.estimate(fid, view, day)
             return {**glimpse(view, FAR), "soldiers": men, "power": power}
         if not lie:
             return glimpse(view, detail)
@@ -376,8 +385,8 @@ class Vision:
             "offers": {f.id: {k: f.offers[fid][k] for k in ("kind", "days", "until")} for f in self.factions.values()
                        if f.alive and fid in f.offers and f.offers[fid]["arrive"] <= self.day},
             "couriers": [{"arrive": c["arrive"], "sent": c["sent"], "order": c["order"]} for c in faction.couriers],
-            "spies": {c: {"act": s["act"], "arrive": s["arrive"], "inside": s["inside"]} for c, s in faction.spies.items()},
-            "max_spies": self.spy_limit(faction), "silent": sorted(self.silent(faction)),
+            "spies": {c: {"act": s["act"], "arrive": s["arrive"], "inside": s["inside"], "since": s["since"]} for c, s in faction.spies.items()},
+            "max_spies": self.spy_limit(faction), "turned": self.turned(faction), "silent": sorted(self.silent(faction)),
         }
 
     def calendar(self):
@@ -397,7 +406,7 @@ class Vision:
         tables = {name: getattr(source, name.upper()) for source, names in (
             (catalog, ("units", "weapons", "armors", "gears", "formations", "weather", "terrain", "night", "tactics", "vs_armor", "stamina")),
             (realm, ("seasons", "climates", "routes", "castles", "traits", "buildings", "techs", "doctrines", "leaders", "ships",
-                     "paces", "guises", "sieges", "pacts", "plots"))) for name in names}
+                     "paces", "guises", "sieges", "pacts", "missions", "plots"))) for name in names}
         return {
             "me": self.me(faction, income[fid], farm[fid]),
             "factions": {f: {**public[f], **known[f]} for f in known},
@@ -480,7 +489,7 @@ class Vision:
             spots = [item["city"]] if item.get("city") else item.get("road") or ()
             if not (mine or item["type"] in ("eliminated", "end", "pact") or (not item.get("private") and any([c in levels for c in spots]))):
                 continue
-            view = {k: v for k, v in item.items() if k not in ("involved", "private", "veil")}
+            view = {k: v for k, v in item.items() if k not in ("involved", "private", "veil", "fake")}
             view["mine"], view["day"] = mine, self.day
             if "veil" in item and item["faction"] != faction.id:        # 不知道是誰做的
                 view.update(text=item["veil"], faction=None)
