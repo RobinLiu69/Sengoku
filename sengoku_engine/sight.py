@@ -387,6 +387,7 @@ class Vision:
             me = self.factions[fid]
             foes, mine, ghosts, known = self.read_reports(me), self.own_reports(me), self.ghosts(me), self.dossiers(me)
             pages, today = self.diary, self.day
+            self.chronicle(me, foes, mine)
             if self.packed(fid):
                 nation = shared
                 mine = [(pages[late].blob(aid, DEEP), today - late) for aid, late in mine]
@@ -403,6 +404,32 @@ class Vision:
                     "cities": self.sight(me), "my_armies": mine, "enemy_armies": foes,
                     "events": me.events, "errors": errors[fid]}
         return Lazy([f.id for f in alive], make)
+
+    def chronicle(self, faction, foes, mine):
+        """記下某國今天早上所知的情況，供回放切換視角；早晨的報告就是前一天日終的樣子，所以寫進前一格。只記變動。
+
+        foes：[（國家, 部隊 id, 詳細程度, 幾天前, 假情報倍率）]；mine：[（部隊 id, 幾天前）]。
+        """
+        fid, today, note = faction.id, self.day, {}
+        cities = [(row[OWNER], row[DELAY] if row[VISIBLE] else -1, row[PROBED]) for row in faction.book.values()]
+        before = self.drawn.get((fid, "cities")) or [None] * len(cities)
+        # 每天都更新的城內情況只記「是否更新」，不記日期
+        cities = [(owner, late, late >= 0 and probed == today - late) for owner, late, probed in cities]
+        self.drawn[fid, "cities"] = cities
+        note["cities"] = [(i, *now) for i, (now, old) in enumerate(zip(cities, before)) if now != old]
+        seen = {}
+        for _, aid, level, late, lie in foes:
+            view = self.diary[late].views[aid]
+            seen[aid] = level, late, self.estimate(fid, view, today - late)[0] if level == FAR else round(view["soldiers"] * lie) if lie else 0
+        seen.update({aid: (4, late, 0) for aid, late in mine if late})
+        old = self.drawn.get((fid, "armies"), {})
+        self.drawn[fid, "armies"] = seen
+        note["armies"] = [(aid, *now) for aid, now in seen.items() if old.get(aid) != now] + [(aid, 0, 0, 0) for aid in old if aid not in seen]
+        note["ghosts"] = self.news((fid, "ghosts"), [[g["name"], g["as"], g["by"], g["men"], g["road"]["from"], g["road"]["to"],
+                                                      round(g["road"]["done"] / g["road"]["length"], 2)] for g in faction.ghosts])
+        note["court"] = self.news((fid, "court"), [faction.home, [[c, s["act"], s["inside"], bool(s["lie"])] for c, s in faction.spies.items()],
+                                                   len(faction.couriers), sorted(self.silent(faction))])
+        self.insight.append((len(self.frames) - 1, fid, note))
 
     def events_for(self, faction, levels):
         """把當日事件轉成玩家視角：[（幾天後送達, 事件）]。

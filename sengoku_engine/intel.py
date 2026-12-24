@@ -126,10 +126,10 @@ class Intel:
         """指令所指的部隊或城還有消息沒傳到居城；根據舊消息下令而失敗，不算玩家寫錯。"""
         if order["type"] in DISPATCHED:
             try:
-                aid = self.addressee(faction, order)[0]
+                units = self.addressee(faction, order)[0], order.get("to")      # merge、transfer 的另一支部隊也算
             except RuleError:
                 return False
-            return bool(self.diary) and any(late for known, late in self.own_reports(faction) if known == aid)
+            return bool(self.diary) and any(late for known, late in self.own_reports(faction) if known in units)
         cid = order.get("city")
         if not faction.book or not isinstance(cid, str) or cid not in self.cities:
             return False

@@ -22,7 +22,7 @@ DEFAULT = {
     "PATROL": False,        # 沒有目標時是否出海封鎖敵港
     "STAND": False,         # 敗退時是否留下死守的殿軍
     "BLUFF": False,         # 寡兵守城時是否虛張聲勢
-    "SNEAK": False,         # 進攻時是否偃旗息鼓
+    "SNEAK": False,         # 進攻他國時是否偃旗息鼓
     "LIKES": ["market", "mine", "capital"],
     "FORM": ["gyorin", "gyorin"], "FORMS": ["gyorin", "kakuyoku", "hoshi", "ganko", "hoen"], "MARCH_FORM": "gyorin",
     "HOME_BUILD": ["market", "paddy", "school", "barracks", "office"],

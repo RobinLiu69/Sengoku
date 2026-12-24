@@ -278,7 +278,7 @@ PACES = {
 GUISES = {
     "true":  {"name": "如實", "desc": "不做掩飾", "seems": 1.0, "speed": 1.0},
     "large": {"name": "虛張聲勢", "desc": "多立旗幟、多燃篝火", "seems": 1.8, "speed": 0.9},
-    "small": {"name": "偃旗息鼓", "desc": "收起旗幟、不舉炊煙", "seems": 0.5, "speed": 0.85},
+    "small": {"name": "偃旗息鼓", "desc": "收起旗幟、不舉炊煙", "seems": 0.5, "speed": 0.9},
 }
 SIEGES = {
     "siege":    {"name": "圍攻", "desc": "一般攻城", "power": 1.0},

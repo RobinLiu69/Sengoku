@@ -392,7 +392,7 @@ def command(state):
         if pace != a["pace"]:
             orders.append({"type": "pace", "army": a["id"], "pace": pace})
         # 虛實：寡兵守城時多立旗幟嚇阻，進攻時隱藏兵力
-        guise = "large" if BLUFF and goal == here and here in mine and 0 < power < risk(here) else "small" if SNEAK and goal in border else "true"
+        guise = "large" if BLUFF and goal == here and here in mine and 0 < power < risk(here) else "small" if SNEAK and goal in border and cities[goal]["owner"] != "neutral" else "true"
         if guise != a["guise"]:
             orders.append({"type": "guise", "army": a["id"], "as": guise})
         # 攻城方式：能一口氣攻下就強攻，堅城有守軍就包圍

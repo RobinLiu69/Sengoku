@@ -86,6 +86,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         self.issues = {fid: [] for fid in self.factions}      # 給主辦者與玩家看的完整問題清單
         self.day_events, self.day_battles = [], []
         self.frames = []
+        self.insight = []               # 各國每天早上所知的情況，見 sight.chronicle()
         self.drawn = {}                 # 紀錄用：每支部隊、每座城上次寫進回放的內容
         self.history = {fid: [] for fid in self.factions}     # 每日國力，欄位見 HISTORY
         self.refresh_economy()
@@ -341,6 +342,6 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
             "factions": {f.id: {"name": f.name, "author": f.author, "home": f.origin, "rank": f.rank, "doctrine": f.doctrine,
                                 "techs": f.techs, "fallen_day": f.fallen_day, "fallen_by": f.fallen_by, "stats": f.stats,
                                 "history": self.history[f.id]} for f in self.factions.values()},
-            "frames": self.frames,
+            "frames": self.frames, "insight": self.insight,
         }
 

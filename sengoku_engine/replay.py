@@ -120,6 +120,24 @@ class Packer:
                 "surprised": [self.who[f] for f in b["surprised"]], "hostile": [[self.who[x], self.who[y]] for x, y in b["hostile"]],
                 "armies": [[self.army.get(a[0], -1), *a[1:], b["formations"][a[0]]] for a in b["armies"]], "sides": sides}
 
+    def insight(self):
+        """各國每天所知的情況：{國家: {"city", "army", "court", "ghosts"}}，數字的編碼見範本裡的「視角」一節。"""
+        eyes = {fid: {"city": {}, "army": {}, "court": Track(), "ghosts": Track()} for fid in self.factions}
+        for day, fid, note in self.replay["insight"]:
+            own, mine = self.who, eyes[fid]
+            for i, owner, late, probed in note["cities"]:
+                who = own[fid] if owner == "me" else -1 if owner == "neutral" else own[owner]
+                mine["city"].setdefault(i, Track()).put(day, (who + 1) * 100 + (late + 1) * 10 + probed)
+            for aid, level, late, men in note["armies"]:
+                if aid in self.army:
+                    mine["army"].setdefault(self.army[aid], Track()).put(day, men * 100 + level * 10 + late)
+            if note["court"]:
+                home, spies, letters, silent = note["court"]
+                mine["court"].put(day, [self.city[home], [[self.city[c], *rest] for c, *rest in spies], letters, [self.city[c] for c in silent]])
+            if note["ghosts"] != 0:
+                mine["ghosts"].put(day, [[name, own[a], own[b], men, self.city[p], self.city[q], t] for name, a, b, men, p, q, t in note["ghosts"]])
+        return eyes
+
     def pack(self):
         replay, frames = self.replay, self.replay["frames"]
         cities = [{key: Track() for key in ("owner", *CITY_FIELDS)} for _ in self.cities]
@@ -148,12 +166,12 @@ class Packer:
                 events.append([day, e["type"], e["text"], self.city[e["city"]], [self.who[f] for f in e["who"]],
                                self.who[e["by"]] if e["by"] in self.who else -1, [self.city[c] for c in e["road"]] if e["road"] else 0])
             battles += [self.battle(day, b) for b in frame["battles"]]
-        colors = paint(self.factions, self.cities)
+        colors, eyes = paint(self.factions, self.cities), self.insight()
         regions = list(frames[0]["weather"])
         nations = []
         for fid, f in self.factions.items():
             nations.append(dict(f, home=self.city[f["home"]], fallen_by=self.who[f["fallen_by"]], color="#" + colors[fid],
-                                techs={t: learned[fid].get(t, 0) for t in f["techs"]}, realm=realm[fid],
+                                techs={t: learned[fid].get(t, 0) for t in f["techs"]}, realm=realm[fid], eyes=eyes[fid],
                                 history=[steps([row[i] for row in f["history"]]) for i in range(len(f["history"][0]))]))
         fixed = ("name", "region", "x", "y", "terrain", "castle", "trait", "port", "slots")
         return {

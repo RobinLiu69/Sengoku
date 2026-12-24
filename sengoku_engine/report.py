@@ -163,6 +163,8 @@ class Report:
              f"{len(self.factions[self.rival]['techs'])} / {top['built']}"],
             ["一揆／調略得手／奇襲", f"{s['revolts']} / {s['plots']} / {s['ambushes']}",
              f"{top['revolts']} / {top['plots']} / {top['ambushes']}"],
+            ["派出細作／捕獲敵諜／截獲使番／誤信偽報", f"{s['spies']} / {s['caught']} / {s['intercepts']} / {s['fooled']}",
+             f"{top['spies']} / {top['caught']} / {top['intercepts']} / {top['fooled']}"],
             ["勸降／夜襲得手／一騎討", f"{s['persuaded']} / {s['nights']} / {s['duels']}",
              f"{top['persuaded']} / {top['nights']} / {top['duels']}"]])
 
@@ -272,6 +274,8 @@ class Report:
         if lost >= 5 and empty > 0.75 * lost:
             notes.append(f"**城池沒有人守**：失去的 {lost} 座城裡，有 {empty} 座失守前三天內沒有我軍應戰。"
                          "考慮在邊境留守軍，或看到敵軍接近時回防。")
+        if days > 90 and s["spies"] < days / 60:
+            notes.append(f"**很少派細作**：{days - 1} 天只派出 {s['spies']} 人。敵城的守軍、民忠與敵國的家底要靠細作才看得到，見 README「情報」一章。")
         if self.trade < 0.7 and s["lost"] > 200:
             notes.append(f"**交換比偏低**：每損失 1 人只殺傷 {self.trade:.2f} 人。檢查裝備性價比與 `battle()` 的目標選擇。")
         return [f"{i}. {n}" for i, n in enumerate(notes, 1)] or ["沒有偵測到明顯問題。請從轉捩點與重要會戰找靈感。"]
