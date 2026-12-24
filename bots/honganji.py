@@ -65,7 +65,8 @@ CATALOG, RULES, REALM = {}, {}, {}
 FULL = {}                                   # 每支部隊的滿編人數
 LAST = {}                                   # 每支部隊昨天的（所在城, 目的地）
 LAND = {}                                   # {城: 陸路相通的城}
-GUARD = {}                                  # 上次看清楚的守軍 {城: （日子, 戰力）}
+TRACK = {}                                  # 每支敵軍最後的行蹤 {部隊: （日子, 所在或前往的城, 戰力, 國家）}
+EMPTY = {}                                  # 上次確定沒有守軍的日子 {城: 日子}
 
 
 def build(info):
@@ -137,7 +138,7 @@ def persuasion(state, c, armies):
     me, city, rule = state["me"], state["cities"][c], CATALOG["plots"]["persuade"]
     mine = [a for a in armies if a["city"] == c]
     others = [a for a in state["enemy_armies"] if a["city"] == c]
-    if not any(state["cities"][n]["owner"] == "me" for n in city["neighbors"]) or not city["visible"] or others or city["garrison"]:
+    if not any(state["cities"][n]["owner"] == "me" for n in city["neighbors"]) or not city["visible"] or others or city["garrison"] is not False:
         return 0
     if city["owner"] != "neutral" and state["day"] - city["probed"] > 10:       # 民忠是很久以前的消息，不能當真
         return 0
@@ -172,15 +173,21 @@ def spot(army):
 
 # ------------------------------------------------------------------ 情報
 def garrisons(state, friends):
-    """城頭有旗、卻看不到虛實的守軍 {城: 估計的戰力}：最近看過就用當時的數字，否則以己度人。"""
-    cities, day, seen = state["cities"], state["day"], {}
-    for a in state["enemy_armies"]:
-        if a["city"] and cities[a["city"]]["owner"] == a["faction"]:
-            seen[a["city"]] = seen.get(a["city"], 0) + a["power"]
-    GUARD.update({c: (day, power) for c, power in seen.items()})
-    usual = 0.8 * sum(a["power"] for a in state["my_armies"]) / max(1, len(state["my_armies"])) or 300
-    return {c: GUARD[c][1] if c in GUARD and day - GUARD[c][0] <= 15 else usual for c in cities
-            if cities[c]["garrison"] and c not in seen and cities[c]["owner"] not in ("me", *friends)}
+    """看不到虛實的敵城裡大概有多少守軍 {城: 戰力}：記得誰走進去過；沒有線索就以己度人，打個折扣。"""
+    cities, day, unknown = state["cities"], state["day"], {}
+    now = {a["id"]: (day, spot(a), a["power"], a["faction"]) for a in state["enemy_armies"]}
+    TRACK.update(now)
+    EMPTY.update({c: day for c in cities if cities[c]["garrison"] is False})
+    for x, (when, c, power, f) in list(TRACK.items()):
+        if day - when > 12:
+            del TRACK[x]
+        elif x not in now and cities[c]["garrison"] is None and cities[c]["owner"] == f:
+            unknown[c] = unknown.get(c, 0) + power
+    usual = 0.3 * sum(a["power"] for a in state["my_armies"]) / max(1, len(state["my_armies"]))
+    for c, city in cities.items():
+        if city["garrison"] is None and city["owner"] not in ("me", "neutral", *friends) and c not in unknown and day - EMPTY.get(c, -99) > 8:
+            unknown[c] = usual
+    return unknown
 
 
 def scouting(state, border, unknown, gold):

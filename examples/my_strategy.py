@@ -27,6 +27,7 @@ BUILDINGS = ["paddy", "market", "school", "barracks"]       # 每座城依序蓋
 SAVE_UP = 3000           # 存到這麼多錢才組建新軍
 ATTACK_RATIO = 0.9       # 我方戰力 ÷ 敵方戰力達到多少才主動開戰
 RULES = {}               # 開局時記下規則數值，之後每天都能用
+SEEN = {}                # 每支敵軍最後的行蹤 {部隊 id: (日子, 所在城, 戰力)}，走進城裡看不見之後還用得到
 
 
 def men(kit, soldiers):
@@ -56,13 +57,11 @@ def where(army):
 
 
 def scouting(state, border, gold):
-    """情報：在最近的強敵居城安插細作，再探查一座有守軍卻不知虛實、或久無消息的邊境城。"""
+    """情報：在最近的強敵居城安插細作，再探查一座不知虛實的邊境城。"""
     me, cities, orders = state["me"], state["cities"], []
     seats = [nation["home"] for nation in state["factions"].values() if nation["alive"]]
     seats = [c for c in seats if cities[c]["owner"] not in ("me", "neutral")]
-    seen = {army["city"] for army in state["enemy_armies"]}
-    stale = [c for c in border if cities[c]["owner"] != "neutral"
-             and (state["day"] - cities[c]["probed"] > 20 or cities[c]["garrison"] and c not in seen)]
+    stale = [c for c in border if cities[c]["garrison"] is None]        # None 是不知道有沒有守軍
     near = state["distance"][me["home"]].get
     plans = [(c, "stay", 100) for c in sorted(seats, key=near)[:1]] + [(c, "scout", 40) for c in sorted(stale, key=near)[:1]]
     for city, act, cost in plans:
@@ -101,11 +100,11 @@ def command(state):
     guard = {}
     for army in state["enemy_armies"]:
         guard[where(army)] = guard.get(where(army), 0) + army["power"]
-    # 城頭有旗卻看不到人：城牆後的守軍要派斥候或細作才看得到，查清楚之前先當作和我方一般的部隊一樣強
-    usual = sum(army["power"] for army in state["my_armies"]) / max(1, len(state["my_armies"]))
-    for cid, city in cities.items():
-        if city["garrison"] and city["owner"] != "me" and cid not in guard:
-            guard[cid] = usual
+    # 城牆後的守軍要派斥候或細作才看得到。看不到的城，就當作十天內走進去的敵軍都還在裡面
+    SEEN.update({army["id"]: (state["day"], where(army), army["power"]) for army in state["enemy_armies"]})
+    for last, city, power in SEEN.values():
+        if state["day"] - 10 <= last < state["day"] and cities[city]["garrison"] is None and cities[city]["owner"] != "me":
+            guard[city] = guard.get(city, 0) + power
     calm = [c for c in mine if not guard.get(c)]            # 沒有敵軍的城才能徵兵與建造
     recruits = {c: cities[c]["recruit_left"] for c in calm}
 

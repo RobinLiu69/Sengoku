@@ -352,7 +352,6 @@ class Campaign:
 
     def city_view(self, city, fid):
         """engage() 收到的城池資料，欄位與 command() 的 cities 相同；城內的情況仍是上次探知的。"""
-        city.manned = self.banner(city)
         faction, row = self.factions[fid], city.live()
         if not faction.book:
             self.open_book(faction)
@@ -360,7 +359,8 @@ class Campaign:
         inside = city.owner == fid or self.allied(fid, city.owner) or self.planted(fid, city.id)
         live = (relation(fid, row[0]), *row[1:OUTSIDE], *(row if inside else known)[OUTSIDE:SEEN])
         return {**city.fixed(), **dict(zip(LIVE, live)), "seen": self.day, "probed": self.day if inside else known[SEEN + 1],
-                "delay": self.rides(faction)[0][city.id], "visible": True}
+                "delay": self.rides(faction)[0][city.id], "visible": True,
+                "garrison": any([a.side == fid or not self.hidden(a) for a in self.guards(city)])}
 
     def stances(self, fid, answer, power, rivals, home):
         """解讀 engage() 的回傳：一個字串套用到所有對手，或用 dict 分別指定。home：在自己的城內，沒把握就不出城。"""

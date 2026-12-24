@@ -624,27 +624,32 @@ class IntelTest(unittest.TestCase):
         self.assertEqual((deep["detail"], deep["food"], deep["squads"][0]["morale"]), (3, foe.food, foe.squads[0].morale))
 
     def test_a_garrison_hides_behind_its_walls(self):
-        """守軍躲在自家城裡：遠處只看得到旗幟；派細作、斥候或親自到城下才知道虛實。"""
+        """躲在自家城裡的守軍，遠處看不出有沒有人；派細作、斥候或親自到城下才知道虛實。"""
         match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)})
         one, guard = match.factions["F1"], match.factions["F2"].armies[0]
         give(match, "F2", "gujo")
         match.day = 1
-        self.assertFalse(self.look(match)["cities"]["gujo"]["garrison"])
+
+        def known(fid="F1"):
+            state = self.look(match, fid)
+            return state["cities"]["gujo"]["garrison"], [a["detail"] for a in state["enemy_armies"]]
+        self.assertEqual(known(), (None, []))
+        self.assertEqual(known("F2"), (False, []))
         place(match, guard, "gujo")
-        state = self.look(match)
-        self.assertEqual((state["cities"]["gujo"]["garrison"], state["enemy_armies"]), (True, []))
-        guard.guise = "small"                                               # 偃旗息鼓：看起來像空城
-        self.assertFalse(self.look(match)["cities"]["gujo"]["garrison"])
-        guard.guise = "true"
+        self.assertEqual(known(), (None, []))
+        self.assertEqual(known("F2"), (True, []))
         one.spies["gujo"] = {"act": "scout", "arrive": 0, "inside": True, "lie": None}
-        self.assertEqual([a["detail"] for a in self.look(match)["enemy_armies"]], [3])
+        self.assertEqual(known(), (True, [3]))
+        place(match, guard, "kiso")
+        self.assertFalse(known()[0])
         one.spies.clear()
+        place(match, guard, "gujo")
         place(match, one.armies[0], "gujo")                                 # 圍城的部隊看得到守軍，守軍也看得到他
-        self.assertEqual([a["detail"] for a in self.look(match)["enemy_armies"]], [2])
-        self.assertEqual([a["detail"] for a in self.look(match, "F2")["enemy_armies"]], [2])
+        self.assertEqual(known(), (True, [2]))
+        self.assertEqual(known("F2"), (True, [2]))
         match.cities["gujo"].owner = None                                   # 不是自己的城就沒有城牆可躲
         place(match, one.armies[0], "gifu")
-        self.assertEqual([a["detail"] for a in self.look(match)["enemy_armies"]], [1])
+        self.assertEqual(known(), (False, [1]))
 
     def test_scouts_see_the_neighbouring_cities_clearly(self):
         scout = {"unit": "hayauma", "weapon": "bajo_yari", "armor": "none", "gear": "none", "soldiers": self.rule["scouts"], "row": "reserve"}

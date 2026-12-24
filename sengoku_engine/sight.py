@@ -18,8 +18,8 @@ from .realm import DOCTRINES, GUISES, REALM, ROUTES
 
 HIDING = 0.3                # 地形掩蔽達到這個程度，埋伏的部隊才不會被發現
 FAR, NEAR, DEEP = 1, 2, 3   # 情報的詳細程度：遠望、偵知、內情
-COLUMNS = (*LIVE, "seen", "probed", "delay", "visible")     # 城池每天會變動的欄位
-OWNER, GARRISON, SEEN, PROBED, DELAY, VISIBLE = 0, LIVE.index("garrison"), len(LIVE), len(LIVE) + 1, len(LIVE) + 2, len(LIVE) + 3
+COLUMNS = (*LIVE, "seen", "probed", "delay", "visible", "garrison")     # 城池每天會變動的欄位
+OWNER, SEEN, PROBED, DELAY, VISIBLE, GARRISON = 0, *(COLUMNS.index(name) for name in COLUMNS[len(LIVE):])
 SECRETS = ("gold", "rice", "soldiers", "techs", "home")     # 要在對方居城有細作才知道的國情
 
 
@@ -155,20 +155,23 @@ class Vision:
         return TERRAIN[terrain]["cover"] >= HIDING
 
     def behind_walls(self, army):
-        """守在自己或盟國城裡的部隊：從遠處只看得到城牆與旗幟，看不出有多少人。"""
+        """守在自己或盟國城裡的部隊：從遠處只看得到城牆，看不出裡面有沒有人。"""
         owner = army.city and self.cities[army.city].owner
         return bool(owner) and (owner == army.side or self.allied(owner, army.side))
 
-    def banner(self, city):
-        """城頭有沒有守軍的旗幟；隱蔽或偃旗息鼓的守軍不會露出行跡。"""
-        return any([a.guise != "small" and not self.hidden(a) for a in self.guards(city)])
+    def manned(self, fid, cid, owner, detail, page):
+        """城裡有沒有守軍：True、False，或 None（從遠處看不出來）。隱蔽的守軍只有看得穿的國家才知道。"""
+        if owner is None:
+            return False
+        if detail < NEAR and owner != fid and not self.allied(fid, owner):
+            return None
+        return cid in page.walled or any([(side == owner or self.allied(side, owner)) and (detail == DEEP or fid in viewers)
+                                          for side, _, viewers in page.veiled.get(cid, ())])
 
     # ---------------------------------------------------------------- 報告
     def write_page(self, alive, owned):
         """記下今天早晨的實況。"""
         page = Page(self.day)
-        for cid in self.cities:
-            self.cities[cid].manned = cid in self.garrison and self.banner(self.cities[cid])
         page.rows = {c.id: c.live() for c in self.cities.values()}
         for faction in alive:
             fid = faction.id
@@ -197,7 +200,7 @@ class Vision:
 
     def open_book(self, faction):
         """各國開局時對天下的了解：開戰前人人皆知。"""
-        faction.book = {cid: (relation(faction.id, row[0]), *row[1:], 0, 0, 0, True)
+        faction.book = {cid: (relation(faction.id, row[0]), *row[1:], 0, 0, 0, True, False if row[0] is None else None)
                         for cid, row in ((c.id, c.live()) for c in self.cities.values())}
         faction.lit, faction.fresh, faction.serial = set(self.cities), set(self.cities), 0
         faction.rides = None
@@ -207,15 +210,15 @@ class Vision:
         for row in faction.book.values():
             faction.count[row[OWNER]] = faction.count.get(row[OWNER], 0) + 1
 
-    def note(self, faction, cid, row, day, inside, delay, visible):
-        """把一座城的消息抄進帳本。inside：是否連城內的情況都知道。"""
+    def note(self, faction, cid, row, day, inside, delay, manned):
+        """把一座城的消息抄進帳本。inside：是否連城內的情況都知道；manned：有沒有守軍，None 為不知道。"""
         book, old = faction.book, faction.book[cid]
         owner = relation(faction.id, row[0])
         if owner != old[OWNER]:
             faction.count[old[OWNER]] -= 1
             faction.count[owner] = faction.count.get(owner, 0) + 1
         hidden = row[OUTSIDE:] if inside else old[OUTSIDE:SEEN]
-        book[cid] = (owner, *row[1:OUTSIDE], *hidden, day, day if inside else old[PROBED], delay, visible)
+        book[cid] = (owner, *row[1:OUTSIDE], *hidden, day, day if inside else old[PROBED], delay, True, manned)
         faction.fresh.add(cid)
 
     def read_reports(self, faction):
@@ -225,7 +228,7 @@ class Vision:
             if faction.rides is not None:
                 for cid, row in faction.book.items():
                     if row[DELAY] != delays[cid]:
-                        faction.book[cid] = (*row[:DELAY], delays[cid], row[VISIBLE])
+                        faction.book[cid] = (*row[:DELAY], delays[cid], *row[VISIBLE:])
                         faction.fresh.add(cid)
             faction.rides = delays
         friends = {o for o in faction.pacts if self.allied(fid, o)}
@@ -243,7 +246,7 @@ class Vision:
                 lie = lies.get(c) if owner != fid else None
                 if lie:
                     row = self.falsify(row, lie)
-                self.note(faction, c, row, page.day, detail == DEEP or owner == fid or owner in friends, late, True)
+                self.note(faction, c, row, page.day, detail == DEEP or owner == fid or owner in friends, late, self.manned(fid, c, owner, detail, page))
                 if detail == DEEP and owner and owner != fid and owner in page.courts and page.courts[owner]["home"] == c:
                     faction.dossiers[owner].update(page.courts[owner], spied=page.day)
                 for side, aid, road in page.near.get(c, ()):
@@ -261,7 +264,7 @@ class Vision:
             found += [(side, aid, level, late, lie) for aid, (side, level, lie) in best.items() if aid not in done]
             done.update(best)
         for cid in faction.lit - lit:               # 今天沒有新消息的城
-            faction.book[cid] = (*faction.book[cid][:VISIBLE], False)
+            faction.book[cid] = (*faction.book[cid][:VISIBLE], False, None)
             faction.fresh.add(cid)
         faction.lit = lit
         return found
@@ -431,7 +434,7 @@ class Vision:
         cities = [(row[OWNER], row[DELAY] if row[VISIBLE] else -1, row[PROBED], row[GARRISON]) for row in faction.book.values()]
         before = self.drawn.get((fid, "cities")) or [None] * len(cities)
         # 每天都更新的城內情況只記「是否更新」，不記日期
-        cities = [(owner, late, (late >= 0 and probed == today - late) + 2 * manned) for owner, late, probed, manned in cities]
+        cities = [(owner, late, (late >= 0 and probed == today - late) + 2 * (0 if manned is None else 1 + manned)) for owner, late, probed, manned in cities]
         self.drawn[fid, "cities"] = cities
         note["cities"] = [(i, *now) for i, (now, old) in enumerate(zip(cities, before)) if now != old]
         seen = {}
