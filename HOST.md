@@ -86,6 +86,7 @@
 | `sengoku_engine/war.py` | 多國大戰、陪練補滿、輪換居城與總排名 |
 | `sengoku_engine/report.py` | 給玩家的戰報與自動診斷 |
 | `sengoku_engine/replay.py`、`replay_template.html` | 回放與結果頁 |
+| `sengoku_engine/lanes.py` | 回放裡海路繞著海岸走的畫法，由 `tools/draw_lanes.py` 產生；改了城池座標或道路後重新執行一次 |
 | `sengoku_engine/describe.py`、`docs.py` | 把數值寫成中文說明；產生 README 數值表與範例輸入 |
 | `README.md`、`examples/` | 給玩家的全部內容 |
 | `bots/`、`bots/elite/` | 8 個一般陪練與 8 個精銳陪練（不發給玩家），由 `tools/make_bots.py` 產生 |

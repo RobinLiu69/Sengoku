@@ -16,8 +16,9 @@ import zlib
 from helpers import BOTS, BOW, EXAMPLE, ROOT, SPEAR, give, place, ready
 
 from sengoku import sparring
-from sengoku_engine import catalog, docs, lockdown, realm, sandbox
+from sengoku_engine import catalog, docs, lockdown, realm, sandbox, worldmap
 from sengoku_engine.catalog import RULES
+from sengoku_engine.lanes import LANES
 from sengoku_engine.match import Match
 from sengoku_engine.orders import Orders
 from sengoku_engine.replay import ARMY_FIELDS, Packer
@@ -212,6 +213,41 @@ class WarTest(unittest.TestCase):
                 self.assertEqual(shown, json.loads(json.dumps(old[1])), (day, aid))
                 checked += 1
         self.assertGreater(checked, 500)
+
+    def test_replay_keeps_every_siege_and_secret(self):
+        """攻城的逐日經過要和引擎的紀錄一致；只有當事國知道的事要標記，回放才不會洩漏給別國。"""
+        raw, _ = play_war(self.entries, 5, "chubu", max_days=90)
+        data = json.loads(json.dumps(Packer(raw).pack()))
+        names, nations = [c["name"] for c in data["map"]["cities"]], [n["name"] for n in data["nations"]]
+        logged = {(siege[2] + i, siege[0], code) for siege in data["sieges"] for i, code in enumerate(siege[3]) if code != "-"}
+        fought = 0
+        for day, frame in enumerate(raw["frames"]):
+            for e in frame["events"]:
+                if e["type"] in ("siege", "captured"):
+                    codes = {code for d, city, code in logged if d == day and city == list(raw["map"]["cities"]).index(e["city"])}
+                    self.assertEqual(len(codes), 1, (day, e["text"]))
+                    self.assertTrue(e["type"] == "siege" or codes == {"!"}, (day, e["text"]))
+                    fought += 1
+        self.assertGreater(fought, 20)
+        for city, owner, _, code, foes, winner in data["sieges"]:
+            self.assertNotIn(owner, foes, names[city])
+            self.assertEqual("!" in code, winner >= 0, names[city])
+        kinds = {}
+        for _, kind, text, _, who, by, _, hush in data["events"]:
+            kinds.setdefault(kind, set()).add(type(hush).__name__ if isinstance(hush, str) else hush)
+            if isinstance(hush, str):
+                self.assertIn(nations[by], text)
+                self.assertNotIn(nations[by], hush)
+        for kind in ("envoy", "spy"):
+            self.assertLessEqual(kinds.get(kind, {1}), {1})
+        self.assertEqual(kinds["battle"] | kinds["captured"], {0})
+
+    def test_ships_sail_around_the_coast(self):
+        """回放畫的海路要繞過陸地；改了地圖之後要重新執行 tools/draw_lanes.py。"""
+        roads = {frozenset(r[:2]): r[3:4] for r in worldmap.ROADS}
+        drawn = {frozenset(pair) for pair in LANES}
+        self.assertLessEqual(drawn, set(roads))
+        self.assertEqual({pair for pair, kind in roads.items() if kind == ("sea",)} - drawn, set())
 
     def test_reports_cover_every_section(self):
         for entry in self.entries:
