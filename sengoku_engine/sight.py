@@ -357,7 +357,7 @@ class Vision:
             "rice": round(faction.rice), "harvest": farm, "ration": round(faction.soldiers * RULES["ration"]),
             "doctrine": faction.doctrine, "tax": faction.tax, "prestige": round(faction.prestige, 1), "techs": list(faction.techs), "research": list(faction.queue),
             "knowledge": round(faction.knowledge, 1), "study": round(self.study(faction), 1),
-            "ships": dict(faction.ships), "leaders": len(faction.leaders), "max_leaders": faction.leader_limit,
+            "ships": dict(faction.ships), "leaders": len(faction.leaders), "max_leaders": faction.leader_limit, "max_armies": faction.army_limit,
             "pacts": {o: dict(p) for o, p in faction.pacts.items()},
             "offers": {f.id: {k: f.offers[fid][k] for k in ("kind", "days", "until")} for f in self.factions.values()
                        if f.alive and fid in f.offers and f.offers[fid]["arrive"] <= self.day},
@@ -394,6 +394,7 @@ class Vision:
     def command_states(self, alive):
         """各國當天的 state；共用的部分只算一次，每國的部分輪到時才算。"""
         owned, income, farm = self.domains()
+        self.set_command(owned)
         for faction in alive:
             if faction.book is None:
                 self.open_book(faction)
@@ -482,7 +483,7 @@ class Vision:
         """把今天發生的事交給使番，並取出明天早上會送到的消息。"""
         levels = self.outlook(faction, owned)[0]
         faction.mail += [(self.day + late, view) for late, view in self.events_for(faction, levels)]
-        faction.events = sorted([view for day, view in faction.mail if day <= self.day], key=lambda e: not e["mine"])[:SEEN_EVENTS]
+        faction.events = sorted([view for day, view in faction.mail if day <= self.day], key=lambda e: (not e["mine"], e["type"] == "envoy"))[:SEEN_EVENTS]
         faction.mail = [row for row in faction.mail if row[0] > self.day]
 
 

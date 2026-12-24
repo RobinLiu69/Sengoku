@@ -4,7 +4,10 @@ import json
 import os
 import random
 import re
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 import zipfile
@@ -13,14 +16,14 @@ import zlib
 from helpers import BOTS, BOW, EXAMPLE, ROOT, SPEAR, give, place, ready
 
 from sengoku import sparring
-from sengoku_engine import catalog, docs, realm, sandbox
+from sengoku_engine import catalog, docs, lockdown, realm, sandbox
 from sengoku_engine.catalog import RULES
 from sengoku_engine.match import Match
 from sengoku_engine.orders import Orders
 from sengoku_engine.replay import ARMY_FIELDS, Packer
 from sengoku_engine.report import Report
 from sengoku_engine.sandbox import MAX_CRASHES, LoadError, LocalPlayer, PlayerProcess
-from sengoku_engine.war import enlist, find_players, play_war, run_wars
+from sengoku_engine.war import enlist, find_players, fresh_seed, play_war, private_seed, run_wars
 
 
 class Chaos:
@@ -248,6 +251,12 @@ def engage(state): return "attack"
         _, notes = play_war(entries, 4, "chubu", max_days=90)
         self.no_program_errors(entries, notes)
 
+    def test_nobody_can_borrow_a_name_or_guess_the_dice(self):
+        entries, _ = enlist([EXAMPLE, EXAMPLE], [], 0, 1, progress=lambda *_: None)
+        self.assertEqual(len({e["name"] for e in entries}), 2)
+        self.assertNotEqual(fresh_seed(), fresh_seed())
+        self.assertEqual(len({private_seed(s, i) for s in range(20) for i in range(20)}), 400)
+
     def no_program_errors(self, entries, notes):
         for entry, note in zip(entries, notes):
             self.assertFalse([n for n in note["issues"] if "執行失敗" in n or "編成" in n or "必須" in n or "不存在" in n], entry["tag"])
@@ -275,6 +284,101 @@ class SandboxTest(unittest.TestCase):
                 self.player(self.BASE + code)
         with self.assertRaises(LoadError):
             self.player("def build(info): return {}")       # 缺少 command
+
+    def test_known_escapes_are_blocked(self):
+        """能通往 __globals__、檔案或原始收發管道的標準函式庫寫法。"""
+        for body in ("credits._Printer__filenames", "credits", "license", "help",
+                     "'{0.__class__.__init__.__globals__}'.format(math.inf)", "'{0.__class__}'.format_map({'0': 1})",
+                     "getattr('{0.__class__}', 'format')(1)", "str.format('{0.__class__}', 1)", "string.Formatter().format('{0.__class__}', 1)",
+                     "functools.update_wrapper(P(), build, ('__globals__',), ()).__globals__['__builtins__']",
+                     "functools.singledispatch", "functools.partial(json.dumps).func.__globals__",
+                     "enum._convert_", "typing.ForwardRef('open')._evaluate({}, {})", "typing.sys", "json.JSONEncoder", "json.decoder", "re._compiler",
+                     "random._urandom(3)", "collections._sys", "statistics.sys", "copy._deepcopy_dispatch", "dataclasses.inspect"):
+            try:
+                result, error = self.player(f"import {', '.join(self.LIBS)}\nclass P: pass\n{self.BASE}def engage(state):\n    return str({body})\n").call("engage", {})
+            except LoadError:
+                continue
+            self.assertIsNotNone(error, (body, result))
+        with self.assertRaises(LoadError):
+            self.player(self.BASE + "def engage(state):\n    match state:\n        case object(__class__=c): return str(c)\n")
+    LIBS = ("collections", "copy", "dataclasses", "enum", "functools", "json", "math", "random", "re", "statistics", "string", "typing")
+
+    def test_replies_are_not_trusted(self):
+        self.assertEqual(sandbox.decode(b'[1]')["ok"], False)
+        self.assertEqual(sandbox.decode(b'{"ok": true, "result": ' + b"[" * 99999 + b"]" * 99999 + b"}")["ok"], False)
+        self.assertEqual(sandbox.decode(b'{"ok": 1, "error": [], "log": {}, "cpu": "x"}'),
+                         {"ok": False, "error": "", "log": "", "cpu": None, "result": None})
+        self.assertEqual(sandbox.decode(b'{"ok": true, "result": [1e999, NaN, ' + b"9" * 5000 + b"]}")["result"],
+                         [float(sandbox.HUGE), None, sandbox.HUGE])
+        player = self.player(self.BASE + "def engage(state):\n    print('x' * 10 ** state['n'])\n    return 'y' * 10 ** state['n']\n")
+        for size in (3, 8):
+            result, error = player.call("engage", {"n": size})
+            self.assertEqual((result is None, error is None), (size == 8, size == 3))
+        self.assertLessEqual(sum(map(len, player.printed)), sandbox.MAX_LOG)
+
+    def test_a_player_who_stops_listening_does_not_freeze_the_host(self):
+        player = self.player(self.BASE + """
+class Trap:
+    def __del__(self):
+        while True: pass
+def engage(state):
+    global trap
+    trap = Trap()
+    return 'hold'
+def battle(state):
+    global trap
+    trap = None
+""")
+        player.timeout = 0.3
+        start = time.monotonic()
+        player.call("engage", {})
+        for fn in ("battle", "battle", "engage"):
+            player.call(fn, {"x": "y" * 3_000_000})
+        self.assertLess(time.monotonic() - start, 15)
+
+    def test_enemies_cannot_cost_you_your_orders(self):
+        """會戰的計算量由對手決定，拖垮它不能連帶讓國政停擺。"""
+        player = self.player(self.BASE + "def engage(state):\n    while True: pass\n")
+        player.timeout = 0.2
+        for _ in range(MAX_CRASHES):
+            player.call("engage", {})
+        self.assertEqual((player.has("engage"), player.has("command")), (False, True))
+        self.assertEqual(player.call("command", {}), ([], None))
+
+    def test_thinking_time_is_measured_by_the_host(self):
+        player = self.player(self.BASE + "def engage(state):\n    return sum(i * i for i in range(3_000_000))\n")
+        player.call("engage", {})
+        self.assertGreater(player.thinking, 0.02)
+        if sandbox.cpu_clock(player.process.pid) is not None:
+            self.assertLess(player.settle(999.0), 0.1)                  # 玩家行程謊報沒有用
+
+    def test_the_operating_system_locks_the_door(self):
+        """就算語言層的檢查全被繞過，鎖住之後仍然不能開檔、連網、產生行程、碰別的行程。"""
+        script = """
+import ctypes, json, os, socket, subprocess, sys
+import lockdown
+level, results = lockdown.lockdown(), {}
+libc = ctypes.pythonapi
+for name, act in {"read": lambda: open("/etc/hostname"), "write": lambda: open("x.tmp", "w"), "list": lambda: os.listdir("/"),
+                  "socket": lambda: socket.socket(), "fork": os.fork, "kill": lambda: os.kill(os.getppid(), 0),
+                  "run": lambda: subprocess.run(["true"])}.items():
+    try:
+        act()
+        results[name] = "escaped"
+    except BaseException as error:
+        results[name] = "blocked"
+sys.stdout.write(json.dumps([level, results, sum(range(10))]))
+sys.stdout.flush()
+"""
+        done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20,
+                              env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "sengoku_engine")})
+        if not done.stdout and not sys.platform.startswith("linux"):
+            self.skipTest("這個系統沒有核心層級的隔離")
+        level, results, total = json.loads(done.stdout)
+        if level != "kernel":
+            self.skipTest("這個系統沒有核心層級的隔離")
+        self.assertEqual((set(results.values()), total), ({"blocked"}, 45), results)
+        self.assertEqual(self.player(self.BASE).guard, "kernel")
 
     def test_common_python_features_work(self):
         player = self.player(self.BASE + """
@@ -421,6 +525,8 @@ class DocumentTest(unittest.TestCase):
     def test_handwritten_numbers_match_engine(self):
         self.assertIn(f"累計 {MAX_CRASHES} 次", self.readme)
         self.assertIn(f"舊裝備 × {RULES['equip_refund']}", self.readme)
+        self.assertIn(f"合計不到 {RULES['harass']} 人的除外", self.readme)
+        self.assertIn(f"{lockdown.MEMORY >> 20} MB", self.readme)
         from sengoku_engine import worker
         listed = re.search(r"可用模組：(.*)。", self.readme)[1]
         self.assertEqual(set(re.findall(r"`(\w+)`", listed)), set(worker.ALLOWED_MODULES) - {"__future__"})

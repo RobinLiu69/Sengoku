@@ -141,7 +141,7 @@ class Campaign:
         self.garrison[here.id][fid].remove(army)
         if not self.garrison[here.id][fid]:
             del self.garrison[here.id][fid]
-        options = [c for c in here.neighbors if not self.strangers(c, fid)]
+        options = self.ways_out(army)
         by_land = [c for c in options if here.roads[c] != "sea"]
         if not by_land and options:
             options = options if self.embark(army) else []
@@ -397,7 +397,7 @@ class Campaign:
             chance += rule["stealth"] if army.stealth else 0
             chance += rule["fog"] if site.weather == "fog" else 0
             chance *= 0.5 if site.city and site.city.id in self.ringed else 1.0     # 被圍得水洩不通
-            free = site.city is None or any(not self.strangers(c, fid) for c in site.city.neighbors)
+            free = site.city is None or self.ways_out(army)
             involved = [fid, *chasers]
             if free and self.rng.random() < min(rule["max"], max(rule["min"], chance)):
                 lost = self.stragglers(army, pace)
@@ -453,7 +453,8 @@ class Campaign:
         kind = "sea" if sea else "city" if site.city else "field"
         for fid, side in sides.items():
             stats = self.factions[fid].stats
-            stats["lost"] += side["before"] - side["after"]
+            behind = side.get("spare", (0, 0))
+            stats["lost"] += side["before"] - side["after"] + behind[0] - behind[1]
             stats["killed"] += side["kills"]
             stats["hunted"] += side["hunted"]
             stats[{"win": "wins", "lose": "losses"}.get(side["result"], "draws")] += 1
@@ -465,7 +466,8 @@ class Campaign:
             side["prestige"] = self.renown(fid, sides, hostile, total)
         winners = [f for f, s in sides.items() if s["result"] == "win"]
         losers = [f for f, s in sides.items() if s["result"] == "lose"]
-        count = "，".join(f"{self.name(f)} {s['before']}→{s['after']}" for f, s in sides.items())
+        count = "，".join(f"{self.name(f)} {s['before']}→{s['after']}" + (f"，另有 {s['spare'][0]} 人擠不上戰場" if "spare" in s else "")
+                         for f, s in sides.items())
         if winners:
             head = f"{'、'.join(map(self.name, winners))}擊敗{'、'.join(map(self.name, losers)) or '敵軍'}"
         else:
@@ -596,6 +598,8 @@ class Campaign:
             city.stores = max(0.0, city.stores - 1)
         held = self.holding(city, guard_power, sum(a.power * time[a.id] for armies in present.values() for a in armies))
         effort = {}
+        raiders = [min(1.0, a.soldiers / RAID["scale"]) for armies in present.values() for a in armies if a.siege_mode == "raid"]
+        spoils = 1 / max(1.0, sum(raiders))             # 一座城一天只有這麼多東西可搶，來再多部隊也是大家分
         for army in guards if drowned else ():
             for squad in army.squads:
                 squad.morale = max(1.0, squad.morale - REALM["flood"]["morale"])
@@ -606,7 +610,7 @@ class Campaign:
                 mode, share = army.siege_mode, time[army.id] * (1 - held)
                 if mode == "raid":
                     if share > 0.05:
-                        self.raid(army, city, share)
+                        self.raid(army, city, share, spoils)
                     continue
                 if mode == "flood" and drowned:
                     effort[fid] = effort.get(fid, 0) + city.max_defense * REALM["flood"]["defense"] / len(armies)
@@ -721,9 +725,9 @@ class Campaign:
             lost = sum(s.lose(rate * time) for s in army.squads)
             self.factions[army.side].stats["stormed"] += lost
 
-    def raid(self, army, city, part=1.0):
-        """掠奪：奪取金錢與米、補充兵糧，並降低民忠。"""
-        share = part * min(1.0, army.soldiers / RAID["scale"]) * (0.4 + city.loyalty / 170)
+    def raid(self, army, city, part=1.0, spoils=1.0):
+        """掠奪：奪取金錢與米、補充兵糧，並降低民忠。spoils：多支部隊同時掠奪時，每支分到的比例。"""
+        share = part * spoils * min(1.0, army.soldiers / RAID["scale"]) * (0.4 + city.loyalty / 170)
         gold, rice = round(city.base_income * RAID["gold"] * share), round(city.base_farm * RAID["rice"] * share)
         victim, faction = self.factions.get(city.owner), self.factions[army.side]
         if victim:

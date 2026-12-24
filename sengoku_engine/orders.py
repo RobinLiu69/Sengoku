@@ -103,7 +103,7 @@ class Orders:
         city = self.cities[cid]
         if city.owner != faction.id:
             raise RuleError("所在城池不屬於我方")
-        if self.strangers(cid, faction.id):
+        if self.besieged(cid, faction.id):
             raise RuleError("城內有他國部隊，無法進行")
         return city
 
@@ -149,8 +149,7 @@ class Orders:
 
     def order_raise(self, faction, order):
         city = self.supply_city(faction, lookup(self.cities, order.get("city", faction.home), "城池 city"))
-        if len(faction.armies) >= RULES["max_armies"]:
-            raise RuleError(f"部隊數已達上限 {RULES['max_armies']}，請先用 merge 合併")
+        faction.check_room()
         name, formation, specs, leader, notes = parse_army(order, faction, city)
         if notes:
             raise RuleError("；".join(notes))
@@ -217,6 +216,8 @@ class Orders:
         source, target = faction.army(order.get("army")), faction.army(order.get("to"))
         if source is target:
             raise RuleError("不能併入自己")
+        if not source.squads or not target.squads:
+            raise RuleError("部隊今天已併入別的部隊")
         if not source.city or source.city != target.city:
             raise RuleError("兩支部隊必須在同一座城")
         loadouts = {s.loadout for s in target.squads} | {s.loadout for s in source.squads}
@@ -226,7 +227,7 @@ class Orders:
             target.take_in(squad)
         target.food = min(target.food, source.food)
         target.leader = target.leader or source.leader
-        source.squads = []
+        source.squads, source.leader = [], None
 
     def appoint(self, faction, army, kind):
         """任命大將；部隊已有大將時換人（原大將離去）。"""
@@ -385,13 +386,16 @@ class Orders:
                    faction=faction.id, by=other.id, act="break", kind=pact["kind"], until=end)
 
     def order_envoy(self, faction, order):
-        """遣使：致贈金錢、米，或傳一句話給對方。"""
+        """遣使：致贈金錢、米，或傳一句話給對方。每天對每個國家只能一次。"""
         other = self.rival(faction, order.get("to"))
+        if other.id in faction.visited:
+            raise RuleError(f"今天已經遣使到{other.name}")
         gold = as_int(order.get("gold", 0), "金額 gold")
         rice = as_int(order.get("rice", 0), "數量 rice")
         text = as_text(order.get("text"), "", 60)
         if gold < 0 or rice < 0 or not (gold or rice or text):
             raise RuleError("envoy 需要 gold、rice（不可為負）或 text")
+        faction.visited.add(other.id)
         gold, rice = min(gold, faction.gold), min(rice, int(faction.rice))
         faction.gold, other.gold = faction.gold - gold, other.gold + gold
         faction.rice, other.rice = faction.rice - rice, other.rice + rice

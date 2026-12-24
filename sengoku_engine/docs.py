@@ -205,7 +205,10 @@ def limits_table():
         ["開局", f"{r['start_gold']} 金、{r['start_rice']} 米（沒花完會保留）、居城一座"],
         ["曆法", f"一季 {days} 天，四季為一年，第 1 天是春季第 1 天。最多 {r['max_days']} 天"],
         ["兵力", f"**人數沒有上限**，只受資金、米與各城徵兵上限約束。小隊最少 {r['squad_min']} 人"],
-        ["部隊數", f"同時最多 {r['max_armies']} 支部隊，每支最多 {r['max_squads']} 種不同的小隊（相同裝備與位置的小隊會自動合併）"],
+        ["部隊數", f"最多 {r['command']['base']} ＋ {r['command']['city']} × 城數支（上限 {r['max_armies']}），每支最多 {r['max_squads']} 種不同的小隊（相同裝備與位置的小隊會自動合併）"],
+        ["戰場容量", f"會戰每方最多 {r['field']['side']} 個小隊上場，三國以上混戰時合計 {r['field']['all']} 個（每方至少 {r['field']['least']} 個）。"
+                     "由戰力最高的先上，其餘留在後方：打贏時無傷，打輸時跟著潰散，損失比例相同"],
+        ["騷擾", f"城內敵軍合計不到 {r['harass']} 人時，不影響有主之城的收入、徵兵、建築與修復"],
         ["居城", f"基本收入至少 {home['income']}、農產 {home['farm']}、城防 {home['defense']}、每日徵兵上限 {home['recruit']}、建築 {home['slots']} 格"],
         ["軍餉", f"每日支付全軍原價（兵種與裝備）的 {r['upkeep']:.2%}。完全付不出時每日逃散 {r['desertion']:.0%} 兵力，欠一部分則按比例"],
         ["吃米", f"每名士兵每天 {r['ration']} 米。在我方或盟國城內吃國庫的米，並把隨身兵糧補滿；在外吃隨身兵糧（基本 {r['base_food']} 天）"],
@@ -220,7 +223,7 @@ def limits_table():
                  f"收入與農產倍率為 {loyal['floor']:.0%}（民忠 0）到 100%（民忠 100）"],
         ["一揆", f"民忠低於 {loyal['revolt']} 時每日 {loyal['chance']:.0%} 機率發生：沒有我軍駐守就獨立成中立城，有駐軍則損失一些人並平定"],
         ["稅率", "；".join(f"`{k}` {t['name']}：收入與農產 ×{t['rate']}、每日民忠 {t['loyalty']:+g}" for k, t in REALM["tax"].items())],
-        ["城防修復", f"城內沒有敵軍時，每天修復上限的 {REALM['repair']:.0%}；易主後剩上限的 {REALM['captured_defense']:.0%}"],
+        ["城防修復", f"城沒有被敵軍控制時，每天修復上限的 {REALM['repair']:.0%}；易主後剩上限的 {REALM['captured_defense']:.0%}"],
         ["研究", f"每國每天 {REALM['research']} 點，再加上學問所等加成"],
         ["大將", f"任命 {REALM['leader_cost']} 金，最多 {REALM['max_leaders']} 位，每支部隊一位；最高 {REALM['leader_level']['max']} 級，"
                  f"每升一級效果增加 {REALM['leader_level']['step']:.0%}；敗戰時有 {REALM['leader_death']:.0%} 機率陣亡"],

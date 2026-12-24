@@ -217,6 +217,7 @@ class Intel:
         road = {"from": start, "to": city.id, "done": 0.5, "length": city.neighbors[start], "kind": city.roads[start]}
         victim.ghosts.append({"id": f"{blamed}-{source.next_army}", "name": f"第{source.next_army}隊", "as": blamed, "by": faction.id,
                               "road": road, "speed": min([a.speed for a in source.armies], default=3.0), "men": round(men, -2), "until": self.day + rule["days"]})
+        victim.ghosts = victim.ghosts[-rule["most"]:]
         source.next_army += 1
         victim.stats["fooled"] += 1
 

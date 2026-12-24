@@ -402,6 +402,62 @@ class RealmTest(unittest.TestCase):
         match.apply_orders(faction, [{"type": "reinforce", "squad": "F1-1-1", "soldiers": 500000}])
         self.assertEqual((faction.errors, faction.soldiers), ([], 500900))
 
+    def test_army_limit_grows_with_cities(self):
+        tiny, rule = [dict(SPEAR, soldiers=10)], RULES["command"]
+        match = ready({"build": lambda info: {"armies": [{"squads": tiny}] * 60}}, {})
+        faction = match.factions["F1"]
+        self.assertEqual(len(faction.armies), rule["base"] + rule["city"])
+        more = {"type": "raise", "city": "gifu", "squads": tiny}
+        match.apply_orders(faction, [more])
+        self.assertIn("上限", faction.errors[-1])
+        give(match, "F1", "gujo", "kiyosu")
+        match.set_command(match.domains()[0])
+        match.apply_orders(faction, [more] * 9)
+        self.assertEqual(len(faction.armies), rule["base"] + 3 * rule["city"])
+        give(match, "F2", "gujo", "kiyosu")
+        match.set_command(match.domains()[0])
+        self.assertEqual(len(faction.armies), rule["base"] + 3 * rule["city"])      # 丟了城，已有的部隊不會解散
+
+    def test_a_handful_of_men_cannot_paralyse_a_city(self):
+        match = ready({}, {"build": one_army(dict(SPEAR, soldiers=RULES["harass"] - 1))})
+        place(match, match.factions["F2"].armies[0], "gifu")
+        order = {"type": "raise", "city": "gifu", "squads": [SPEAR]}
+        match.apply_orders(match.factions["F1"], [order])
+        self.assertEqual((len(match.factions["F1"].armies), match.besieged("gifu", "F1")), (1, False))
+        match.factions["F2"].armies[0].squads[0].soldiers = RULES["harass"]
+        match.locate()
+        match.apply_orders(match.factions["F1"], [order])
+        self.assertEqual((len(match.factions["F1"].armies), match.besieged("gifu", "F1")), (1, True))
+
+    def test_splitting_raiders_brings_no_extra_loot(self):
+        def loot(parts):
+            match = ready({"build": lambda info: {"armies": [{"squads": [dict(SPEAR, soldiers=600 // parts)]}] * parts}}, {})
+            for army in match.factions["F1"].armies:
+                army.siege_mode = "raid"
+                place(match, army, "gujo")
+            match.besiege(match.cities["gujo"])
+            return match.factions["F1"].stats["looted"]
+        self.assertGreater(loot(1), 0)
+        self.assertLessEqual(loot(6), loot(1) + 6)
+
+    def test_scattered_pickets_cannot_cut_off_a_retreat(self):
+        for pickets, escaped in ((10, True), (150, False)):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=500))}, {"build": lambda info: {"armies": [
+                {"squads": [dict(SPEAR, soldiers=pickets)]}] * 8}})
+            army, around = match.factions["F1"].armies[0], list(match.cities["gifu"].neighbors)
+            for picket, cid in zip(match.factions["F2"].armies, around):
+                place(match, picket, cid)
+            match.withdraw(army, routed=True)
+            self.assertEqual((bool(army.squads), army.road is not None), (escaped, escaped))
+
+    def test_a_merged_army_cannot_lend_its_leader_again(self):
+        match = ready({"build": lambda info: {"armies": [{"squads": [SPEAR]}] * 3}}, {})
+        faction = match.factions["F1"]
+        match.apply_orders(faction, [{"type": "appoint", "army": "F1-1", "leader": "rider"},
+                                     {"type": "merge", "army": "F1-1", "to": "F1-2"}, {"type": "merge", "army": "F1-1", "to": "F1-3"}])
+        self.assertEqual([a.leader.kind if a.leader else None for a in faction.armies], ["rider", None])
+        self.assertEqual(len(faction.errors), 1)
+
     def test_transfer_merge_and_redirect(self):
         match = ready({"build": one_army(SPEAR, BOW)}, {})
         faction = match.factions["F1"]
@@ -505,6 +561,17 @@ class DiplomacyTest(unittest.TestCase):
         seen = [event for late, event in match.events_for(two, {})]
         self.assertEqual((seen[0]["text_said"], seen[0]["by"], seen[0]["faction"]), ("共討濱松", "me", "F1"))
         self.assertEqual(match.events_for(match.factions["F3"], dict.fromkeys(match.cities, 3)), [])
+
+    def test_envoys_cannot_flood_the_news(self):
+        match = ready({}, {}, {})
+        one, two = match.factions["F1"], match.factions["F2"]
+        match.apply_orders(one, [{"type": "envoy", "to": "F2", "text": "喂"}] * 100 + [{"type": "envoy", "to": "F3", "text": "喂"}])
+        self.assertEqual([e["by"] for e in events(match, "envoy")], ["F2", "F3"])
+        self.assertIn("今天已經遣使", one.errors[0])
+        two.mail = [(0, {"type": "envoy", "mine": True})] * 500             # 就算收到再多書信，要緊的消息仍排在前面
+        match.event("tech", "要事", ["F2"], faction="F2")
+        match.deliver_events(two, match.domains()[0]["F2"])
+        self.assertEqual(two.events[0]["type"], "tech")
 
     def test_plots_hit_the_target_city(self):
         match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)}, {})
@@ -871,6 +938,9 @@ class IntelTest(unittest.TestCase):
         self.assertEqual((two.ghosts, events(match, "exposed")[0]["faction"]), ([], "F1"))
         two.spies.clear()
         match.forge(one, two, match.cities["kofu"], {})
+        for _ in range(3 * self.rule["forge"]["most"]):
+            match.forge(one, two, match.cities["kofu"], {})
+        self.assertEqual(len(two.ghosts), self.rule["forge"]["most"])       # 再多的假消息也塞不滿情報
         for _ in range(self.rule["forge"]["days"] + 1):
             match.play_day()
         self.assertEqual(two.ghosts, [])                                    # 日久自破
@@ -1468,6 +1538,32 @@ class BattleTest(unittest.TestCase):
         kills = [sum(self.fight(mine, foe, seed=s)[0]["sides"]["F1"]["kills"] for s in range(12)) for mine in (whole, parts)]
         self.assertLess(kills[1] / kills[0], 1.03)
         self.assertGreater(kills[1] / kills[0], 0.8)        # 先潰逃的小隊會動搖友軍，所以略為吃虧，但不至於崩盤
+
+    def test_a_battlefield_only_holds_so_many_squads(self):
+        def horde(armies):
+            for i in range(9):
+                extra = Army(f"F1-{i + 2}", "F1", "x", "gyorin", "x")
+                extra.moved = True
+                for j, gear in enumerate(("none", "hyoro", "kusuribako", "hashigo")):
+                    extra.add(dict(SPEAR, soldiers=10 + i + j, gear=gear))
+                armies["F1"].append(extra)
+        room, seen = RULES["field"], []
+
+        def look(state):
+            seen.append((len(state["my_squads"]), len(state["enemy_squads"])))
+            return {}
+        for foe, result in ((1, "win"), (5000, "lose")):
+            report, armies, battle, _ = self.fight([dict(SPEAR, soldiers=300)], [dict(SPEAR, soldiers=foe)], look, look, setup=horde)
+            side = report["sides"]["F1"]
+            self.assertEqual((len(side["roster"]), len(battle.spare["F1"]), side["result"]), (room["side"], 37 - room["side"], result))
+            self.assertIn(300, [row[6] for row in side["roster"]])          # 主力先上場
+            before, after = side["spare"]
+            self.assertEqual(before, min(10 + i + j for i in range(9) for j in range(4)))
+            self.assertTrue(after == before if result == "win" else after < before)
+        self.assertLessEqual(max(max(pair) for pair in seen), room["side"])
+        for nations, share in ((3, room["all"] // 3), (12, room["least"])):     # 多國混戰時各方分到的位置較少
+            chosen = Battle.deploy({f"F{n}": armies["F1"] for n in range(nations)})[0]
+            self.assertEqual({len(rows) for rows in chosen.values()}, {share})
 
     def test_army_wide_effect_needs_enough_carriers(self):
         def aura(drummers):

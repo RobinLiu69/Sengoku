@@ -33,6 +33,7 @@ def condense(issues):
             for text, days in groups.items()]
 
 
+MAX_ISSUES = 5000               # 每國最多記錄幾筆執行問題
 SECRETS = ("envoy", "spy", "intercept", "exposed", "plot")       # 只有當事國知道、但回放會公開的事件
 
 
@@ -107,7 +108,8 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
 
     def problem(self, fid, text, detail=""):
         """detail 只給玩家程式看；戰報用不含編號的 text，同類問題才能合併。"""
-        self.issues[fid].append(f"第 {self.day} 天：{text}")
+        if len(self.issues[fid]) < MAX_ISSUES:
+            self.issues[fid].append(f"第 {self.day} 天：{text}")
         errors = self.factions[fid].errors
         if len(errors) < 30:
             errors.append(f"{text}（{detail}）" if detail else text)
@@ -133,6 +135,25 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         if not present or (len(present) == 1 and fid in present):
             return False
         return any([other != fid and not self.friendly(fid, other) for other in present])
+
+    def intruders(self, city, fid):
+        """城內對 fid 有敵意的他國部隊共有多少人。"""
+        return sum([a.soldiers for other, group in self.garrison.get(city, {}).items() if other != fid and not self.friendly(fid, other)
+                    for a in group])
+
+    def ways_out(self, army):
+        """部隊能退往哪些鄰城：小股敵軍攔不住大軍。"""
+        return [c for c in self.cities[army.city].neighbors if self.intruders(c, army.side) <= army.soldiers * RULES["cordon"]]
+
+    def besieged(self, city, fid):
+        """城的出入是否被他國部隊控制。敵軍太少時只是騷擾，城主照常收稅、徵兵；中立城沒有人主持，有部隊來就算。"""
+        return self.strangers(city, fid) and (not fid or self.intruders(city, fid) >= RULES["harass"])
+
+    def set_command(self, owned):
+        """各國指揮得動的部隊數，依城數決定；已經超過的部隊不會解散，但不能再增加。"""
+        rule = RULES["command"]
+        for faction in self.factions.values():
+            faction.army_limit = min(RULES["max_armies"], rule["base"] + rule["city"] * len(owned[faction.id]))
 
     def ask(self, fn, states):
         """同時呼叫多位玩家的函式；沒寫或出錯的玩家不會出現在結果裡。states 可用 Lazy，輪到該玩家時才準備資料。"""

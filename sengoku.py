@@ -20,7 +20,7 @@ from sengoku_engine.catalog import ARMORS, FORMATIONS, GEARS, ROWS, RULES, UNITS
 from sengoku_engine.match import Match  # noqa: E402
 from sengoku_engine.realm import DOCTRINES, REALM, TECHS  # noqa: E402
 from sengoku_engine.sandbox import LoadError, LocalPlayer, PlayerProcess  # noqa: E402
-from sengoku_engine.war import capacity, enlist, find_players, run_wars  # noqa: E402
+from sengoku_engine.war import capacity, enlist, find_players, fresh_seed, run_wars  # noqa: E402
 from sengoku_engine.worldmap import MAPS, load_map  # noqa: E402
 
 OUTPUT = os.path.join(ROOT, "output")
@@ -99,6 +99,12 @@ def show_standings(standings, limit=None):
               f"{'、'.join(map(str, r['ranks']))}{'' if r['bot'] else '  ←玩家'}")
 
 
+def warn_isolation(entries):
+    """作業系統沒有把關時提醒主辦者。"""
+    if any(e["guard"] != "kernel" for e in entries):
+        print("[提醒] 這台電腦不支援核心層級的隔離，只執行你信任的人交來的檔案；要公開徵件請在 Linux 上執行")
+
+
 def cmd_check(args):
     if not show_build(args.player):
         return 1
@@ -127,11 +133,13 @@ def cmd_war(args):
     if total > limit:
         print(f"{MAPS[args.map]['name']}最多 {limit} 國")
         return 1
-    entries, failed = enlist(paths, sparring(args.bots), total, args.seed)
+    seed = fresh_seed() if args.seed is None else args.seed
+    entries, failed = enlist(paths, sparring(args.bots), total, seed)
+    warn_isolation(entries)
     clean(folder)
-    standings, _ = run_wars(entries, folder, args.rounds, args.seed, args.map, args.days, failed)
+    standings, _ = run_wars(entries, folder, args.rounds, seed, args.map, args.days, failed)
     show_standings(standings)
-    print(f"\n結果頁：{os.path.join(folder, 'index.html')}（含回放與每位玩家的戰報）")
+    print(f"\n結果頁：{os.path.join(folder, 'index.html')}（含回放與每位玩家的戰報）｜重現這場：--seed {seed}")
     return 0
 
 
@@ -171,7 +179,7 @@ def main():
     sub.add_argument("--nations", type=int, help="總國數；玩家不足時由陪練補滿，0 表示不加陪練（預設為城數的 1/6，日本全圖 24 國）")
     sub.add_argument("--map", choices=MAPS, default="japan",
                      help="、".join(f"{k}={m['name']}（最多 {capacity(k)} 國）" for k, m in MAPS.items()))
-    sub.add_argument("--seed", type=int, default=1, help="亂數種子；相同種子可重現同一場")
+    sub.add_argument("--seed", type=int, help="亂數種子；相同種子可重現同一場。預設隨機產生並印出，正式比賽請用預設")
     sub.add_argument("--bots", choices=LEVELS, default="normal", help="、".join(f"{k}={v}" for k, v in LEVELS.items()))
     sub.add_argument("--days", type=positive, help=f"天數上限（預設 {RULES['max_days']}）")
     sub.set_defaults(run=cmd_war)
