@@ -1023,7 +1023,7 @@ return {
 | `factions` | 其他國家：`{國家 id: {"name", "alive", "doctrine", "prestige", "cities", "home", "techs", "gold", "rice", "soldiers", "spied"}}`。前四項人人皆知；`cities` 是依你所知算出的城數；後面幾項是上次在對方居城的細作探得的，日期是 `spied`；沒探過時 `techs` 是空的，其餘都是 `None`，連居城在哪裡也不知道（盟友的居城除外） |
 | `cities` | `{城 id: 城}`，全國的城，由近開局居城排到遠；[沒看過或沒探過的欄位是 `None`](#視野與詳細程度) |
 | `distance` | `distance[a][b]` 為任兩城的最短路程（含海路） |
-| `my_armies`、`enemy_armies` | 部隊 list，都是使番最新的報告；`enemy_armies` 是看得到的他國部隊（包含盟友的，也可能混有[偽報](#虛實與偽報)），多一個 `faction` 欄位 |
+| `my_armies`、`enemy_armies` | 部隊 list，都是使番最新的報告；`enemy_armies` 是看得到的他國部隊（包含盟友的，也可能混有[偽報](#虛實與偽報)），多一個 `faction` 欄位，依國家、部隊編號排列 |
 | `events` | 今天早上收到的消息，見下表 |
 | `errors` | 昨天被拒絕的指令與程式錯誤（文字 list） |
 

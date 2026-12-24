@@ -272,9 +272,37 @@ def engage(state): return "attack"
         text = Report(match.replay(), "F1").render({"issues": [], "printed": ""}, 1)
         self.assertIn("**後排無法出手**：打刀", text)
 
+    def test_tied_formations_keep_the_order_of_use(self):
+        shapes = list(catalog.FORMATIONS)[:6]
+        armies = [f"F1-{i}" for i in range(1, 7)]
+        report = Report.__new__(Report)
+        report.fid = "F1"
+        report.battles = [{"armies": [[a] for a in armies], "formations": dict(zip(armies, shapes)), "sides": {"F1": {"result": "win"}}}]
+        self.assertEqual(report.formations(), "；".join(f"{catalog.FORMATIONS[s]['name']} 1/1" for s in shapes))
+
     def test_same_seed_reproduces_the_same_war(self):
         first, second = (play_war(self.entries, 9, "chubu", max_days=60)[0] for _ in range(2))
         self.assertEqual(json.dumps(first), json.dumps(second))
+
+    def test_hash_seed_changes_nothing(self):
+        """Python 每次執行的字串雜湊都不同；玩家收到的內容、回放與戰報不可以跟著改變。"""
+        code = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from sengoku_engine import docs
+from sengoku_engine.report import Report
+from sengoku_engine.war import play_war
+replay, notes = play_war(json.loads(sys.argv[2]), 9, "chubu", max_days=100)
+reports = [Report(replay, fid).render(note, 1) for fid, note in zip(replay["factions"], notes)]
+print(json.dumps([docs.sample_input(sys.argv[1]), replay, reports]))
+"""
+        runs = [subprocess.Popen([sys.executable, "-c", code, ROOT, json.dumps(self.entries)], stdout=subprocess.PIPE,
+                                 env=dict(os.environ, PYTHONHASHSEED=str(seed))) for seed in (1, 2, 3)]
+        outputs = [run.communicate()[0] for run in runs]
+        self.assertEqual([run.returncode for run in runs], [0, 0, 0])
+        for other in outputs[1:]:
+            for name, one, two in zip(("sample_input", "replay", "reports"), json.loads(outputs[0]), json.loads(other)):
+                self.assertTrue(json.dumps(one) == json.dumps(two), f"{name} 會隨雜湊種子改變")       # 內容太長，不列出差異
 
     def test_example_and_bots_run_without_program_errors(self):
         _, notes = play_war(self.entries, 3, "chubu")

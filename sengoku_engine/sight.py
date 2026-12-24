@@ -27,6 +27,12 @@ def relation(fid, owner):
     return "neutral" if owner is None else "me" if owner == fid else owner
 
 
+def roster(aid):
+    """部隊 id 的排序依據：先依國家，再依編號（F2-10 排在 F2-9 之後）。"""
+    fid, _, number = aid.partition("-")
+    return int(fid[1:]), int(number)
+
+
 def glimpse(view, detail):
     """依情報的詳細程度，遮去部隊資料中看不出來的部分。遠望的人數與戰力由 Vision.estimate() 另外填入。"""
     if detail >= DEEP:
@@ -227,7 +233,7 @@ class Vision:
         faction.fresh.add(cid)
 
     def read_reports(self, faction):
-        """今天送達的報告：更新帳本，回傳看得見的他國部隊 [（國家, 部隊 id, 詳細程度, 幾天前, 假情報的倍率）]。"""
+        """今天送達的報告：更新帳本，回傳看得見的他國部隊 [（國家, 部隊 id, 詳細程度, 幾天前, 假情報的倍率）]，依 roster() 排列。"""
         fid, (delays, rings) = faction.id, self.rides(faction)
         if faction.rides is not delays:             # 使番的路程改變了（遷居城、新的烽火台、被圍）
             if faction.rides is not None:
@@ -275,7 +281,7 @@ class Vision:
             faction.book[cid] = (*faction.book[cid][:VISIBLE], False, None)
             faction.fresh.add(cid)
         faction.lit = lit
-        return found
+        return sorted(found, key=lambda row: roster(row[1]))        # 城池是從集合取出的，順序每次執行都不同
 
     def own_reports(self, faction):
         """自己部隊的最新報告：[（部隊 id, 幾天前）]。遠方的部隊看到的是使番出發時的樣子，連覆沒的消息也會遲到。"""
@@ -417,6 +423,7 @@ class Vision:
             foes, mine, ghosts, known = self.read_reports(me), self.own_reports(me), self.ghosts(me), self.dossiers(me)
             pages, today = self.diary, self.day
             self.chronicle(me, foes, mine)
+            ids = [aid for _, aid, *_ in foes] + [g["id"] for g in ghosts]
             if self.packed(fid):
                 nation = shared
                 mine = [(pages[late].blob(aid, DEEP), today - late) for aid, late in mine]
@@ -429,6 +436,8 @@ class Vision:
                 mine = [{**glimpse(pages[late].views[aid], DEEP), "seen": today - late} for aid, late in mine]
                 foes = [{**self.foe_view(fid, pages[late], side, aid, level, lie), "faction": side, "seen": today - late}
                         for side, aid, level, late, lie in foes] + [{**g, "seen": today} for g in ghosts]
+            if ghosts:          # 虛報的部隊依編號排進真的部隊之間，從順序看不出真假
+                foes = [foe for _, foe in sorted(zip(ids, foes), key=lambda row: roster(row[0]))]
             return {**calendar, "me": self.me(me, income[fid], farm[fid]), "factions": nation, **({"known": known} if nation is shared else {}),
                     "cities": self.sight(me), "my_armies": mine, "enemy_armies": foes,
                     "events": me.events, "errors": errors[fid]}

@@ -1,4 +1,5 @@
 """規則測試：道具、地圖、天候、內政、外交、行軍、攻城與會戰。執行：python -m unittest discover tests"""
+import marshal
 import random
 import unittest
 
@@ -963,6 +964,22 @@ class IntelTest(unittest.TestCase):
         for _ in range(self.rule["forge"]["days"] + 1):
             match.play_day()
         self.assertEqual(two.ghosts, [])                                    # 日久自破
+
+    def test_enemy_armies_are_listed_by_nation_and_number(self):
+        """他國部隊依國家與編號排列；虛報的部隊也照編號排進去，從順序看不出真假。"""
+        many = {"build": lambda i: {"armies": [{"squads": [SPEAR]}] * 2}}
+        match = ready({}, {}, many, many)
+        three, four = match.factions["F3"], match.factions["F4"]
+        for army in three.armies + four.armies:
+            place(match, army, "suwa")
+        four.armies[0].id = "F4-10"                                         # 編號比大小，不是比字串
+        match.forge(match.factions["F1"], match.factions["F2"], match.cities["kofu"], {"as": "F3"})
+        match.day = 1
+        want = ["F3-1", "F3-2", "F3-3", "F4-2", "F4-10"]
+        self.assertEqual([g["id"] for g in match.factions["F2"].ghosts], ["F3-3"])
+        self.assertEqual([a["id"] for a in self.look(match, "F2")["enemy_armies"]], want)
+        match.players["F2"].packed = True                                   # 傳給獨立行程的精簡格式也一樣
+        self.assertEqual([marshal.loads(row[1])["id"] for row in self.look(match, "F2")["enemy_armies"]], want)
 
     def test_letters_crossing_enemy_land_can_be_read(self):
         match, one, army = self.distant()

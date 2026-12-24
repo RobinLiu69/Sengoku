@@ -298,7 +298,7 @@ class Report:
         """各陣形的使用次數與勝率。"""
         used = {}
         for b in self.battles:
-            for shape in {b["formations"][a[0]] for a in b["armies"] if a[0].startswith(self.fid + "-")}:
+            for shape in dict.fromkeys(b["formations"][a[0]] for a in b["armies"] if a[0].startswith(self.fid + "-")):
                 row = used.setdefault(shape, [0, 0])
                 row[0] += b["sides"][self.fid]["result"] == "win"
                 row[1] += 1
