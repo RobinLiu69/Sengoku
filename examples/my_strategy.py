@@ -1,4 +1,4 @@
-"""戰國 AI 兵法 — 玩家範例。複製這個檔案、改成自己的戰術，交出這一個 .py 檔即可。
+"""戰國 AI 兵法 — 玩家範例。複製這個檔案、改成自己的策略，交出這一個 .py 檔即可。
 
 四個函式：
     build(info)     開局：選家風、排研究順序、編成部隊（必要）
@@ -6,7 +6,7 @@
     engage(state)   與他國部隊相遇時，決定要不要開戰（可省略）
     battle(state)   會戰中每回合指揮各小隊（可省略）
 
-這份範例寫得中規中矩，刻意留了幾個弱點；README「教學」一章示範怎麼看戰報把它們找出來。
+這份範例只示範各種指令怎麼寫，不是推薦的打法。
 
 自我檢查：在本檔所在資料夾執行 `python my_strategy.py`（需要同資料夾的 sample_input.json）。
 """
@@ -186,16 +186,13 @@ def engage(state):
 
 # ------------------------------------------------------------------ 4. 會戰指揮
 def battle(state):
-    """只在兩種情況插手，其餘交給預設戰術。"""
-    # 第 2 回合起戰力不到敵方四成：撤退。前排先堅守一回合殿後，其他人就不容易被追上
+    """示範三種寫法：全軍同一個命令、指定某幾支小隊、其餘交給預設戰術。"""
     if state["round"] >= 2 and state["my_power"] < state["enemy_power"] * 0.4:
-        others = [s["id"] for s in state["my_squads"] if s["row"] != "front"]
-        return dict({"all": "guard" if others else "retreat"}, **dict.fromkeys(others, "retreat"))
-    # 敵方有騎馬隊時，長柄兵前兩回合堅守，讓對方的突擊撞上槍陣
+        return {"all": "retreat"}                                   # 全軍撤退
     orders = {}
-    if state["round"] <= 2 and any(e["mounted"] for e in state["enemy_squads"]):
+    if state["round"] == 1:                                         # 第 1 回合近戰還打不到人，前排先堅守
         for squad in state["my_squads"]:
-            if squad["weapon_class"] == "polearm" and squad["row"] == "front":
+            if squad["row"] == "front":
                 orders[squad["id"]] = "guard"
     return orders
 

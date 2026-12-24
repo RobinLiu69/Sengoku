@@ -22,7 +22,7 @@
    python sengoku.py war --rounds 5
    ```
 
-4. 開啟 `output/war/index.html` 看總排名與每場回放。把 `report_玩家檔名_場次.md`（戰報）和 `war_場次.html`（回放）交還玩家，他們就能依 README 的「教學」和 AI 檢討，再交新版本。
+4. 開啟 `output/war/index.html` 看總排名與每場回放。把 `report_玩家檔名_場次.md`（戰報）和 `war_場次.html`（回放）交還玩家，他們就能檢討，再交新版本。
 
 每次執行 `war` 會覆蓋上一次的結果，想保留請先把 `output/war` 整個資料夾複製走。
 

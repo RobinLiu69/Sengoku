@@ -86,7 +86,7 @@ def show_build(path):
     idle = {WEAPONS[s.weapon]["name"] for a in faction.armies for s in a.squads
             if s.row == "rear" and not WEAPONS[s.weapon]["rear_power"]}
     if idle:
-        print(f"  [提醒] {'、'.join(sorted(idle))}不能從後排攻擊，請改放前排或側翼")
+        print(f"  [提醒] {'、'.join(sorted(idle))}不能從後排攻擊，卻排在後排")
     for line in match.issues["F1"]:
         print("  [警告]", line)
     return True

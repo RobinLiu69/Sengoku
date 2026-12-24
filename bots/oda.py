@@ -218,7 +218,7 @@ def stubborn(city, guard, power):
 
 
 def wear_down(state, me, a, city, held, gold):
-    """守軍死守時的奇招：估計斷糧、坑道、水攻各要幾天，選最快的。"""
+    """估計各種攻城方式要幾天，選最快的。"""
     low, days = city["castle"] == "water" or city["terrain"] == "marsh", {"encircle": city["stores"] + 6}
     sappers = sum(s["soldiers"] * CATALOG["units"]["engineer"]["siege"] for s in a["squads"] if s["unit"] == "engineer")
     if "siegecraft" in me["techs"] and sappers and not low:
