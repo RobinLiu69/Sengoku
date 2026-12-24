@@ -272,8 +272,10 @@ D.events = D.events.map(([day, type, text, city, who, by, road]) => ({ day, type
 /* ---------- 視角：某國當天早上所知的情況 ---------- */
 let eyes = -1;                                               // -1 為全知，否則是國家
 const LEVELS = ['', '遠望', '偵知', '內情', '自軍'];
-// 城池的編碼：（所知的城主 + 1）× 100 +（消息幾天前 + 1，沒有消息為 0）× 10 + 是否看得到城內
-const cityNews = v => ({ owner: Math.floor(v / 100) - 1, late: Math.floor(v / 10) % 10 - 1, probed: v % 10 });
+// 城池的編碼：（所知的城主 + 1）× 100 +（消息幾天前 + 1，沒有消息為 0）× 10 + 看得到城內（1）、城頭有旗幟（2）
+const cityNews = v => ({ owner: Math.floor(v / 100) - 1, late: Math.floor(v / 10) % 10 - 1, probed: v % 2, banner: v % 10 > 1 });
+// 只看得到城頭的旗幟，不知道守軍有多少人的城
+const shrouded = i => { const news = known(i); return news.banner && news.owner !== eyes && !sights().some(s => s.a.f === news.owner && val(s.a.spot, s.day) === i); };
 const known = (i, f = eyes) => { const t = N[f].eyes.city.get(i); return cityNews((t && val(t, at)) ?? 0); };
 function lastSeen(i, inside, f = eyes) {                     // 最後一次得到消息的日子；開局的情況人人皆知，算第 0 天
   const t = N[f].eyes.city.get(i);
@@ -430,7 +432,7 @@ function drawMode() {
   const items = MODES[mode].legend?.() || [];
   $('legend').hidden = !items.length && eyes < 0;
   $('legend').replaceChildren(...items.map(([c, t]) => { const i = el('i', { class: 'chip' }); i.style.background = c; return el('span', {}, i, String(t)); }),
-    ...(eyes < 0 ? [] : [['▨', '沒有新消息'], ['？', '遠望，人數是估計'], ['虛', '偽報'], ['諜', '我方細作']].map(([c, t]) => el('span', {}, el('b', { class: 'sign' }, c), t))));
+    ...(eyes < 0 ? [] : [['▨', '沒有新消息'], ['？', '遠望，人數是估計'], ['旗', '有守軍，人數不明'], ['虛', '偽報'], ['諜', '我方細作']].map(([c, t]) => el('span', {}, el('b', { class: 'sign' }, c), t))));
   setView(view);
 }
 const skies = REGIONS.map(r => {
@@ -491,6 +493,16 @@ function drawSpies(k) {
     const g = sv('g', { transform: `translate(${C[c].x} ${C[c].y}) scale(${k})`, 'data-tip': `${N[f].name}的細作\n${C[c].name}・${lie ? '已被收買，送回的是假情報' : !inside ? '在途中' : act === 'stay' ? '潛伏中' : '探查中'}` });
     g.append(sv('circle', { cx: -17, cy: 3, r: 8.5, fill: lie ? '#a5281f' : inside ? '#cfa95f' : '#0b1120', stroke: lie ? '#fff' : '#cfa95f', 'stroke-width': 1.4 }), sv('text', { class: 'glyph', x: -17, y: 3.5, 'font-size': 10.5, fill: lie ? '#fff' : inside ? '#14100a' : '#cfa95f' }, '諜'));
     spyLayer.append(g);
+  }
+  if (eyes >= 0) {
+    const manned = new Set(sights().map(s => `${s.a.f},${val(s.a.spot, s.day)}`));
+    C.forEach((c, i) => {
+      const news = known(i);
+      if (!news.banner || news.owner === eyes || manned.has(`${news.owner},${i}`)) return;
+      const g = sv('g', { transform: `translate(${c.x} ${c.y}) scale(${k})`, 'data-tip': `${c.name}\n城頭有守軍的旗幟，人數不明\n派斥候或細作才查得清楚` });
+      g.append(sv('circle', { cx: 17, cy: 3, r: 8.5, fill: '#0b1120', stroke: '#c9d2e6', 'stroke-width': 1.2, 'stroke-dasharray': '3 2' }), sv('text', { class: 'glyph', x: 17, y: 3.5, 'font-size': 10.5, fill: '#c9d2e6' }, '旗'));
+      spyLayer.append(g);
+    });
   }
   for (const c of silent) spyLayer.append(sv('circle', { cx: C[c].x, cy: C[c].y, r: 24 * k, fill: 'none', stroke: '#e98a7a', 'stroke-width': 2 * k, 'stroke-dasharray': `${5 * k} ${4 * k}`, 'data-tip': `${C[c].name}\n補給被切斷，音訊斷絕` }));
 }
@@ -744,7 +756,7 @@ function armyIntel(a) {
 function cityIntel(i) {
   if (eyes < 0) return null;
   const news = known(i), o = val(C[i].owner, at), day = lastSeen(i, true);
-  return el('div', { class: 'intel' }, el('p', {}, chip(eyes), `${N[eyes].name}以為這是${nation(news.owner)}的城，`, news.late >= 0 ? `消息是${ago(news.late)}的` : `最後的消息是${dayName(lastSeen(i, false))}`, '。', news.owner === o ? '' : el('span', { class: 'bad' }, `其實已歸${nation(o)}。`)),
+  return el('div', { class: 'intel' }, el('p', {}, chip(eyes), `${N[eyes].name}以為這是${nation(news.owner)}的城，`, news.late >= 0 ? `消息是${ago(news.late)}的` : `最後的消息是${dayName(lastSeen(i, false))}`, '。', news.owner === o ? '' : el('span', { class: 'bad' }, `其實已歸${nation(o)}。`), shrouded(i) ? el('span', { class: 'bad' }, '城頭有守軍的旗幟，但不知道有多少人。') : ''),
     el('p', { class: 'mute' }, news.probed ? '城內的情況看得一清二楚。' : `城內的情況停在${dayName(day)}：民忠 ${val(C[i].loyalty, day)}、收入 ${val(C[i].income, day)}。`));
 }
 const spyLine = (f, act, inside, lie) => `${inside ? act === 'stay' ? '潛伏中' : '探查中' : '在途中'}${lie ? '，已被收買，送回假情報' : ''}`;

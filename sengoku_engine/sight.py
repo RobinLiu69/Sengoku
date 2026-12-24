@@ -19,7 +19,7 @@ from .realm import DOCTRINES, GUISES, REALM, ROUTES
 HIDING = 0.3                # 地形掩蔽達到這個程度，埋伏的部隊才不會被發現
 FAR, NEAR, DEEP = 1, 2, 3   # 情報的詳細程度：遠望、偵知、內情
 COLUMNS = (*LIVE, "seen", "probed", "delay", "visible")     # 城池每天會變動的欄位
-OWNER, SEEN, PROBED, DELAY, VISIBLE = 0, len(LIVE), len(LIVE) + 1, len(LIVE) + 2, len(LIVE) + 3
+OWNER, GARRISON, SEEN, PROBED, DELAY, VISIBLE = 0, LIVE.index("garrison"), len(LIVE), len(LIVE) + 1, len(LIVE) + 2, len(LIVE) + 3
 SECRETS = ("gold", "rice", "soldiers", "techs", "home")     # 要在對方居城有細作才知道的國情
 
 
@@ -47,6 +47,7 @@ class Page:
         self.rows = {}          # {城: City.live()}
         self.views = {}         # {部隊 id: 完整資料}
         self.near = {}          # {城: [（國家, 部隊 id, 是否在路上）]}，不含隱蔽的部隊
+        self.walled = {}        # {城: [（國家, 部隊 id）]}，守在自家城牆後的部隊
         self.veiled = {}        # {城: [（國家, 部隊 id, 看得穿的國家）]}，隱蔽在城內的部隊
         self.places = {}        # {國家: {部隊 id: （地點, 地點）}}
         self.outlook = {}       # {國家: （{城: 詳細程度}, 路上看得清楚的城, {城: 假情報的倍率}）}
@@ -153,10 +154,21 @@ class Vision:
         terrain = self.cities[army.city].terrain if army.city else ROUTES[army.road["kind"]]["terrain"]
         return TERRAIN[terrain]["cover"] >= HIDING
 
+    def behind_walls(self, army):
+        """守在自己或盟國城裡的部隊：從遠處只看得到城牆與旗幟，看不出有多少人。"""
+        owner = army.city and self.cities[army.city].owner
+        return bool(owner) and (owner == army.side or self.allied(owner, army.side))
+
+    def banner(self, city):
+        """城頭有沒有守軍的旗幟；隱蔽或偃旗息鼓的守軍不會露出行跡。"""
+        return any([a.guise != "small" and not self.hidden(a) for a in self.guards(city)])
+
     # ---------------------------------------------------------------- 報告
     def write_page(self, alive, owned):
         """記下今天早晨的實況。"""
         page = Page(self.day)
+        for cid in self.cities:
+            self.cities[cid].manned = cid in self.garrison and self.banner(self.cities[cid])
         page.rows = {c.id: c.live() for c in self.cities.values()}
         for faction in alive:
             fid = faction.id
@@ -165,7 +177,9 @@ class Vision:
                 page.views[army.id] = army.view()
                 road = army.road
                 places[army.id] = ends = (road["from"], road["to"]) if road else (army.city, army.city)
-                if not self.hidden(army):
+                if not self.hidden(army) and self.behind_walls(army):
+                    page.walled.setdefault(army.city, []).append((fid, army.id))
+                elif not self.hidden(army):
                     for c in ends if road else ends[:1]:
                         page.near.setdefault(c, []).append((fid, army.id, bool(road)))
                 elif army.city:
@@ -237,6 +251,9 @@ class Vision:
                         level = DEEP if side in friends else detail if not road else NEAR if c in patrol else FAR
                         if best.get(aid, (0, 0))[1] < level:
                             best[aid] = side, level, None if road else lie
+                for side, aid in page.walled.get(c, ()):
+                    if side != fid and (detail >= NEAR or side in friends):
+                        best[aid] = side, DEEP if side in friends else detail, lie
                 for side, aid, viewers in page.veiled.get(c, ()):
                     if side != fid and (detail == DEEP or fid in viewers):
                         best[aid] = side, detail, lie
@@ -411,10 +428,10 @@ class Vision:
         foes：[（國家, 部隊 id, 詳細程度, 幾天前, 假情報倍率）]；mine：[（部隊 id, 幾天前）]。
         """
         fid, today, note = faction.id, self.day, {}
-        cities = [(row[OWNER], row[DELAY] if row[VISIBLE] else -1, row[PROBED]) for row in faction.book.values()]
+        cities = [(row[OWNER], row[DELAY] if row[VISIBLE] else -1, row[PROBED], row[GARRISON]) for row in faction.book.values()]
         before = self.drawn.get((fid, "cities")) or [None] * len(cities)
         # 每天都更新的城內情況只記「是否更新」，不記日期
-        cities = [(owner, late, late >= 0 and probed == today - late) for owner, late, probed in cities]
+        cities = [(owner, late, (late >= 0 and probed == today - late) + 2 * manned) for owner, late, probed, manned in cities]
         self.drawn[fid, "cities"] = cities
         note["cities"] = [(i, *now) for i, (now, old) in enumerate(zip(cities, before)) if now != old]
         seen = {}

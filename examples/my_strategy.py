@@ -56,13 +56,15 @@ def where(army):
 
 
 def scouting(state, border, gold):
-    """情報：在最近的強敵居城安插細作，再探查一座沒看過底細的邊境城。"""
+    """情報：在最近的強敵居城安插細作，再探查一座有守軍卻不知虛實、或久無消息的邊境城。"""
     me, cities, orders = state["me"], state["cities"], []
     seats = [nation["home"] for nation in state["factions"].values() if nation["alive"]]
     seats = [c for c in seats if cities[c]["owner"] not in ("me", "neutral")]
-    stale = [c for c in border if cities[c]["owner"] != "neutral" and state["day"] - cities[c]["probed"] > 20]
+    seen = {army["city"] for army in state["enemy_armies"]}
+    stale = [c for c in border if cities[c]["owner"] != "neutral"
+             and (state["day"] - cities[c]["probed"] > 20 or cities[c]["garrison"] and c not in seen)]
     near = state["distance"][me["home"]].get
-    plans = [(c, "stay", 150) for c in sorted(seats, key=near)[:1]] + [(c, "scout", 60) for c in sorted(stale, key=near)[:1]]
+    plans = [(c, "stay", 100) for c in sorted(seats, key=near)[:1]] + [(c, "scout", 40) for c in sorted(stale, key=near)[:1]]
     for city, act, cost in plans:
         if city not in me["spies"] and len(me["spies"]) + len(orders) < me["max_spies"] and gold > 800:
             orders.append({"type": "spy", "city": city, "act": act})
@@ -99,6 +101,11 @@ def command(state):
     guard = {}
     for army in state["enemy_armies"]:
         guard[where(army)] = guard.get(where(army), 0) + army["power"]
+    # 城頭有旗卻看不到人：城牆後的守軍要派斥候或細作才看得到，查清楚之前先當作和我方一般的部隊一樣強
+    usual = sum(army["power"] for army in state["my_armies"]) / max(1, len(state["my_armies"]))
+    for cid, city in cities.items():
+        if city["garrison"] and city["owner"] != "me" and cid not in guard:
+            guard[cid] = usual
     calm = [c for c in mine if not guard.get(c)]            # 沒有敵軍的城才能徵兵與建造
     recruits = {c: cities[c]["recruit_left"] for c in calm}
 

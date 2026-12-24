@@ -106,6 +106,7 @@ class Domestic:
         chance += max([a.leader.trait("plot") for a in faction.armies if a.leader], default=0)
         chance -= 0.2 if any(a.stealth for a in self.armies_in(city.id, victim.id)) else 0
         chance += 0.15 if any(a.stealth for a in self.armies_in(city.id, faction.id)) else 0
+        chance += self.insider(faction.id, city.id, "plot")
         done = self.rng.random() < min(0.95, max(0.05, chance))
         if done:
             faction.stats["plots"] += 1

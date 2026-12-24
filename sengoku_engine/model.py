@@ -430,6 +430,7 @@ class City:
         self.slots = castle["slots"]
         self.port = False           # 有海路相連
         self.dam = 0.0              # 水攻的堤防進度，1 為淹水
+        self.manned = False         # 城頭有沒有守軍的旗幟
         self.owner = None           # 國家 id；None 為中立
         self.neighbors, self.roads = {}, {}
         self.buildings = []
@@ -501,12 +502,12 @@ class City:
     def live(self):
         """每天會變動的資料，順序同 LIVE。"""
         project = self.project
-        return (self.owner, round(float(self.defense), 1), self.max_defense, round(self.dam, 2), self.recruit_left, self.recruit,
+        return (self.owner, round(float(self.defense), 1), self.max_defense, round(self.dam, 2), self.manned, self.recruit_left, self.recruit,
                 round(self.loyalty), self.income, self.farm, round(float(self.stores), 1), self.buildings[:], project and project[:])
 
 
-LIVE = ("owner", "defense", "max_defense", "dam", "recruit_left", "recruit", "loyalty", "income", "farm", "stores", "buildings", "project")
-OUTSIDE = 4         # LIVE 的前幾項從城外就看得到，其餘是城內的情況
+LIVE = ("owner", "defense", "max_defense", "dam", "garrison", "recruit_left", "recruit", "loyalty", "income", "farm", "stores", "buildings", "project")
+OUTSIDE = 5         # LIVE 的前幾項從城外就看得到，其餘是城內的情況
 
 
 class Faction:

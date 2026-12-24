@@ -3,6 +3,7 @@ CATALOG, RULES, REALM = {}, {}, {}
 FULL = {}                                   # 每支部隊的滿編人數
 LAST = {}                                   # 每支部隊昨天的（所在城, 目的地）
 LAND = {}                                   # {城: 陸路相通的城}
+GUARD = {}                                  # 上次看清楚的守軍 {城: （日子, 戰力）}
 
 
 def build(info):
@@ -74,7 +75,7 @@ def persuasion(state, c, armies):
     me, city, rule = state["me"], state["cities"][c], CATALOG["plots"]["persuade"]
     mine = [a for a in armies if a["city"] == c]
     others = [a for a in state["enemy_armies"] if a["city"] == c]
-    if not any(state["cities"][n]["owner"] == "me" for n in city["neighbors"]) or not city["visible"] or others:
+    if not any(state["cities"][n]["owner"] == "me" for n in city["neighbors"]) or not city["visible"] or others or city["garrison"]:
         return 0
     if city["owner"] != "neutral" and state["day"] - city["probed"] > 10:       # 民忠是很久以前的消息，不能當真
         return 0
@@ -108,27 +109,47 @@ def spot(army):
 
 
 # ------------------------------------------------------------------ 情報
-def scouting(state, border, gold):
-    """派細作：先在鄰國的居城潛伏，再探查久無消息的邊境城池。"""
-    me, cities, day, rule = state["me"], state["cities"], state["day"], REALM["intel"]["spy"]
-    orders, free = [], me["max_spies"] - len(me["spies"])
+def garrisons(state, friends):
+    """城頭有旗、卻看不到虛實的守軍 {城: 估計的戰力}：最近看過就用當時的數字，否則以己度人。"""
+    cities, day, seen = state["cities"], state["day"], {}
+    for a in state["enemy_armies"]:
+        if a["city"] and cities[a["city"]]["owner"] == a["faction"]:
+            seen[a["city"]] = seen.get(a["city"], 0) + a["power"]
+    GUARD.update({c: (day, power) for c, power in seen.items()})
+    usual = 0.8 * sum(a["power"] for a in state["my_armies"]) / max(1, len(state["my_armies"])) or 300
+    return {c: GUARD[c][1] if c in GUARD and day - GUARD[c][0] <= 15 else usual for c in cities
+            if cities[c]["garrison"] and c not in seen and cities[c]["owner"] not in ("me", *friends)}
+
+
+def scouting(state, border, unknown, gold):
+    """派細作：探查正要攻打、卻不知虛實的城，查清楚後再送人進去當內應；手頭寬裕時也潛伏在強鄰的居城。"""
+    me, cities, day = state["me"], state["cities"], state["day"]
+    orders, free = [], me["max_spies"] - len(me["spies"]) if gold >= 900 else 0
     owners = {cities[c]["owner"] for c in border} - {"neutral", *me["pacts"]}
-    if gold < 900:
-        return orders
-    for f in sorted(owners, key=lambda f: (-state["factions"][f]["cities"], f)):
-        home = state["factions"][f]["home"]
-        if free > 1 and home not in me["spies"] and cities[home]["owner"] == f:
-            orders.append({"type": "spy", "city": home, "act": "stay"})
+
+    def send(c, act):
+        nonlocal free
+        if free > 0 and c not in me["spies"] and all(o["city"] != c for o in orders):
+            orders.append({"type": "spy", "city": c, "act": act})
             free -= 1
-            break
-    stale = [c for c in border if cities[c]["owner"] in owners and c not in me["spies"] and day - cities[c]["probed"] > 12
-             and all(o["city"] != c for o in orders)]
-    if free > 0 and stale:
-        c = max(stale, key=lambda c: (cities[c]["income"] * min(60, day - cities[c]["probed"]), c))
-        orders.append({"type": "spy", "city": c, "act": "scout"})
-    for c, spy in me["spies"].items():          # 國境已經遠離的細作召回
-        if spy["act"] == "stay" and spy["inside"] and cities[c]["owner"] not in owners:
+    marks = {}
+    for a in state["my_armies"]:
+        c = a["destination"] or a["city"]
+        if c in cities and cities[c]["owner"] in owners and (c in unknown or cities[c]["defense"] > 1.5 * a["siege"]):      # 一兩天就能攻下的空城不必費事
+            marks[c] = marks.get(c, 0) + a["power"]
+    for c in sorted(marks, key=lambda c: (-marks[c], c))[:2]:
+        send(c, "stay" if cities[c]["defense"] > 1.5 * sum(a["siege"] for a in state["my_armies"] if c in (a["destination"], a["city"])) else "scout")
+    for c, spy in me["spies"].items():          # 戰線已經遠離的細作召回
+        if spy["act"] == "stay" and spy["inside"] and c not in marks and cities[c]["owner"] not in owners:
             orders.append({"type": "spy", "city": c, "act": "recall"})
+    if gold < 2500 + SAVE * 0.5:
+        return orders
+    big = max(owners, key=lambda f: (state["factions"][f]["cities"], f), default=None)
+    if big and cities[state["factions"][big]["home"]]["owner"] == big:
+        send(state["factions"][big]["home"], "stay")
+    stale = [c for c in border if cities[c]["owner"] in owners and (c in unknown or day - cities[c]["probed"] > 25)]
+    if stale:
+        send(max(stale, key=lambda c: (c in unknown, cities[c]["income"] * min(60, day - cities[c]["probed"]), c)), "scout")
     return orders
 
 
@@ -158,6 +179,9 @@ def command(state):
         danger[spot(a)] = danger.get(spot(a), 0) + a["power"]
         if a["city"]:
             inside[a["city"]] = inside.get(a["city"], 0) + a["power"]
+    unknown = garrisons(state, friends)
+    for c, power in unknown.items():
+        danger[c], inside[c] = danger.get(c, 0) + power, inside.get(c, 0) + power
     ours = {}
     for a in state["my_armies"]:
         ours[spot(a)] = ours.get(spot(a), 0) + a["power"]
@@ -216,7 +240,7 @@ def command(state):
             orders.append({"type": "pact", "to": strongest, "kind": kind, "days": 60})
 
     # ---- 情報
-    spies = scouting(state, border, gold)
+    spies = scouting(state, border, unknown, gold)
     orders += spies
     gold -= sum(REALM["intel"]["spy"][o["act"]] for o in spies if o["act"] != "recall")
     seat = better_home(state, mine, border)
@@ -331,8 +355,8 @@ def command(state):
         orders.append({"type": "move", "army": a["id"], "to": goal, "route": "land" if stuck and goal in by_land(cities, at) else "any"})
         if pace != a["pace"]:
             orders.append({"type": "pace", "army": a["id"], "pace": pace})
-        # 虛實：寡兵守城時多立旗幟嚇阻，進攻時隱藏兵力
-        guise = "large" if BLUFF and goal == here and here in mine and 0 < power < risk(here) else "small" if SNEAK and goal in border and cities[goal]["owner"] != "neutral" else "true"
+        # 虛實：救援時多立旗幟嚇退敵軍，進攻時隱藏兵力
+        guise = "large" if BLUFF and goal != here and goal in mine and power < risk(goal) else "small" if SNEAK and goal in border and cities[goal]["owner"] != "neutral" else "true"
         if guise != a["guise"]:
             orders.append({"type": "guise", "army": a["id"], "as": guise})
         # 攻城方式：能一口氣攻下就強攻，堅城有守軍就包圍
@@ -363,7 +387,7 @@ def command(state):
     elif PLOT and gold > 1800:
         marks = [c for c in border if cities[c]["visible"] and cities[c]["owner"] != "neutral"]
         if marks:
-            c = max(marks, key=lambda c: (claimed.get(c, 0) > 0, cities[c]["defense"], c))
+            c = max(marks, key=lambda c: (me["spies"].get(c, {}).get("inside", False), claimed.get(c, 0) > 0, cities[c]["defense"], c))
             order = {"type": "plot", "city": c, "act": PLOT[day % len(PLOT)]}
             if order["act"] == "forge":         # 偽報：虛報成對方全軍也擋不住的大軍，嫁禍給他的另一個鄰國
                 third = sorted({cities[n]["owner"] for n in cities[c]["neighbors"]} - {"me", "neutral", cities[c]["owner"]})

@@ -21,7 +21,7 @@ DEFAULT = {
     "NIGHT": 0.75,          # 夜襲成功率達到多少就趁夜進攻
     "PATROL": False,        # 沒有目標時是否出海封鎖敵港
     "STAND": False,         # 敗退時是否留下死守的殿軍
-    "BLUFF": False,         # 寡兵守城時是否虛張聲勢
+    "BLUFF": False,         # 救援被攻打的城時是否虛張聲勢
     "SNEAK": False,         # 進攻他國時是否偃旗息鼓
     "LIKES": ["market", "mine", "capital"],
     "FORM": ["gyorin", "gyorin"], "FORMS": ["gyorin", "kakuyoku", "hoshi", "ganko", "hoen"], "MARCH_FORM": "gyorin",

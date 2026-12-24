@@ -36,7 +36,8 @@ class Orders:
                     getattr(self, "order_" + kind)(faction, order)
             except RuleError as err:
                 if known and self.outdated(faction, order):
-                    self.event("undelivered", f"指令 {kind} 沒有執行：{err}", [faction.id], faction=faction.id, private=True)
+                    about = next((order[k] for k in ("army", "squad", "city") if isinstance(order.get(k), str)), None)
+                    self.event("undelivered", f"指令 {kind} 沒有執行：{err}", [faction.id], faction=faction.id, order=kind, target=about, private=True)
                 else:
                     self.problem(faction.id, f"指令 {kind if known else short(kind)} 被拒絕：{err}", short(order))
         self.sweep(faction)

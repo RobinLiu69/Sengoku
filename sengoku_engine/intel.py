@@ -100,7 +100,7 @@ class Intel:
                 getattr(self, "order_" + order["type"])(faction, order)
             except RuleError as err:
                 self.event("undelivered", f"第 {letter['sent']} 天發給 {letter['army']} 的軍令（{order['type']}）送達時已無法執行：{err}",
-                           [faction.id], faction=faction.id, army=letter["army"], private=True)
+                           [faction.id], faction=faction.id, order=order["type"], target=letter["army"], private=True)
 
     def intercepted(self, faction, aid, place, target):
         """使番途經敵國的城時可能被截獲：對方得知這支部隊的去向，軍令則改派人重送而多花一天。"""
@@ -179,16 +179,12 @@ class Intel:
         army.guise = lookup(GUISES, order.get("as"), "虛實 as")
 
     def ghosts(self, faction):
-        """相信中的虛報敵軍，格式同遠望到的部隊。"""
-        rows = []
-        for ghost in faction.ghosts:
-            men = ghost["men"]
-            rows.append({"id": ghost["id"], "name": ghost["name"], "faction": ghost["as"], "city": None, "road": dict(ghost["road"], done=round(ghost["road"]["done"], 2)),
-                         "destination": None, "route": None, "retreating": False, "formation": None, "pace": None, "siege_mode": None,
-                         "works": 0, "leader": None, "at_sea": ghost["road"]["kind"] == "sea", "ships": {}, "hired": 0, "speed": ghost["speed"],
-                         "soldiers": men, "power": round(men * REALM["intel"]["typical"], 1), "siege": None, "food": None, "max_food": None,
-                         "guise": None, "squads": [], "detail": 1})
-        return rows
+        """相信中的虛報敵軍；欄位與順序都和遠望到的部隊相同，光看資料分不出真假。"""
+        return [{"id": g["id"], "name": g["name"], "city": None, "road": dict(g["road"], done=round(g["road"]["done"], 2)),
+                 "destination": None, "route": None, "retreating": False, "formation": None, "pace": None, "guise": None, "siege_mode": None,
+                 "works": 0.0, "leader": None, "at_sea": g["road"]["kind"] == "sea", "ships": {}, "hired": 0, "speed": g["speed"],
+                 "soldiers": g["men"], "power": round(g["men"] * REALM["intel"]["typical"], 1), "siege": None, "food": None, "max_food": None,
+                 "squads": [], "detail": 1, "faction": g["as"]} for g in faction.ghosts]
 
     def haunt(self, faction):
         """虛報的敵軍過一天：看似緩緩逼近；附近有斥候或細作就會被識破，日子久了也不攻自破。"""
@@ -220,7 +216,7 @@ class Intel:
             return
         road = {"from": start, "to": city.id, "done": 0.5, "length": city.neighbors[start], "kind": city.roads[start]}
         victim.ghosts.append({"id": f"{blamed}-{source.next_army}", "name": f"第{source.next_army}隊", "as": blamed, "by": faction.id,
-                              "road": road, "speed": 4, "men": round(men, -2), "until": self.day + rule["days"]})
+                              "road": road, "speed": min([a.speed for a in source.armies], default=3.0), "men": round(men, -2), "until": self.day + rule["days"]})
         source.next_army += 1
         victim.stats["fooled"] += 1
 

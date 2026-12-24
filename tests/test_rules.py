@@ -10,6 +10,7 @@ from sengoku_engine.climate import Climate, date
 from sengoku_engine.match import Match
 from sengoku_engine.model import Army, Leader, RuleError, check_loadout, conditions, unit_price
 from sengoku_engine.sandbox import LocalPlayer
+from sengoku_engine.sight import glimpse
 from sengoku_engine.war import capacity, seats
 from sengoku_engine.worldmap import MAPS, REGIONS, load_map, pick_homes, routes
 
@@ -622,6 +623,29 @@ class IntelTest(unittest.TestCase):
         deep = self.look(match)["enemy_armies"][0]                          # 有細作：瞭若指掌
         self.assertEqual((deep["detail"], deep["food"], deep["squads"][0]["morale"]), (3, foe.food, foe.squads[0].morale))
 
+    def test_a_garrison_hides_behind_its_walls(self):
+        """守軍躲在自家城裡：遠處只看得到旗幟；派細作、斥候或親自到城下才知道虛實。"""
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)})
+        one, guard = match.factions["F1"], match.factions["F2"].armies[0]
+        give(match, "F2", "gujo")
+        match.day = 1
+        self.assertFalse(self.look(match)["cities"]["gujo"]["garrison"])
+        place(match, guard, "gujo")
+        state = self.look(match)
+        self.assertEqual((state["cities"]["gujo"]["garrison"], state["enemy_armies"]), (True, []))
+        guard.guise = "small"                                               # 偃旗息鼓：看起來像空城
+        self.assertFalse(self.look(match)["cities"]["gujo"]["garrison"])
+        guard.guise = "true"
+        one.spies["gujo"] = {"act": "scout", "arrive": 0, "inside": True, "lie": None}
+        self.assertEqual([a["detail"] for a in self.look(match)["enemy_armies"]], [3])
+        one.spies.clear()
+        place(match, one.armies[0], "gujo")                                 # 圍城的部隊看得到守軍，守軍也看得到他
+        self.assertEqual([a["detail"] for a in self.look(match)["enemy_armies"]], [2])
+        self.assertEqual([a["detail"] for a in self.look(match, "F2")["enemy_armies"]], [2])
+        match.cities["gujo"].owner = None                                   # 不是自己的城就沒有城牆可躲
+        place(match, one.armies[0], "gifu")
+        self.assertEqual([a["detail"] for a in self.look(match)["enemy_armies"]], [1])
+
     def test_scouts_see_the_neighbouring_cities_clearly(self):
         scout = {"unit": "hayauma", "weapon": "bajo_yari", "armor": "none", "gear": "none", "soldiers": self.rule["scouts"], "row": "reserve"}
         for men, detail in ((self.rule["scouts"], 2), (self.rule["scouts"] - 10, 1)):
@@ -646,6 +670,24 @@ class IntelTest(unittest.TestCase):
         match.day, city.loyalty = 6, 80.0
         known = self.look(match)["cities"]["gujo"]
         self.assertEqual((known["loyalty"], known["probed"], known["seen"]), (33, 5, 6))             # 停在上次探得的樣子
+
+    def test_a_spy_inside_opens_the_gates_unless_turned(self):
+        aid, left, odds = self.rule["spy"]["inside"], {}, {}
+        for lie in (None, "none", 1.8):
+            match = ready({"build": one_army(SIEGE)}, {})
+            one, city = match.factions["F1"], match.cities["gujo"]
+            give(match, "F2", "gujo")
+            city.defense = city.max_defense = 1000.0
+            if lie != "none":
+                one.spies["gujo"] = {"act": "stay", "arrive": 0, "inside": True, "lie": lie}
+            place(match, one.armies[0], "gujo")
+            match.day = 1
+            odds[lie] = match.insider("F1", "gujo", "night")
+            match.besiege(city)
+            left[lie] = 1000 - city.defense
+        self.assertAlmostEqual(left[None] / left["none"], 1 + aid["siege"], places=2)
+        self.assertAlmostEqual(left[1.8] / left["none"], 1 - aid["siege"], places=2)
+        self.assertEqual(odds, {None: aid["night"], "none": 0.0, 1.8: -aid["night"]})
 
     def test_unseen_conquests_are_not_reported(self):
         match = ready({}, {})
@@ -811,12 +853,14 @@ class IntelTest(unittest.TestCase):
         self.assertEqual(self.look(match)["enemy_armies"][0]["soldiers"], 1000)
 
     def test_forged_armies_are_believed_until_scouted(self):
-        match = ready({}, {}, {})
+        match = ready({}, {}, {"build": one_army(SPEAR)})
         one, two = match.factions["F1"], match.factions["F2"]
         match.forge(one, two, match.cities["kofu"], {"men": 2000, "as": "F3"})
         match.day = 1
         ghost = self.look(match, "F2")["enemy_armies"][0]
         self.assertEqual((ghost["faction"], ghost["detail"], ghost["soldiers"]), ("F3", 1, 2000))
+        real = dict(glimpse(match.factions["F3"].armies[0].view(), 1), faction="F3", seen=1)
+        self.assertEqual(list(ghost), list(real))                           # 光看欄位分不出真假
         two.spies[ghost["road"]["from"]] = {"act": "stay", "arrive": 0, "inside": True, "lie": None}
         match.haunt(two)
         self.assertEqual((two.ghosts, events(match, "exposed")[0]["faction"]), ([], "F1"))
@@ -930,6 +974,16 @@ class CampaignTest(unittest.TestCase):
                 self.assertEqual((battle["kind"], battle["city"], battle["terrain"]), ("field", None, "pass"))
                 self.assertEqual(battle["road"]["kind"], "pass")
                 self.assertTrue(one.road and two.road)
+
+    def test_armies_marching_side_by_side_never_meet(self):
+        """前後只差一點點、走得一樣快的兩支部隊：不會碰面，也不能讓計算出錯。"""
+        for gap in (1e-5, 1e-8, 1e-3):
+            match = ready({"build": one_army(SPEAR), **FIGHT}, {"build": one_army(SPEAR), **FIGHT})
+            one, two = (match.factions[f].armies[0] for f in ("F1", "F2"))
+            on_road(match, one, "gujo", "kiso", 1)
+            on_road(match, two, "gujo", "kiso", 1 + gap)
+            match.play_day()
+            self.assertEqual(match.day_battles, [])
 
     def test_no_battle_unless_someone_attacks(self):
         for choice, fights in (("hold", False), ("avoid", False), ("attack", True), ({"F1": "attack"}, True),
