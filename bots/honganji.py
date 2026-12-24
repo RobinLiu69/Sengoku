@@ -84,9 +84,9 @@ KITS = {              # 每個角色想要的裝備，由好到差；取得不�
     "scout": [("hayauma", "bajo_yari", "none", "none")],
 }
 OPENING = [
-    ('門徒眾', 'beloved', {'front': 0.65, 'rear': 0.35}, 400),
-    ('講眾一', None, {'siege': 1}, 140),
-    ('講眾二', None, {'siege': 1}, 140),
+    ('門徒眾', 'beloved', {'front': 0.65, 'rear': 0.35}, 360),
+    ('講眾一', None, {'siege': 1}, 120),
+    ('講眾二', None, {'siege': 1}, 120),
 ]
 SHARES = [
     {'front': 0.6, 'rear': 0.4},

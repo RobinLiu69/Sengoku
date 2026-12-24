@@ -152,7 +152,7 @@ STYLES = {
         "KITS": {"front": [("ikko", "nagae_yari", "haraate", "jindaiko"), ("ikko", "yari", "haraate", "jindaiko"), *SPEARS],
                  "wing": [("sohei", "naginata", "domaru", "nobori")],
                  "rear": [("negoro", "tanegashima", "haraate", "none"), ("ikko", "tanegashima", "none", "none"), *BOWS], "siege": LADDERS},
-        "OPENING": [("門徒眾", "beloved", {"front": 0.65, "rear": 0.35}, 400), ("講眾一", None, {"siege": 1}, 140), ("講眾二", None, {"siege": 1}, 140)],
+        "OPENING": [("門徒眾", "beloved", {"front": 0.65, "rear": 0.35}, 360), ("講眾一", None, {"siege": 1}, 120), ("講眾二", None, {"siege": 1}, 120)],
         "SHARES": [{"front": 0.6, "rear": 0.4}, {"front": 0.45, "wing": 0.25, "rear": 0.3}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
         "LIKES": ["temple", "granary", "market"], "BRAVE": 0.9, "PLOT": ["incite"], "LEADERS": ["beloved", "steadfast", "fierce"],
         "HOME_BUILD": ["paddy", "market", "barracks", "shrine", "school"], "FORM": ["gyorin", "gyorin"],
