@@ -861,13 +861,13 @@
     "nobori": {"name": "軍旗", "cost": 1, "weight": 0, "effects": {"morale": 15}, "needs": []},
     "horagai": {"name": "法螺貝", "cost": 1, "weight": 0, "effects": {"rally": 6, "morale": 5}, "needs": []},
     "jindaiko": {"name": "陣太鼓", "cost": 2, "weight": 0, "effects": {"army_morale": 0.8}, "needs": []},
-    "kemuridama": {"name": "煙玉", "cost": 1, "weight": 0, "effects": {"pursuit_taken": 0.2, "flank": 1.15}, "needs": []},
+    "kemuridama": {"name": "煙玉", "cost": 1, "weight": 0, "effects": {"pursuit_taken": 0.5, "flank": 1.15}, "needs": []},
     "makibishi": {
      "name": "撒菱",
      "cost": 1,
      "weight": 0,
      "only": ["foot"],
-     "effects": {"flank_taken": 0.6, "pursuit_taken": 0.5},
+     "effects": {"flank_taken": 0.6, "pursuit_taken": 0.7},
      "needs": ["tech:ninjutsu", "trait:shinobi", "doctrine:shadow"]
     },
     "taketaba": {"name": "竹束", "cost": 2, "weight": 1, "only": ["foot"], "effects": {"ranged_taken": 0.55}, "needs": []},
@@ -1171,11 +1171,11 @@
     "tekko": {"name": "鐵甲船", "branch": "naval", "cost": 600, "needs": ["atake", "ozutsu"], "effects": {"sea": 0.1}}
    },
    "doctrines": {
-    "martial": {"name": "武勇", "desc": "精兵主義", "effects": {"training": 20, "blade": 0.05, "polearm": 0.05}},
-    "horse": {"name": "騎馬", "desc": "騎馬兵種便宜而強", "effects": {"horse_cost": -0.15, "horse": 0.06}},
+    "martial": {"name": "武勇", "desc": "精兵主義", "effects": {"training": 25, "blade": 0.05, "polearm": 0.05}},
+    "horse": {"name": "騎馬", "desc": "騎馬兵種便宜而強", "effects": {"horse_cost": -0.2, "horse": 0.08}},
     "firearms": {"name": "鐵砲", "desc": "開局就會鍛造與鐵砲", "effects": {"gun_cost": -0.1}, "techs": ["smithing", "tanegashima"]},
-    "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.15, "port_income": 0.1}},
-    "agrarian": {"name": "農政", "desc": "糧多兵多", "effects": {"farm": 0.25, "recruit": 0.2, "loyalty": 0.2}},
+    "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.2, "port_income": 0.15}},
+    "agrarian": {"name": "農政", "desc": "糧多兵多", "effects": {"farm": 0.25, "recruit": 0.25, "loyalty": 0.3}},
     "faith": {"name": "宗門", "desc": "任何城都能徵募僧兵與一揆眾", "effects": {"loyalty": 0.8, "morale": 10}},
     "shadow": {"name": "諜報", "desc": "任何城都能徵募忍者，擅長調略", "effects": {"plot": 0.2}},
     "naval": {
@@ -1185,7 +1185,7 @@
      "techs": ["navy"],
      "ships": {"sekibune": 4}
     },
-    "builder": {"name": "築城", "desc": "建築便宜、城堅固", "effects": {"build_cost": -0.25, "defense": 0.2, "siege": 0.1}},
+    "builder": {"name": "築城", "desc": "建築便宜、城堅固", "effects": {"build_cost": -0.2, "defense": 0.15, "siege": 0.05}},
     "scholar": {"name": "學問", "desc": "研究較快", "effects": {"research": 0.35}}
    },
    "leaders": {
@@ -2500,13 +2500,13 @@
    "name": "範例家",
    "home": "gujo",
    "cities": 3,
-   "soldiers": 467,
-   "gold": 269,
+   "soldiers": 465,
+   "gold": 262,
    "income": 58,
    "upkeep": 13,
-   "rice": 1914,
+   "rice": 1917,
    "harvest": 27,
-   "ration": 47,
+   "ration": 46,
    "doctrine": "agrarian",
    "tax": "normal",
    "techs": ["irrigation"],
@@ -2541,11 +2541,11 @@
     "owner": "me",
     "defense": 344.9,
     "max_defense": 900,
-    "recruit_left": 360,
-    "recruit": 360,
-    "loyalty": 90,
-    "income": 113,
-    "farm": 181,
+    "recruit_left": 375,
+    "recruit": 375,
+    "loyalty": 92,
+    "income": 114,
+    "farm": 183,
     "stores": 10.0,
     "buildings": ["paddy"],
     "project": null,
@@ -2593,9 +2593,9 @@
     "owner": "me",
     "defense": 96.0,
     "max_defense": 96,
-    "recruit_left": 120,
-    "recruit": 120,
-    "loyalty": 70,
+    "recruit_left": 125,
+    "recruit": 125,
+    "loyalty": 71,
     "income": 30,
     "farm": 25,
     "stores": 10.0,
@@ -2617,7 +2617,7 @@
     "neighbors": {"gifu": 2, "iwamura": 7, "nagashima": 2, "okazaki": 4},
     "roads": {"gifu": "highway", "iwamura": "river", "nagashima": "highway", "okazaki": "highway"},
     "owner": "F3",
-    "defense": 115.3,
+    "defense": 115.4,
     "max_defense": 144,
     "recruit_left": 220,
     "recruit": 220,
@@ -2645,8 +2645,8 @@
     "owner": "me",
     "defense": 67.2,
     "max_defense": 96,
-    "recruit_left": 120,
-    "recruit": 120,
+    "recruit_left": 125,
+    "recruit": 125,
     "loyalty": 64,
     "income": 28,
     "farm": 20,
@@ -2678,7 +2678,7 @@
     "farm": 49,
     "stores": 14.0,
     "buildings": [],
-    "project": ["market", 7],
+    "project": ["yagura", 8],
     "visible": true
    },
    "kiso": {
@@ -2695,8 +2695,8 @@
     "neighbors": {"gujo": 11, "matsukura": 8, "iida": 6, "takato": 5, "fukashi": 7},
     "roads": {"gujo": "pass", "matsukura": "pass", "iida": "forest", "takato": "forest", "fukashi": "forest"},
     "owner": "F4",
-    "defense": 125.0,
-    "max_defense": 125,
+    "defense": 120.0,
+    "max_defense": 120,
     "recruit_left": 100,
     "recruit": 100,
     "loyalty": 68,
@@ -2782,7 +2782,7 @@
     "farm": 32,
     "stores": 18.0,
     "buildings": [],
-    "project": null,
+    "project": ["market", 9],
     "visible": false
    },
    "iida": {
@@ -2799,8 +2799,8 @@
     "neighbors": {"iwamura": 7, "kiso": 6, "takato": 7, "kakegawa": 12, "sunpu": 11},
     "roads": {"iwamura": "pass", "kiso": "forest", "takato": "pass", "kakegawa": "pass", "sunpu": "pass"},
     "owner": "F4",
-    "defense": 1170.0,
-    "max_defense": 1170,
+    "defense": 1125.0,
+    "max_defense": 1125,
     "recruit_left": 300,
     "recruit": 300,
     "loyalty": 84,
@@ -2938,7 +2938,7 @@
     "farm": 99,
     "stores": 12.0,
     "buildings": ["market"],
-    "project": ["stable", 10],
+    "project": ["stable", 9],
     "visible": false
    },
    "suwa": {
@@ -3167,9 +3167,9 @@
     "ships": {},
     "hired": 0,
     "speed": 3,
-    "soldiers": 311,
-    "power": 441.4,
-    "siege": 28.7,
+    "soldiers": 309,
+    "power": 438.6,
+    "siege": 28.6,
     "food": 7,
     "max_food": 10,
     "squads": [
@@ -3179,17 +3179,17 @@
       "weapon": "yari",
       "armor": "domaru",
       "gear": "nobori",
-      "soldiers": 193,
+      "soldiers": 192,
       "row": "front",
       "morale": 75.0,
       "max_morale": 75,
-      "training": 33.1,
+      "training": 33.0,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 281.7
+      "power": 280.3
      },
      {
       "id": "F1-1-2",
@@ -3197,7 +3197,7 @@
       "weapon": "yumi",
       "armor": "none",
       "gear": "none",
-      "soldiers": 118,
+      "soldiers": 117,
       "row": "rear",
       "morale": 60.0,
       "max_morale": 60,
@@ -3207,7 +3207,7 @@
       "ranged": true,
       "weapon_class": "bow",
       "price": 11.0,
-      "power": 159.7
+      "power": 158.3
      }
     ]
    },
@@ -3489,9 +3489,9 @@
     "ships": {},
     "hired": 0,
     "speed": 3,
-    "soldiers": 207,
-    "power": 284.4,
-    "siege": 28.8,
+    "soldiers": 204,
+    "power": 280.3,
+    "siege": 28.3,
     "food": 4,
     "max_food": 10,
     "squads": [
@@ -3501,7 +3501,7 @@
       "weapon": "yari",
       "armor": "domaru",
       "gear": "nobori",
-      "soldiers": 83,
+      "soldiers": 82,
       "row": "front",
       "morale": 75.0,
       "max_morale": 75,
@@ -3511,7 +3511,7 @@
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 120.5
+      "power": 119.0
      },
      {
       "id": "F4-4-2",
@@ -3519,7 +3519,7 @@
       "weapon": "yumi",
       "armor": "none",
       "gear": "none",
-      "soldiers": 62,
+      "soldiers": 61,
       "row": "rear",
       "morale": 60.0,
       "max_morale": 60,
@@ -3529,7 +3529,7 @@
       "ranged": true,
       "weapon_class": "bow",
       "price": 11.0,
-      "power": 83.4
+      "power": 82.0
      },
      {
       "id": "F4-4-3",
@@ -3537,7 +3537,7 @@
       "weapon": "yari",
       "armor": "haraate",
       "gear": "hashigo",
-      "soldiers": 62,
+      "soldiers": 61,
       "row": "front",
       "morale": 60.0,
       "max_morale": 60,
@@ -3547,7 +3547,7 @@
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 80.5
+      "power": 79.2
      }
     ],
     "faction": "F4"
@@ -3556,12 +3556,12 @@
   "events": [
    {
     "type": "battle",
-    "text": "郡上八幡之戰：武田流擊敗範例家（範例家 214→109，武田流 648→648）",
+    "text": "郡上八幡之戰：武田流擊敗範例家（範例家 215→109，武田流 648→648）",
     "winners": ["F3"],
     "kind": "city",
     "place": "郡上八幡",
     "surprised": [],
-    "sides": {"me": {"before": 214, "after": 109, "result": "lose"}, "F3": {"before": 648, "after": 648, "result": "win"}},
+    "sides": {"me": {"before": 215, "after": 109, "result": "lose"}, "F3": {"before": 648, "after": 648, "result": "win"}},
     "city": "gujo",
     "mine": true
    },
@@ -4230,11 +4230,11 @@
    "owner": "me",
    "defense": 900.0,
    "max_defense": 900,
-   "recruit_left": 360,
-   "recruit": 360,
-   "loyalty": 92,
-   "income": 114,
-   "farm": 168,
+   "recruit_left": 375,
+   "recruit": 375,
+   "loyalty": 93,
+   "income": 115,
+   "farm": 169,
    "stores": 10.0,
    "buildings": ["paddy"],
    "project": null,
@@ -4401,10 +4401,10 @@
   "wall": 0.287,
   "surprised": false,
   "fire_chance": 0.03,
-  "retreat_loss": 0.259,
+  "retreat_loss": 0.26,
   "outflanked": true,
   "enemy_outflanked": false,
-  "my_power": 499.5,
+  "my_power": 497.9,
   "enemy_power": 917.3,
   "my_squads": [
    {
@@ -4441,9 +4441,9 @@
     "weapon": "yumi",
     "armor": "none",
     "gear": "none",
-    "soldiers": 110,
+    "soldiers": 109,
     "row": "rear",
-    "morale": 4.7,
+    "morale": 4.0,
     "max_morale": 60,
     "training": 30.0,
     "kind": "missile",
@@ -4451,7 +4451,7 @@
     "ranged": true,
     "weapon_class": "bow",
     "price": 11.0,
-    "power": 79.8,
+    "power": 78.2,
     "army": "F1-1",
     "formation": "gyorin",
     "start_soldiers": 177,
@@ -4461,7 +4461,7 @@
     "burning": false,
     "reload_left": 0,
     "charged": false,
-    "targets": {"F3-1-1": 11.9, "F3-1-2": 8.3, "F3-1-3": 12.4, "F3-1-4": 17.2}
+    "targets": {"F3-1-1": 11.8, "F3-1-2": 8.2, "F3-1-3": 12.3, "F3-1-4": 17.1}
    }
   ],
   "enemy_squads": [

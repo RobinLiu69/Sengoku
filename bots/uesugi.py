@@ -27,7 +27,7 @@ FRONT_BUILD = ['yagura', 'barracks', 'walls', 'granary']
 ARMY_NAMES = ['一番隊', '二番隊', '三番隊', '四番隊', '五番隊']
 LEADERS = ['fierce', 'steadfast', 'fierce', 'rider']
 DOCTRINE = 'martial'
-RESEARCH = ['drill', 'eight_formations', 'irrigation', 'smithing', 'retainers', 'swordsmith', 'tosei', 'rakuichi', 'council', 'kenchi', 'horsemanship', 'masonry', 'siegecraft', 'heino']
+RESEARCH = ['rakuichi', 'drill', 'irrigation', 'smithing', 'eight_formations', 'retainers', 'swordsmith', 'kenchi', 'tosei', 'council', 'horsemanship', 'masonry', 'siegecraft', 'heino']
 KITS = {              # 每個角色想要的裝備，由好到差；取得不到就用下一套
     "front": [("samurai", "jumonji", "tosei", "nobori"),
               ("samurai", "naginata", "domaru", "nobori")],
@@ -40,7 +40,7 @@ KITS = {              # 每個角色想要的裝備，由好到差；取得不�
                 ("samurai", "katana", "domaru", "none")],
 }
 OPENING = [
-    ('毘沙門', 'fierce', {'front': 0.6, 'rear': 0.4}, 330),
+    ('毘沙門', 'fierce', {'front': 0.6, 'rear': 0.4}, 360),
     ('先手一', None, {'siege': 1}, 140),
     ('先手二', None, {'siege': 1}, 130),
 ]
