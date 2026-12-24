@@ -1,0 +1,1665 @@
+"""規則測試：道具、地圖、天候、內政、外交、行軍、攻城與會戰。執行：python -m unittest discover tests"""
+import random
+import unittest
+
+from helpers import BOW, RIDER, SIEGE, SPEAR, events, give, march_to, on_road, one_army, place, ready, set_sky
+
+from sengoku_engine import catalog, realm
+from sengoku_engine.battle import Battle, Site
+from sengoku_engine.climate import Climate, date
+from sengoku_engine.match import Match
+from sengoku_engine.model import Army, Leader, RuleError, check_loadout, conditions, unit_price
+from sengoku_engine.sandbox import LocalPlayer
+from sengoku_engine.sight import glimpse
+from sengoku_engine.war import capacity, seats
+from sengoku_engine.worldmap import MAPS, REGIONS, load_map, pick_homes, routes
+
+RULES, REALM, TACTICS, TERRAIN = catalog.RULES, realm.REALM, catalog.TACTICS, catalog.TERRAIN
+HOLD = {"engage": lambda state: "hold"}
+FIGHT = {"engage": lambda state: "attack"}
+
+
+class CatalogTest(unittest.TestCase):
+    TABLES = (catalog.UNITS, catalog.WEAPONS, catalog.ARMORS, catalog.GEARS)
+
+    def test_items_reference_known_effects_and_classes(self):
+        for table in self.TABLES:
+            for key, item in table.items():
+                self.assertLessEqual(set(item["effects"]), set(catalog.EFFECTS), key)
+                self.assertLessEqual(set(item.get("only", [])), {"foot", "mounted"}, key)
+                self.assertLessEqual(set(item.get("classes", [])), set(catalog.WEAPON_CLASSES), key)
+        for formation in catalog.FORMATIONS.values():
+            self.assertLessEqual(set(formation["effects"]), set(catalog.FORMATION_EFFECTS))
+            self.assertLessEqual(set(formation["beats"]), set(catalog.FORMATIONS))
+        for unit in catalog.UNITS.values():
+            self.assertIn(unit["kind"], catalog.KINDS)
+
+    def test_every_item_is_usable_by_some_unit(self):
+        def usable(weapon, armor="none", gear="none"):
+            for unit in catalog.UNITS:
+                try:
+                    check_loadout(unit, weapon, armor, gear)
+                    return True
+                except RuleError:
+                    pass
+            return False
+        self.assertTrue(all(usable(w) for w in catalog.WEAPONS))
+        self.assertTrue(all(any(usable(w, a) for w in catalog.WEAPONS) for a in catalog.ARMORS))
+        self.assertTrue(all(any(usable(w, "none", g) for w in catalog.WEAPONS) for g in catalog.GEARS))
+
+    def test_requirements_can_be_met_somewhere(self):
+        cities = load_map("japan")["cities"].values()
+        known = {"tech": set(realm.TECHS), "doctrine": set(realm.DOCTRINES), "region": {c["region"] for c in cities},
+                 "trait": {c["trait"] for c in cities}, "castle": {c["castle"] for c in cities}, "port": {""}}
+        for table in (*self.TABLES, catalog.FORMATIONS):
+            for key, item in table.items():
+                for need in item["needs"]:
+                    for kind, value in conditions(need):
+                        self.assertIn(value, known[kind], key)
+
+    def test_realm_tables_reference_known_keys(self):
+        for table in (realm.TECHS, realm.DOCTRINES):
+            for key, item in table.items():
+                self.assertLessEqual(set(item["effects"]), set(realm.BONUSES), key)
+        for key, item in realm.BUILDINGS.items():
+            self.assertLessEqual(set(item["effects"]), set(realm.BUILDING_EFFECTS), key)
+        for table, slot in ((realm.TECHS, "needs"), (realm.BUILDINGS, "needs"), (realm.SHIPS, "needs"), (realm.DOCTRINES, "techs")):
+            for key, item in table.items():
+                self.assertLessEqual(set(item.get(slot, ())), set(realm.TECHS), key)
+
+    def test_tech_tree_has_no_loops(self):
+        done = set()
+        for _ in realm.TECHS:
+            done |= {k for k, t in realm.TECHS.items() if set(t["needs"]) <= done}
+        self.assertEqual(done, set(realm.TECHS))
+
+
+class MapTest(unittest.TestCase):
+    def test_maps_are_connected_and_valid(self):
+        for mid in MAPS:
+            world = load_map(mid)
+            neighbors = {c: {} for c in world["cities"]}
+            for a, b, length, kind, _ in world["roads"]:
+                self.assertNotIn(b, neighbors[a], (a, b))
+                self.assertGreater(length, 0)
+                self.assertIn(kind, realm.ROUTES)
+                neighbors[a][b] = neighbors[b][a] = length
+            distance, step = routes(mid)
+            for cid, city in world["cities"].items():
+                self.assertEqual(len(distance[cid]), len(neighbors), cid)
+                self.assertGreaterEqual(len(neighbors[cid]), 2 if mid == "japan" else 1, cid)
+                self.assertIn(city["trait"], realm.TRAITS)
+                self.assertIn(city["castle"], realm.CASTLES)
+                self.assertIn(city["terrain"], catalog.SITES)
+                self.assertIn(city["region"], REGIONS)
+            start, goal = min(neighbors), max(neighbors)
+            walked, here = 0, start
+            while here != goal:
+                walked, here = walked + neighbors[here][step[here][goal]], step[here][goal]
+            self.assertEqual(walked, distance[start][goal])
+
+    def test_land_routes_never_use_the_sea(self):
+        world = load_map("japan")
+        kinds = {frozenset(r[:2]): r[3] for r in world["roads"]}
+        distance, step = routes("japan", False)
+        island = {c for c, city in world["cities"].items() if city["region"] == "shikoku"}
+        self.assertTrue(island)
+        self.assertFalse(island & set(distance["gifu"]))                    # 四國沒有陸路可達
+        here = "gifu"
+        goal = max(distance["gifu"], key=distance["gifu"].get)
+        while here != goal:
+            self.assertNotEqual(kinds[frozenset((here, step[here][goal]))], "sea")
+            here = step[here][goal]
+
+    def test_homes_are_distinct_and_fair(self):
+        world, (distance, _) = load_map("japan"), routes("japan")
+        for count in (2, 24, capacity("japan")):
+            homes = pick_homes(world, distance, count, random.Random(3))
+            self.assertEqual(len(set(homes)), count)
+            wealth = dict.fromkeys(homes, 0)
+            for cid, city in world["cities"].items():
+                wealth[min(homes, key=lambda h: (distance[cid][h], h))] += city["income"]
+            if count == 24:
+                self.assertGreater(min(wealth.values()), 0.55 * sum(wealth.values()) / count)
+        self.assertGreaterEqual(capacity("japan"), 40)
+
+    def test_seats_rotate_between_rounds(self):
+        first, second = (seats(6, 2, turn, 1, "chubu") for turn in (0, 1))
+        self.assertEqual((len(set(first)), len(set(second))), (6, 6))
+        self.assertNotEqual(first, second)
+
+
+class ClimateTest(unittest.TestCase):
+    def test_calendar(self):
+        year = 4 * RULES["season_days"]
+        self.assertEqual([date(d) for d in (0, 1, 30, 31, 61, 91, year, year + 1)],
+                         [(1, "spring", 1), (1, "spring", 1), (1, "spring", 30), (1, "summer", 1), (1, "autumn", 1),
+                          (1, "winter", 1), (1, "winter", 30), (2, "spring", 1)])
+
+    def test_forecast_always_comes_true(self):
+        climate = Climate(list(REGIONS), random.Random(5))
+        for day in range(1, 200):
+            expected = climate.forecast
+            climate.advance(day)
+            self.assertEqual(climate.weather, expected)
+
+    def test_seasons_shape_weather_and_harvest(self):
+        climate, seen, warmth, crops = Climate(list(REGIONS), random.Random(2)), {}, {}, set()
+        for day in range(1, 5 * 120 + 1):
+            climate.advance(day)
+            season = date(day)[1]
+            for region, kind in climate.weather.items():
+                seen.setdefault((season, region), []).append(kind)
+            warmth.setdefault((season, "ezo"), []).append(climate.temperature["ezo"])
+            warmth.setdefault((season, "kyushu"), []).append(climate.temperature["kyushu"])
+            crops |= set(climate.harvest.values()) if season == "autumn" else set()
+            if season in ("winter", "spring"):
+                self.assertEqual(set(climate.harvest.values()), {"normal"})
+        self.assertNotIn("snow", seen["summer", "kyushu"])
+        self.assertGreater(seen["winter", "hokuriku"].count("snow"), seen["winter", "kyushu"].count("snow"))
+        self.assertGreater(seen["autumn", "kyushu"].count("storm"), 0)
+        mean = {k: sum(v) / len(v) for k, v in warmth.items()}
+        self.assertLess(mean["winter", "ezo"], mean["winter", "kyushu"] - 5)
+        self.assertLess(mean["winter", "kyushu"], mean["summer", "kyushu"] - 15)
+        self.assertEqual(crops, set(realm.HARVESTS))
+
+    def test_rain_slows_mountain_passes_more_than_highways(self):
+        def pace(weather, start, end):
+            match = ready({"build": one_army(SPEAR)}, {})
+            set_sky(match, weather)
+            army = match.factions["F1"].armies[0]
+            on_road(match, army, start, end)
+            return match.daily_pace(army)
+        highway, trail = (pace("rain", *road) / pace("clear", *road) for road in (("kiyosu", "gifu"), ("gujo", "kiso")))
+        self.assertLess(trail, highway)
+        self.assertLess(highway, 1)
+
+    def test_cold_hurts_only_armies_in_the_field(self):
+        cape = dict(SPEAR, gear="mino")
+        for city, squad, loss in (("gifu", SPEAR, 0), ("suwa", SPEAR, 6), ("suwa", cape, 0)):
+            match = ready({"build": one_army(dict(squad, soldiers=500))}, {})
+            set_sky(match, "snow", RULES["cold"]["below"] - 1)
+            army = match.factions["F1"].armies[0]
+            place(match, army, city)
+            match.cities["suwa"].defense = match.cities["suwa"].max_defense = 10 ** 6
+            match.play_day()
+            self.assertEqual((army.soldiers, match.factions["F1"].stats["frozen"]), (500 - loss, loss))
+
+    def test_heat_wears_out_marching_armies(self):
+        match = ready({"build": one_army(SPEAR), "command": march_to("gujo")}, {})
+        set_sky(match, "clear", RULES["heat"]["above"] + 1)
+        squad = match.factions["F1"].armies[0].squads[0]
+        match.play_day()
+        self.assertEqual(squad.morale, squad.max_morale - RULES["heat"]["morale"])
+
+
+class NationTest(unittest.TestCase):
+    """開局、滅亡、統一與排名。"""
+
+    def test_muster_respects_budget_and_rules(self):
+        rich = dict(SPEAR, unit="samurai", armor="oyoroi", soldiers=60)
+        bad, locked = dict(SPEAR, unit="peasant", weapon="tanegashima"), dict(SPEAR, weapon="nagae_yari")
+        match = ready({"build": lambda i: {"armies": [{"squads": [bad, locked, rich, dict(rich, gear="nobori")]}] * 60}}, {})
+        faction = match.factions["F1"]
+        self.assertGreaterEqual(faction.gold, 0)
+        self.assertLessEqual(len(faction.armies), RULES["max_armies"])
+        self.assertEqual(sum(a.value for a in faction.armies) + faction.gold, RULES["start_gold"])
+        self.assertTrue(all(s.unit == "samurai" for a in faction.armies for s in a.squads))
+        self.assertTrue(any("槍衾" in issue for issue in match.issues["F1"]))
+
+    def test_doctrine_changes_the_opening(self):
+        def start(doctrine, *squads):
+            return ready({"build": lambda i: {"doctrine": doctrine, "research": ["volley"], "tax": "heavy",
+                                              "armies": [{"leader": "fierce", "squads": list(squads)}]}}, {})
+        gun = {"unit": "gunner", "weapon": "tanegashima", "soldiers": 50, "row": "rear"}
+        match = start("firearms", SPEAR, gun)
+        faction, army = match.factions["F1"], match.factions["F1"].armies[0]
+        self.assertEqual(match.issues["F1"], [])
+        self.assertEqual((faction.techs, faction.queue, faction.tax), (["smithing", "tanegashima"], ["volley"], "heavy"))
+        self.assertEqual(army.leader.kind, "fierce")
+        self.assertEqual(faction.gold, RULES["start_gold"] - 1000 - round(50 * 15 * 0.9) - REALM["leader_cost"])
+        self.assertEqual(start("naval").factions["F1"].ships, realm.DOCTRINES["naval"]["ships"])
+        self.assertTrue(any("還不能使用" in i for i in start("martial", SPEAR, gun).issues["F1"]))
+        self.assertTrue(any("家風" in i for i in start("banana", SPEAR).issues["F1"]))
+
+    def test_nation_falls_only_when_every_city_is_lost(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)}, {"build": one_army(SPEAR)})
+        match.cities["ueda"].owner = "F2"
+        match.cities["kofu"].owner = "F1"                                   # 居城失守，但還有上田
+        match.play_day()
+        self.assertTrue(match.factions["F2"].alive)
+        self.assertTrue(match.factions["F2"].armies)
+        match.cities["ueda"].owner = "F1"
+        match.play_day()
+        fallen = match.factions["F2"]
+        self.assertEqual((fallen.alive, fallen.armies, fallen.rank, fallen.fallen_day), (False, [], 3, 2))
+        self.assertIsNone(match.result)
+        match.cities["hamamatsu"].owner = "F1"
+        match.play_day()
+        self.assertEqual((match.result["winner"], match.result["unified"]), ("F1", True))
+        self.assertEqual([f.rank for f in match.factions.values()], [1, 3, 2])
+
+    def test_conquest_unifies_the_land(self):
+        match = Match([LocalPlayer({"build": one_army(SIEGE), "command": march_to("kofu")}), LocalPlayer({})],
+                      1, "chubu", ["gifu", "kofu"])
+        result = match.play()
+        self.assertEqual((result["winner"], result["unified"]), ("F1", True))
+        self.assertLess(result["days"], 60)
+
+    def test_day_limit_ranks_by_cities_then_army(self):
+        match = ready({}, {"build": one_army(SPEAR)}, {}, max_days=2)
+        match.cities["ueda"].owner = "F3"
+        match.play_day()
+        match.play_day()
+        self.assertFalse(match.result["unified"])
+        self.assertEqual([f.rank for f in match.factions.values()], [3, 2, 1])
+
+
+class RealmTest(unittest.TestCase):
+    """金、米、民忠、建築、研究、造船。"""
+
+    def test_upkeep_and_desertion(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=900))}, {})
+        faction, city = match.factions["F1"], match.cities["gifu"]
+        due = round(9000 * RULES["upkeep"])
+        self.assertEqual((match.upkeep(faction), faction.gold), (due, 1000))
+        income = city.income
+        match.play_day()
+        self.assertEqual((faction.gold, faction.soldiers), (1000 + income - due, 900))
+        faction.gold = 0
+        city.income = 0
+        match.play_day()
+        self.assertEqual((faction.gold, faction.soldiers), (0, 900 - round(900 * RULES["desertion"])))
+        self.assertTrue(any(e["type"] == "unpaid" for e in faction.events))
+
+    def test_armies_eat_rice_and_farms_follow_the_seasons(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=500))}, {})
+        faction, city = match.factions["F1"], match.cities["gifu"]
+        farm = city.farm
+        match.play_day()
+        self.assertAlmostEqual(faction.rice, RULES["start_rice"] + farm * realm.SEASONS["spring"]["farm"] - 500 * RULES["ration"], delta=1)
+        match.day = 65
+        self.assertEqual(match.domains()[2]["F1"], round(city.farm * realm.SEASONS["autumn"]["farm"]))
+        match.climate.harvest["tokai"] = "poor"
+        self.assertEqual(match.domains()[2]["F1"], round(city.farm * realm.SEASONS["autumn"]["farm"] * realm.HARVESTS["poor"]["farm"]))
+
+    def test_empty_granary_starves_even_the_garrison(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=800))}, {})
+        faction, army = match.factions["F1"], match.factions["F1"].armies[0]
+        match.cities["gifu"].base_farm = faction.rice = 0
+        match.refresh_economy()
+        for _ in range(RULES["base_food"] + 1):
+            match.play_day()
+        self.assertEqual(army.food, 0)
+        self.assertLess(army.soldiers, 800)
+
+    def test_supply_and_starvation_in_the_field(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        army = match.factions["F1"].armies[0]
+        place(match, army, "suwa")
+        match.cities["suwa"].max_defense = match.cities["suwa"].defense = 10 ** 6
+        for _ in range(RULES["base_food"] - 1):
+            match.play_day()
+        self.assertEqual((army.food, army.soldiers), (1, 100))
+        match.play_day()
+        self.assertEqual((army.food, army.soldiers), (0, 92))
+
+    def test_trade_has_a_daily_limit(self):
+        match = ready({}, {})
+        faction, rule = match.factions["F1"], REALM["trade"]
+        match.apply_orders(faction, [{"type": "trade", "rice": 1000}, {"type": "trade", "rice": 9999}, {"type": "trade", "rice": -10}])
+        self.assertEqual(faction.rice, RULES["start_rice"] + rule["daily"])
+        self.assertEqual(faction.gold, RULES["start_gold"] - round(rule["daily"] * rule["buy"]))
+        self.assertEqual(len(faction.errors), 1)
+
+    def test_loyalty_drives_income_and_revolts(self):
+        match = ready({}, {}, seed=3)
+        faction, city = match.factions["F1"], match.cities["suwa"]
+        give(match, "F1", "suwa")
+        city.loyalty = 100
+        match.refresh_economy()
+        rich = city.income
+        city.loyalty = 0
+        match.refresh_economy()
+        self.assertAlmostEqual(city.income / rich, REALM["loyalty"]["floor"], delta=0.02)
+        match.apply_orders(faction, [{"type": "tax", "rate": "heavy"}])
+        for _ in range(120):
+            match.play_day()
+            if city.owner is None:
+                break
+        self.assertIsNone(city.owner)
+        self.assertEqual((events(match, "revolt")[0]["success"], faction.stats["revolts"]), (True, 1))
+
+    def test_tax_trades_income_for_loyalty(self):
+        result = {}
+        for rate in REALM["tax"]:
+            match = ready({}, {})
+            give(match, "F1", "suwa")
+            match.apply_orders(match.factions["F1"], [{"type": "tax", "rate": rate}])
+            for _ in range(10):
+                match.play_day()
+            result[rate] = match.cities["suwa"].income, match.cities["suwa"].loyalty
+        self.assertLess(result["light"][0], result["normal"][0])
+        self.assertLess(result["normal"][0], result["heavy"][0])
+        self.assertGreater(result["light"][1], result["normal"][1])
+        self.assertGreater(result["normal"][1], result["heavy"][1])
+
+    def test_buildings_take_time_and_need_slots(self):
+        match = ready({}, {})
+        faction, city = match.factions["F1"], match.cities["gifu"]
+        before = city.income
+        match.apply_orders(faction, [{"type": "build", "city": "gifu", "building": b} for b in ("market", "paddy")])
+        self.assertEqual((city.project, len(faction.errors)), (["market", realm.BUILDINGS["market"]["days"]], 1))
+        for _ in range(realm.BUILDINGS["market"]["days"]):
+            self.assertEqual(city.buildings, [])
+            match.play_day()
+        self.assertEqual(city.buildings, ["market"])
+        self.assertGreater(city.income, before * 1.25)
+        city.buildings = ["market", "paddy", "school", "granary", "office"][:city.slots]
+        faction.errors = []
+        match.apply_orders(faction, [{"type": "build", "city": "gifu", "building": "shrine"},
+                                     {"type": "build", "city": "gifu", "building": "harbor"}])
+        self.assertEqual(len(faction.errors), 2)
+        match.apply_orders(faction, [{"type": "demolish", "city": "gifu", "building": "paddy"},
+                                     {"type": "build", "city": "gifu", "building": "shrine"}])
+        self.assertEqual((len(faction.errors), city.project[0]), (2, "shrine"))
+
+    def test_research_unlocks_items_and_follows_prerequisites(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        faction, squad = match.factions["F1"], match.factions["F1"].armies[0].squads[0]
+        better = {"type": "equip", "squad": squad.id, "armor": "tosei"}
+        match.apply_orders(faction, [better, {"type": "research", "tech": "tosei"}])
+        self.assertIn("當世具足", faction.errors[0])
+        faction.knowledge = realm.TECHS["smithing"]["cost"]
+        match.play_day()
+        self.assertEqual((faction.techs, faction.queue), (["smithing"], ["tosei"]))
+        faction.knowledge = realm.TECHS["tosei"]["cost"]
+        match.play_day()
+        self.assertEqual((faction.techs, faction.queue), (["smithing", "tosei"], []))
+        match.apply_orders(faction, [better])
+        self.assertEqual((faction.errors, squad.armor), ([], "tosei"))
+
+    def test_recruiting_limits_and_discount(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=50))}, {})
+        faction, city = match.factions["F1"], match.cities["gifu"]
+        gold, room = faction.gold, city.recruit_left
+        match.apply_orders(faction, [
+            {"type": "reinforce", "squad": "F1-1-1", "soldiers": 50},
+            {"type": "raise", "city": "gifu", "squads": [dict(SPEAR, soldiers=99999)]},     # 自動減到徵兵上限
+            {"type": "reinforce", "squad": "F1-1-1", "soldiers": 1},                        # 今日額度用完
+            {"type": "raise", "city": "kiyosu", "squads": [SPEAR]}])                        # 不是我方城池
+        self.assertEqual(faction.gold, gold - 10 * room)
+        self.assertEqual((faction.soldiers, city.recruit_left), (50 + room, 0))
+        self.assertEqual(len(faction.errors), 2)
+        ranch = next(c for c in match.cities.values() if c.trait == "horse")
+        self.assertAlmostEqual(unit_price("cavalry", "yumi", "none", "none", None, ranch), (catalog.UNITS["cavalry"]["cost"] + 5) * 0.8)
+
+    def test_soldiers_have_no_upper_limit(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=700), dict(SPEAR, soldiers=200))}, {})
+        faction, city = match.factions["F1"], match.cities["gifu"]
+        self.assertEqual([s.soldiers for s in faction.armies[0].squads], [900])     # 相同裝備自動合併
+        faction.gold, city.recruit_left = 10 ** 9, 10 ** 6
+        match.apply_orders(faction, [{"type": "reinforce", "squad": "F1-1-1", "soldiers": 500000}])
+        self.assertEqual((faction.errors, faction.soldiers), ([], 500900))
+
+    def test_transfer_merge_and_redirect(self):
+        match = ready({"build": one_army(SPEAR, BOW)}, {})
+        faction = match.factions["F1"]
+        match.apply_orders(faction, [{"type": "transfer", "squad": "F1-1-2", "to": "new", "name": "弓隊"},
+                                     {"type": "transfer", "squad": "F1-1-1", "to": "F1-2", "soldiers": 40},
+                                     {"type": "appoint", "army": "F1-2", "leader": "rider"}])
+        self.assertEqual([[s.soldiers for s in a.squads] for a in faction.armies], [[60], [100, 40]])
+        match.apply_orders(faction, [{"type": "merge", "army": "F1-2", "to": "F1-1"}])
+        self.assertEqual([[s.soldiers for s in a.squads] for a in faction.armies], [[100, 100]])
+        self.assertEqual(faction.armies[0].leader.kind, "rider")            # 大將跟著併過去
+        army = faction.armies[0]
+        match.apply_orders(faction, [{"type": "move", "army": "F1-1", "to": "gujo"}])
+        match.march(army)
+        match.apply_orders(faction, [{"type": "move", "army": "F1-1", "to": "gifu"}])
+        match.march(army)
+        self.assertEqual(army.city, "gifu")
+        self.assertEqual(faction.errors, [])
+
+    def test_training_and_leaders_grow(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        faction, city, army = match.factions["F1"], match.cities["gifu"], match.factions["F1"].armies[0]
+        city.buildings.append("dojo")
+        city.rebuild()
+        match.apply_orders(faction, [{"type": "raise", "city": "gifu", "squads": [BOW]}])
+        self.assertEqual(faction.armies[1].squads[0].training, RULES["training"]["start"] + realm.BUILDINGS["dojo"]["effects"]["training"])
+        before = army.squads[0].training
+        match.play_day()
+        self.assertEqual(army.squads[0].training, before + 1)
+        match.apply_orders(faction, [{"type": "appoint", "army": "F1-1", "leader": "steadfast"}])
+        first = army.leader.battle("taken")
+        army.leader.learn(1000)
+        self.assertEqual(army.leader.level, REALM["leader_level"]["max"])
+        self.assertLess(army.leader.battle("taken"), first)
+
+
+class DiplomacyTest(unittest.TestCase):
+    def propose(self, match, kind="truce", days=60):
+        match.apply_orders(match.factions["F1"], [{"type": "pact", "to": "F2", "kind": kind, "days": days}])
+        match.apply_orders(match.factions["F2"], [{"type": "pact", "to": "F1", "kind": kind, "days": 20}])
+        match.day += match.ride(match.factions["F1"], match.factions["F2"].home)        # 使者在路上
+        match.diplomacy()
+
+    def test_pact_needs_both_sides_and_expires(self):
+        match = ready({}, {}, {})
+        match.apply_orders(match.factions["F1"], [{"type": "pact", "to": "F2", "kind": "truce"}])
+        match.diplomacy()
+        self.assertFalse(match.friendly("F1", "F2"))
+        travel = match.ride(match.factions["F1"], match.factions["F2"].home)
+        self.assertGreater(travel, 0)
+        self.assertEqual(match.me(match.factions["F2"], 0, 0)["offers"], {})                # 使者還沒到
+        match.day += travel
+        self.assertEqual(match.me(match.factions["F2"], 0, 0)["offers"]["F1"]["kind"], "truce")
+        self.propose(match)
+        self.assertEqual(match.factions["F1"].pacts, {"F2": {"kind": "truce", "until": match.day + 20}})
+        self.assertFalse(match.allied("F1", "F2"))
+        for _ in range(21):
+            match.play_day()
+        self.assertFalse(match.friendly("F1", "F2"))
+
+    def test_truce_prevents_battle_and_siege(self):
+        match = ready({"build": one_army(dict(SIEGE, soldiers=300)), **FIGHT}, {"build": one_army(SPEAR), **FIGHT}, {})
+        self.propose(match)
+        place(match, match.factions["F1"].armies[0], "kofu")
+        match.play_day()
+        city = match.cities["kofu"]
+        self.assertEqual((match.day_battles, city.defense), ([], city.max_defense))
+
+    def test_allies_share_vision_and_supply(self):
+        match = ready({"build": one_army(SPEAR)}, {}, {})
+        self.assertNotIn("suwa", match.vision(match.factions["F1"]))
+        self.propose(match, "alliance")
+        self.assertIn("suwa", match.vision(match.factions["F1"]))
+        army = match.factions["F1"].armies[0]
+        place(match, army, "kofu")
+        army.food = 1
+        match.play_day()
+        self.assertEqual(army.food, army.max_food)
+
+    def test_breaking_a_pact_has_notice_and_a_price(self):
+        match = ready({}, {}, {})
+        self.propose(match)
+        loyalty = match.cities["gifu"].loyalty
+        match.apply_orders(match.factions["F1"], [{"type": "break", "to": "F2"}])
+        self.assertEqual(match.factions["F2"].pacts["F1"]["until"], match.day + REALM["break_notice"])
+        self.assertEqual(match.cities["gifu"].loyalty, loyalty - REALM["break_loyalty"])
+
+    def test_hegemon_and_final_duel_void_all_pacts(self):
+        match = ready({}, {}, {})
+        self.propose(match)
+        give(match, "F1", *list(match.cities)[:10], "gifu")
+        give(match, "F2", "kofu")
+        give(match, "F3", "hamamatsu")
+        match.diplomacy()
+        self.assertFalse(match.friendly("F1", "F2"))
+
+    def test_envoy_moves_gifts_and_words(self):
+        match = ready({}, {}, {})
+        one, two = match.factions["F1"], match.factions["F2"]
+        match.apply_orders(one, [{"type": "envoy", "to": "F2", "gold": 500, "rice": 10 ** 9, "text": "共討濱松"}])
+        self.assertEqual((one.gold, two.gold, one.rice), (RULES["start_gold"] - 500, RULES["start_gold"] + 500, 0))
+        seen = [event for late, event in match.events_for(two, {})]
+        self.assertEqual((seen[0]["text_said"], seen[0]["by"], seen[0]["faction"]), ("共討濱松", "me", "F1"))
+        self.assertEqual(match.events_for(match.factions["F3"], dict.fromkeys(match.cities, 3)), [])
+
+    def test_plots_hit_the_target_city(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)}, {})
+        one, two, city = match.factions["F1"], match.factions["F2"], match.cities["kofu"]
+        one.bonus["plot"] = 9                                   # 必定接近上限的成功率
+        order = {"type": "plot", "city": "kofu", "act": "traitor"}
+        match.apply_orders(one, [order])
+        self.assertIn("視野", one.errors[0])
+        place(match, one.armies[0], "suwa")
+
+        def scheme(act):
+            for _ in range(20):
+                one.plotted, one.errors, before = 0, [], one.stats["plots"]
+                match.apply_orders(one, [dict(order, act=act), order])
+                self.assertEqual(len(one.errors), 1)            # 每天只能一次
+                if one.stats["plots"] > before:
+                    return
+        scheme("traitor")
+        self.assertAlmostEqual(city.defense, city.max_defense * (1 - realm.PLOTS["traitor"]["defense"]))
+        loyalty = city.loyalty
+        scheme("incite")
+        self.assertEqual(city.loyalty, loyalty - realm.PLOTS["incite"]["loyalty"])
+        rice = two.rice
+        scheme("arson")
+        self.assertAlmostEqual(two.rice, rice * (1 - realm.PLOTS["arson"]["rice"]))
+        morale = two.armies[0].squads[0].morale
+        scheme("rumor")
+        self.assertEqual(two.armies[0].squads[0].morale, morale - realm.PLOTS["rumor"]["morale"])
+
+    def test_cities_can_be_talked_into_changing_sides(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)}, {})
+        one, order = match.factions["F1"], {"type": "plot", "city": "kiyosu", "act": "persuade"}
+        one.gold, one.bonus["persuade"] = 10 ** 5, 9
+        city = match.cities["kiyosu"]
+        city.defense -= 100
+        for _ in range(30):
+            one.plotted = 0
+            match.apply_orders(one, [order])
+            if city.owner == "F1":
+                break
+        self.assertEqual((city.owner, city.defense), ("F1", city.max_defense - 100))        # 城防不變
+        self.assertEqual(one.stats["persuaded"], 1)
+
+        one.plotted, one.errors = 0, []
+        match.apply_orders(one, [dict(order, city="kofu")])
+        self.assertIn("相鄰", one.errors[0])
+        give(match, "F2", "gujo")
+        gujo, two = match.cities["gujo"], match.factions["F2"]
+        gujo.loyalty = 80
+        self.assertEqual(match.persuasion(one, gujo), 0)                    # 民忠高的城不會投降，但要去勸（或先探查）才知道
+        gujo.loyalty = 20
+        self.assertGreater(match.persuasion(one, gujo), 0)
+        place(match, two.armies[0], "gujo")
+        self.assertEqual(match.persuasion(one, gujo), 0)                    # 有守軍
+        gold, one.plotted, one.errors = one.gold, 0, []
+        match.apply_orders(one, [dict(order, city="gujo")])
+        self.assertEqual((one.errors, one.gold), ([], gold - realm.PLOTS["persuade"]["cost"]))
+
+    def test_prestige_follows_deeds_and_moves_loyalty_and_morale(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=300)), **FIGHT}, {"build": one_army(dict(SPEAR, soldiers=100)), **HOLD}, {})
+        one, two = match.factions["F1"], match.factions["F2"]
+        for faction in (one, two):
+            place(match, faction.armies[0], "kiyosu")
+        match.play_day()
+        self.assertGreater(one.prestige, 50)
+        self.assertLess(two.prestige, 50)
+        one.pacts["F3"] = match.factions["F3"].pacts["F1"] = {"kind": "truce", "until": 99}
+        before = one.prestige
+        match.apply_orders(one, [{"type": "break", "to": "F3"}])
+        self.assertAlmostEqual(one.prestige, before + REALM["prestige"]["break"])
+
+        squad = one.armies[0].squads[0]
+        one.prestige = 50.0
+        one.recount()
+        usual, city = squad.max_morale, match.cities["gifu"]
+        one.prestige = 100.0
+        match.uphold(one)
+        self.assertEqual(squad.max_morale, usual + 5)
+        self.assertLess(one.prestige, 100)                                                 # 逐日回到基準
+        give(match, "F1", "kiyosu")
+        match.cities["kiyosu"].trait = "capital"
+        one.prestige = 50.0
+        match.uphold(one)
+        self.assertGreater(one.prestige, 50)
+        self.assertEqual(dict(match.command_states(match.alive()))["F1"]["me"]["prestige"], round(one.prestige, 1))
+
+
+class IntelTest(unittest.TestCase):
+    """情報：視野的詳細程度、報告與軍令的遲緩、細作與虛報。"""
+    NINJA = {"unit": "ninja", "weapon": "katana", "soldiers": 50}
+
+    def setUp(self):
+        rule = REALM["intel"]
+        self.addCleanup(rule.update, dict(rule))
+        self.rule = rule
+
+    @staticmethod
+    def look(match, fid="F1"):
+        """這一天早晨 fid 收到的 state（不推進天數）。"""
+        return dict(match.command_states(match.alive()))[fid]
+
+    def test_distance_decides_how_much_is_visible(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(dict(SPEAR, soldiers=400))})
+        mine, foe = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        match.day = 1
+        place(match, foe, "gujo")                                           # 鄰城：只看得到概數
+        far = self.look(match)["enemy_armies"][0]
+        self.assertEqual((far["detail"], far["squads"], far["leader"], far["food"], far["destination"]), (1, [], None, None, None))
+        self.assertLessEqual(abs(far["soldiers"] / 400 - 1), self.rule["blur"] + 0.13)
+        place(match, mine, "gujo")                                          # 同一座城：看得清編成，但不知道士氣與兵糧
+        near = self.look(match)["enemy_armies"][0]
+        self.assertEqual((near["detail"], near["soldiers"], near["squads"][0]["unit"]), (2, 400, "ashigaru"))
+        self.assertEqual((near["squads"][0]["morale"], near["food"]), (None, None))
+        place(match, mine, "gifu")
+        match.factions["F1"].spies["gujo"] = {"act": "stay", "arrive": 0, "inside": True, "lie": None}
+        deep = self.look(match)["enemy_armies"][0]                          # 有細作：瞭若指掌
+        self.assertEqual((deep["detail"], deep["food"], deep["squads"][0]["morale"]), (3, foe.food, foe.squads[0].morale))
+
+    def test_a_garrison_hides_behind_its_walls(self):
+        """躲在自家城裡的守軍，遠處看不出有沒有人；派細作、斥候或親自到城下才知道虛實。"""
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)})
+        one, guard = match.factions["F1"], match.factions["F2"].armies[0]
+        give(match, "F2", "gujo")
+        match.day = 1
+
+        def known(fid="F1"):
+            state = self.look(match, fid)
+            return state["cities"]["gujo"]["garrison"], [a["detail"] for a in state["enemy_armies"]]
+        self.assertEqual(known(), (None, []))
+        self.assertEqual(known("F2"), (False, []))
+        place(match, guard, "gujo")
+        self.assertEqual(known(), (None, []))
+        self.assertEqual(known("F2"), (True, []))
+        one.spies["gujo"] = {"act": "scout", "arrive": 0, "inside": True, "lie": None}
+        self.assertEqual(known(), (True, [3]))
+        place(match, guard, "kiso")
+        self.assertFalse(known()[0])
+        one.spies.clear()
+        place(match, guard, "gujo")
+        place(match, one.armies[0], "gujo")                                 # 圍城的部隊看得到守軍，守軍也看得到他
+        self.assertEqual(known(), (True, [2]))
+        self.assertEqual(known("F2"), (True, [2]))
+        match.cities["gujo"].owner = None                                   # 不是自己的城就沒有城牆可躲
+        place(match, one.armies[0], "gifu")
+        self.assertEqual(known(), (False, [1]))
+
+    def test_scouts_see_the_neighbouring_cities_clearly(self):
+        scout = {"unit": "hayauma", "weapon": "bajo_yari", "armor": "none", "gear": "none", "soldiers": self.rule["scouts"], "row": "reserve"}
+        for men, detail in ((self.rule["scouts"], 2), (self.rule["scouts"] - 10, 1)):
+            match = ready({"build": one_army(SPEAR, dict(scout, soldiers=men))}, {"build": one_army(SPEAR)})
+            match.day = 1
+            place(match, match.factions["F2"].armies[0], "gujo")
+            self.assertEqual(self.look(match)["enemy_armies"][0]["detail"], detail)
+
+    def test_city_secrets_stay_unknown_until_probed(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        one, city = match.factions["F1"], match.cities["gujo"]
+        give(match, "F2", "gujo")
+        city.loyalty, city.buildings, city.defense = 33.0, ["market"], 50.0
+        match.day = 5
+        known = self.look(match)["cities"]["gujo"]
+        self.assertEqual((known["owner"], known["defense"], known["seen"]), ("F2", 50.0, 5))        # 城外看得到的
+        self.assertEqual((known["loyalty"], known["buildings"], known["probed"]), (REALM["loyalty"]["neutral"], [], 0))
+        one.spies["gujo"] = {"act": "scout", "arrive": 0, "inside": True, "lie": None}
+        known = self.look(match)["cities"]["gujo"]
+        self.assertEqual((known["loyalty"], known["buildings"], known["probed"]), (33, ["market"], 5))
+        one.spies.clear()
+        match.day, city.loyalty = 6, 80.0
+        known = self.look(match)["cities"]["gujo"]
+        self.assertEqual((known["loyalty"], known["probed"], known["seen"]), (33, 5, 6))             # 停在上次探得的樣子
+
+    def test_a_spy_inside_opens_the_gates_unless_turned(self):
+        aid, left, odds = self.rule["spy"]["inside"], {}, {}
+        for lie in (None, "none", 1.8):
+            match = ready({"build": one_army(SIEGE)}, {})
+            one, city = match.factions["F1"], match.cities["gujo"]
+            give(match, "F2", "gujo")
+            city.defense = city.max_defense = 1000.0
+            if lie != "none":
+                one.spies["gujo"] = {"act": "stay", "arrive": 0, "inside": True, "lie": lie}
+            place(match, one.armies[0], "gujo")
+            match.day = 1
+            odds[lie] = match.insider("F1", "gujo", "night")
+            match.besiege(city)
+            left[lie] = 1000 - city.defense
+        self.assertAlmostEqual(left[None] / left["none"], 1 + aid["siege"], places=2)
+        self.assertAlmostEqual(left[1.8] / left["none"], 1 - aid["siege"], places=2)
+        self.assertEqual(odds, {None: aid["night"], "none": 0.0, 1.8: -aid["night"]})
+
+    def test_unseen_conquests_are_not_reported(self):
+        match = ready({}, {})
+        self.look(match)
+        far = next(c for c in match.cities if c not in match.vision(match.factions["F1"]) and match.cities[c].owner is None)
+        match.day = 1
+        give(match, "F2", far)
+        state = self.look(match)
+        self.assertEqual((state["cities"][far]["owner"], state["cities"][far]["visible"]), ("neutral", False))
+        self.assertEqual(state["factions"]["F2"]["cities"], 1)
+
+    def distant(self, *extra):
+        """F1 的部隊在兩天使番路程外的清洲。"""
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR), **HOLD}, *extra)
+        one, army = match.factions["F1"], match.factions["F1"].armies[0]
+        give(match, "F1", "kiyosu")
+        place(match, army, "kiyosu")
+        self.rule["courier"] = match.distance["gifu"]["kiyosu"] / 2.5
+        match.ridden.clear()
+        self.assertEqual(match.rides(one)[0]["kiyosu"], 2)
+        return match, one, army
+
+    def test_orders_reach_distant_armies_days_later(self):
+        match, one, army = self.distant()
+        match.play_day()
+        match.apply_orders(one, [{"type": "formation", "army": army.id, "formation": "choda"}])
+        self.assertEqual((army.formation, len(one.couriers)), ("gyorin", 1))
+        match.play_day()
+        self.assertEqual(army.formation, "gyorin")
+        match.play_day()
+        self.assertEqual((army.formation, one.couriers), ("choda", []))
+        match.apply_orders(one, [{"type": "formation", "army": army.id, "formation": "gyorin"}])
+        place(match, army, "gifu")                                          # 走近居城，較晚的命令反而先到
+        match.apply_orders(one, [{"type": "formation", "army": army.id, "formation": "kakuyoku"}])
+        match.day += 1
+        match.apply_orders(one, [{"type": "formation", "army": army.id, "formation": "kakuyoku"}])
+        self.assertEqual(one.couriers, [])                                  # 舊的軍令作廢
+        for _ in range(3):
+            match.play_day()
+        self.assertEqual(army.formation, "kakuyoku")
+
+    def test_reports_from_distant_armies_are_old(self):
+        match, one, army = self.distant()
+        for _ in range(3):
+            match.play_day()
+        men, today = army.soldiers, match.day + 1
+        army.squads[0].soldiers -= 40
+        match.day = today
+        view = self.look(match)["my_armies"][0]
+        self.assertEqual((view["soldiers"], view["seen"]), (men, today - 2))
+        match.day += 2
+        self.look(match)
+        one.armies.clear()                                                  # 全軍覆沒，兩天後才知道
+        reports = []
+        for _ in range(4):
+            match.day += 1
+            reports.append(len(self.look(match)["my_armies"]))
+        self.assertEqual(reports, [1, 1, 0, 0])
+
+    def test_news_takes_the_same_road(self):
+        match, one, army = self.distant()
+        foe = match.factions["F2"].armies[0]
+        match.play_day()
+        place(match, foe, "kiyosu")
+        match.players["F1"].functions["engage"] = lambda state: "attack"
+        fought, heard = None, None
+        for _ in range(5):
+            match.play_day()
+            if match.day_battles and not fought:
+                fought = match.day
+            news = [e for e in one.events if e["type"] == "battle"]
+            if news and not heard:
+                heard = match.day
+                self.assertEqual(news[0]["day"], fought)
+        self.assertEqual(heard - fought, 2)
+
+    def test_a_besieged_city_falls_silent_unless_ninja_slip_out(self):
+        for squad, silent in ((SPEAR, ["gifu"]), (self.NINJA, [])):
+            match = ready({"build": lambda i, s=squad: {"doctrine": "shadow", "armies": [{"squads": [s]}]}}, {})
+            match.ringed = {"gifu"}
+            one = match.factions["F1"]
+            self.assertEqual(match.me(one, 0, 0)["silent"], silent)
+            give(match, "F1", "hamamatsu")
+            match.day += 1
+            days = match.rides(one)[0]
+            self.assertEqual(days["gifu"], 0)
+            self.assertEqual(days["gujo"], self.rule["siege"] if silent else 0)
+
+    def test_beacons_and_relay_horses_speed_up_the_news(self):
+        match, one, _ = self.distant()
+        match.day += 1
+        match.cities["kiyosu"].buildings.append("beacon")
+        match.cities["kiyosu"].rebuild()
+        self.assertEqual(match.rides(one)[0]["kiyosu"], 1)
+        one.bonus["courier"] = 0.4
+        self.assertEqual(match.rides(one)[0]["kiyosu"], 0)
+
+    def test_the_seat_of_power_can_move_and_flees_when_lost(self):
+        match = ready({}, {})
+        one = match.factions["F1"]
+        give(match, "F1", "kiyosu", "gujo")
+        match.cities["kiyosu"].loyalty = 80.0
+        match.apply_orders(one, [{"type": "home", "city": "kiyosu"}, {"type": "home", "city": "gifu"}])
+        self.assertEqual((one.home, one.gold), ("gifu", RULES["start_gold"] - self.rule["move"]["cost"]))      # 還在路上
+        self.assertIn("已經是居城", one.errors[0])
+        match.play_day()
+        self.assertEqual((one.home, one.moving), ("kiyosu", None))
+        match.apply_orders(one, [{"type": "home", "city": "gifu"}])
+        self.assertIn("20 天內", one.errors[0])
+        prestige = one.prestige
+        match.capture(match.cities["kiyosu"], "F2", ["F1", "F2"])
+        self.assertEqual(one.home, "gifu")
+        self.assertEqual(one.prestige, prestige + REALM["prestige"]["home"])
+        self.assertTrue(events(match, "home"))
+
+    def test_spies_travel_report_and_get_caught(self):
+        match = ready({}, {"build": one_army(SPEAR)})
+        one, city = match.factions["F1"], match.cities["kofu"]
+        self.rule["spy"] = dict(self.rule["spy"], chance=9, risk=0, alert=0)
+        match.apply_orders(one, [{"type": "spy", "city": "kofu", "act": "stay"}, {"type": "spy", "city": "kofu"}])
+        self.assertIn("已有細作", one.errors[0])
+        travel = one.spies["kofu"]["arrive"] - match.day
+        self.assertGreater(travel, 1)
+        for _ in range(travel):
+            self.assertFalse(one.spies["kofu"]["inside"])
+            match.play_day()
+        city.loyalty = 47.0
+        for _ in range(match.rides(one)[0]["kofu"] + 1):
+            match.play_day()
+        state = self.look(match)
+        self.assertEqual(state["enemy_armies"][0]["detail"], 3)
+        self.assertEqual(round(state["cities"]["kofu"]["loyalty"]), 47 if city.loyalty == 47 else state["cities"]["kofu"]["loyalty"])
+        self.assertEqual(state["factions"]["F2"]["gold"] is not None, True)             # 居城的細作還能探得國情
+        self.assertGreater(state["factions"]["F2"]["spied"], 0)
+        self.rule["spy"] = dict(self.rule["spy"], risk=1, turn=0)
+        match.play_day()
+        self.assertEqual((one.spies, match.factions["F2"].stats["caught"]), ({}, 1))
+
+    def test_turned_spies_send_back_lies(self):
+        match = ready({}, {"build": one_army(dict(SPEAR, soldiers=200))})
+        one = match.factions["F1"]
+        self.rule["spy"] = dict(self.rule["spy"], risk=1, turn=1)
+        one.spies["kofu"] = {"act": "stay", "arrive": 0, "inside": True, "lie": None}
+        for _ in range(4):
+            match.play_day()
+        men = self.look(match)["enemy_armies"][0]["soldiers"]
+        self.assertIn(men, [round(200 * lie) for lie in self.rule["spy"]["lie"]])
+        self.assertNotIn("spy", [e["type"] for e in one.events])                        # 自己並不知情
+
+    def test_guises_fool_only_distant_eyes(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(dict(SPEAR, soldiers=1000))})
+        mine, foe = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        match.day = 1
+        place(match, foe, "gujo")
+        plain, speed = self.look(match)["enemy_armies"][0]["soldiers"], foe.speed
+        for guise in ("large", "small"):
+            match.apply_orders(match.factions["F2"], [{"type": "guise", "army": foe.id, "as": guise}])
+            foe.guise = guise                                               # 使番可能要跑一天
+            seen = self.look(match)["enemy_armies"][0]["soldiers"]
+            self.assertAlmostEqual(seen / plain, realm.GUISES[guise]["seems"], delta=0.12)
+            self.assertLess(foe.speed, speed)
+        place(match, mine, "gujo")
+        self.assertEqual(self.look(match)["enemy_armies"][0]["soldiers"], 1000)
+
+    def test_forged_armies_are_believed_until_scouted(self):
+        match = ready({}, {}, {"build": one_army(SPEAR)})
+        one, two = match.factions["F1"], match.factions["F2"]
+        match.forge(one, two, match.cities["kofu"], {"men": 2000, "as": "F3"})
+        match.day = 1
+        ghost = self.look(match, "F2")["enemy_armies"][0]
+        self.assertEqual((ghost["faction"], ghost["detail"], ghost["soldiers"]), ("F3", 1, 2000))
+        real = dict(glimpse(match.factions["F3"].armies[0].view(), 1), faction="F3", seen=1)
+        self.assertEqual(list(ghost), list(real))                           # 光看欄位分不出真假
+        two.spies[ghost["road"]["from"]] = {"act": "stay", "arrive": 0, "inside": True, "lie": None}
+        match.haunt(two)
+        self.assertEqual((two.ghosts, events(match, "exposed")[0]["faction"]), ([], "F1"))
+        two.spies.clear()
+        match.forge(one, two, match.cities["kofu"], {})
+        for _ in range(self.rule["forge"]["days"] + 1):
+            match.play_day()
+        self.assertEqual(two.ghosts, [])                                    # 日久自破
+
+    def test_letters_crossing_enemy_land_can_be_read(self):
+        match, one, army = self.distant()
+        self.rule.update(intercept=1.0, intercept_max=1.0)
+        place(match, army, "hamamatsu")
+        give(match, "F2", "hamamatsu", "kiyosu", "okazaki")
+        match.day += 1
+        match.apply_orders(one, [{"type": "move", "army": army.id, "to": "gifu"}])
+        letter = events(match, "intercept")[0]
+        self.assertEqual((letter["by"], letter["army"], letter["to"]), ("F2", army.id, "gifu"))
+        self.assertEqual(one.couriers[0]["arrive"], match.day + match.rides(one)[0]["hamamatsu"] + 1)
+        self.assertEqual(match.events_for(one, {}), [])                     # 發信的一方並不知道
+
+    def test_successful_plots_leave_no_name(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)}, {})
+        one, two = match.factions["F1"], match.factions["F2"]
+        place(match, one.armies[0], "suwa")
+        one.name = "某國"
+        for chance, culprit in ((9, None), (-9, "F1")):
+            one.bonus["plot"], one.plotted, match.day_events, seen = chance, 0, [], None
+            while not seen or seen["success"] != (chance > 0):
+                one.plotted, one.gold, match.day_events = 0, 10 ** 5, []
+                match.apply_orders(one, [{"type": "plot", "city": "kofu", "act": "incite"}])
+                seen = match.events_for(two, {})[0][1]
+            self.assertEqual(seen["faction"], culprit)
+            self.assertEqual(one.name in seen["text"], culprit is not None)
+
+
+class CampaignTest(unittest.TestCase):
+    """行軍、視野、遭遇、埋伏、海路與攻城。"""
+
+    def test_march_takes_days_and_captures_city(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=700)), "command": march_to("gujo")}, {})
+        army = match.factions["F1"].armies[0]
+        self.assertEqual((army.speed, match.distance["gifu"]["gujo"]), (3, 6))
+        match.play_day()
+        self.assertEqual((army.city, army.road["done"]), (None, 3))
+        match.play_day()
+        self.assertEqual(army.city, "gujo")
+        while match.day < 6 and match.cities["gujo"].owner is None:
+            match.play_day()
+        self.assertEqual(match.cities["gujo"].owner, "F1")
+
+    def test_own_cities_can_be_passed_without_stopping(self):
+        match = ready({"build": one_army(RIDER)}, {})
+        army = match.factions["F1"].armies[0]
+        for owner, stop in (("F1", "gifu"), (None, "kiyosu")):
+            match.cities["kiyosu"].owner = match.cities["nagashima"].owner = owner
+            place(match, army, "nagashima")
+            army.destination = "gifu"
+            match.march(army)
+            self.assertEqual(army.city, stop)
+
+    def test_forced_march_is_faster_but_tiring(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        faction, army = match.factions["F1"], match.factions["F1"].armies[0]
+        match.apply_orders(faction, [{"type": "pace", "army": "F1-1", "pace": "forced"}, {"type": "move", "army": "F1-1", "to": "gujo"}])
+        match.play_day()
+        self.assertEqual(army.road["done"], 3 * realm.PACES["forced"]["speed"])
+        self.assertEqual(army.squads[0].morale, army.squads[0].max_morale - realm.PACES["forced"]["morale"])
+
+    def test_fog_of_war(self):
+        seen = []
+
+        def watch(state):
+            seen.append([(a["id"], a["faction"]) for a in state["enemy_armies"]])
+            return []
+        ninja = {"unit": "ninja", "weapon": "katana", "soldiers": 50}
+        match = ready({"build": one_army(SPEAR), "command": watch, **HOLD},
+                      {"build": lambda i: {"doctrine": "shadow", "armies": [{"squads": [SPEAR]}, {"squads": [ninja]}]}, **HOLD})
+        plain, stealth = match.factions["F2"].armies
+        match.play_day()
+        for spot in ("gujo", "suwa", "gifu"):       # 岐阜的鄰城 → 視野外 → 同一座城
+            place(match, plain, spot)
+            place(match, stealth, spot)
+            match.play_day()
+        self.assertEqual(seen, [[], [("F2-1", "F2")], [], [("F2-1", "F2"), ("F2-2", "F2")]])
+
+    def test_ambush_needs_cover_and_surprises_the_enemy(self):
+        for city, hidden in (("gujo", True), ("kiyosu", False)):            # 森林藏得住，平原藏不住
+            asked = []
+            match = ready({"build": one_army(dict(SPEAR, soldiers=300)), **FIGHT},
+                          {"build": one_army(dict(SPEAR, soldiers=300)), "engage": lambda s: asked.append(1) or "hold"})
+            hunter, prey = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+            place(match, hunter, city)
+            hunter.pace = "ambush"
+            place(match, prey, city)
+            self.assertEqual(match.hidden(hunter), hidden)
+            match.play_day()
+            self.assertEqual(match.day_battles[0]["surprised"], ["F2"] if hidden else [])
+            self.assertEqual(bool(asked), not hidden)                       # 沒發現埋伏的一方不會被詢問
+
+    def test_hostile_armies_meet_on_the_road(self):
+        for choice, fights in ((FIGHT, True), (HOLD, False)):
+            match = ready({"build": one_army(SPEAR), **choice}, {"build": one_army(SPEAR), **HOLD})
+            one, two = (match.factions[f].armies[0] for f in ("F1", "F2"))
+            on_road(match, one, "gujo", "kiso", 4)
+            on_road(match, two, "kiso", "gujo", 4)
+            match.play_day()
+            self.assertEqual(len(match.day_battles), fights)
+            if fights:
+                battle = match.day_battles[0]
+                self.assertEqual((battle["kind"], battle["city"], battle["terrain"]), ("field", None, "pass"))
+                self.assertEqual(battle["road"]["kind"], "pass")
+                self.assertTrue(one.road and two.road)
+
+    def test_armies_marching_side_by_side_never_meet(self):
+        """前後只差一點點、走得一樣快的兩支部隊：不會碰面，也不能讓計算出錯。"""
+        for gap in (1e-5, 1e-8, 1e-3):
+            match = ready({"build": one_army(SPEAR), **FIGHT}, {"build": one_army(SPEAR), **FIGHT})
+            one, two = (match.factions[f].armies[0] for f in ("F1", "F2"))
+            on_road(match, one, "gujo", "kiso", 1)
+            on_road(match, two, "gujo", "kiso", 1 + gap)
+            match.play_day()
+            self.assertEqual(match.day_battles, [])
+
+    def test_no_battle_unless_someone_attacks(self):
+        for choice, fights in (("hold", False), ("avoid", False), ("attack", True), ({"F1": "attack"}, True),
+                               ({"all": "hold"}, False)):
+            match = ready({"build": one_army(SPEAR), **HOLD}, {"build": one_army(SPEAR), "engage": lambda s, c=choice: c})
+            for faction in match.factions.values():
+                place(match, faction.armies[0], "suwa")
+            match.play_day()
+            self.assertEqual(bool(match.day_battles), fights, choice)
+
+    def test_common_enemy_makes_two_nations_fight_side_by_side(self):
+        big = dict(SPEAR, soldiers=300)
+        join = {"build": one_army(big), "engage": lambda s: {"F1": "attack", "all": "hold"}}
+        match = ready({"build": one_army(big), **FIGHT}, join, join)
+        for faction in match.factions.values():
+            place(match, faction.armies[0], "suwa")
+        match.play_day()
+        self.assertEqual(len(match.day_battles), 1)
+        battle = match.day_battles[0]
+        self.assertEqual(sorted(battle["hostile"]), [["F1", "F2"], ["F1", "F3"]])
+        self.assertEqual([battle["sides"][f]["result"] for f in ("F1", "F2", "F3")], ["lose", "win", "win"])
+
+    def test_sea_voyage_uses_own_ships_then_hires(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=100)), "command": march_to("toba")}, {})
+        faction, army = match.factions["F1"], match.factions["F1"].armies[0]
+        faction.ships = {"kobaya": 2}
+        place(match, army, "nagashima")
+        gold = faction.gold
+        match.apply_orders(faction, [{"type": "move", "army": "F1-1", "to": "toba"}])
+        match.march(army)
+        self.assertTrue(army.at_sea)
+        self.assertEqual((army.ships, army.hired, faction.ships["kobaya"]), ({"kobaya": 2}, 20, 0))
+        self.assertEqual(faction.gold, gold - round(20 * REALM["hire"]))
+        match.march(army)
+        self.assertEqual((army.city, army.ships, faction.ships["kobaya"]), ("toba", {}, 2))
+        faction.gold, army.destination = 0, "nagashima"
+        faction.ships = {}
+        match.march(army)
+        self.assertEqual(army.city, "toba")                                 # 付不起船資，留在港內
+        self.assertIn("雇船", faction.errors[-1])
+
+    def test_storms_sink_ships_and_good_ships_survive_better(self):
+        lost = {}
+        for ship in ("kobaya", "tekkosen"):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=900))}, {})
+            army = match.factions["F1"].armies[0]
+            army.ships = {ship: 30}
+            on_road(match, army, "toba", "nagashima", 1)
+            set_sky(match, "storm")
+            match.rough_seas(army)
+            lost[ship] = 900 - army.soldiers
+        self.assertGreater(lost["kobaya"], lost["tekkosen"])
+        self.assertGreater(lost["tekkosen"], 0)
+
+    def test_sea_battle_is_fought_on_ships(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=300)), **FIGHT}, {"build": one_army(dict(SPEAR, soldiers=300)), **HOLD})
+        one, two = (match.factions[f].armies[0] for f in ("F1", "F2"))
+        on_road(match, one, "toba", "nagashima", 1)
+        on_road(match, two, "nagashima", "toba", 1)
+        one.ships, two.hired = {"atakebune": 3}, 300
+        match.play_day()
+        battle = match.day_battles[0]
+        self.assertEqual((battle["kind"], battle["terrain"]), ("sea", "sea"))
+        self.assertGreater(battle["sides"]["F1"]["kills"], battle["sides"]["F2"]["kills"])
+        self.assertEqual(match.factions["F1"].stats["sea_battles"], 1)
+
+    def test_land_route_avoids_the_sea(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        faction, army = match.factions["F1"], match.factions["F1"].armies[0]
+        place(match, army, "toba")
+        match.apply_orders(faction, [{"type": "move", "army": "F1-1", "to": "nagashima", "route": "land"}])
+        self.assertEqual(match.paths["land"][1]["toba"].get("nagashima"), None)
+        self.assertIn("陸路", faction.errors[0])
+
+    def test_garrison_slows_the_siege_until_it_holds(self):
+        progress = {}
+        for men in (0, 30, 120, 400):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=max(men, 10))), **HOLD}, {"build": one_army(SIEGE), **HOLD})
+            city, foe = match.cities["gifu"], match.factions["F2"].armies[0]
+            if not men:
+                match.factions["F1"].armies = []
+            place(match, foe, "gifu")
+            before = foe.soldiers
+            match.play_day()
+            progress[men] = city.max_defense - city.defense
+            self.assertEqual(before > foe.soldiers, men > 0)                # 守軍會放箭
+            self.assertEqual(match.income("F1"), 0)                         # 城內有他國部隊時沒有收入
+        self.assertGreater(progress[0], progress[30])
+        self.assertGreater(progress[30], progress[120])
+        self.assertEqual(progress[400], 0)
+
+    def test_encirclement_starves_the_garrison(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=80)), **HOLD}, {"build": one_army(SIEGE), **HOLD})
+        city, guard, foe = match.cities["gifu"], match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        place(match, foe, "gifu")
+        foe.siege_mode, food = "encircle", guard.food
+        match.play_day()
+        self.assertEqual((city.stores, guard.food), (city.max_stores - 1, food - 1))
+
+    def test_small_detachments_cannot_stop_a_siege(self):
+        """小股部隊進城應戰，大軍當天照樣攻城。"""
+        progress = {}
+        for men in (0, 10, 300):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=max(men, 10))), "engage": lambda s: "hold"},
+                          {"build": one_army(dict(SPEAR, soldiers=600)), "engage": lambda s: "attack"})
+            city, foe = match.cities["gifu"], match.factions["F2"].armies[0]
+            if not men:
+                match.factions["F1"].armies = []
+            place(match, foe, "gifu")
+            match.play_day()
+            self.assertEqual(len(match.day_battles), int(men > 0))
+            progress[men] = city.max_defense - city.defense
+        self.assertGreater(progress[10], 0.9 * progress[0])
+        self.assertLess(progress[300], 0.6 * progress[0])
+
+    def test_skirmishers_on_the_road_do_not_delay_an_army(self):
+        done = {}
+        for men in (10, 300):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=600)), "engage": lambda s: "attack"},
+                          {"build": one_army(dict(SPEAR, soldiers=men)), "engage": lambda s: "hold"})
+            army, foe = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+            start, end = "gifu", next(iter(match.cities["gifu"].neighbors))
+            on_road(match, army, start, end)
+            on_road(match, foe, end, start, match.cities[start].neighbors[end] - 1)
+            army.road["length"] = foe.road["length"] = 99
+            foe.road["done"] = 98
+            match.play_day()
+            self.assertEqual(len(match.day_battles), 1)
+            done[men] = army.road["done"]
+        self.assertAlmostEqual(done[10], army.speed)
+        self.assertLess(done[300], done[10])
+
+    def test_walls_protect_only_those_who_stay_inside(self):
+        walls = {}
+        for stance in ("hold", "attack"):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=300)), "engage": lambda s, stance=stance: stance},
+                          {"build": one_army(dict(SPEAR, soldiers=300)), "engage": lambda s: "attack"})
+            place(match, match.factions["F2"].armies[0], "gifu")
+            match.play_day()
+            walls[stance] = match.day_battles[0]["wall"]
+        self.assertAlmostEqual(walls["hold"], match.cities["gifu"].wall, 2)
+        self.assertEqual(walls["attack"], 0)
+
+    def test_garrison_breaks_out_when_the_city_falls(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=60)), **HOLD}, {"build": one_army(SIEGE), **HOLD})
+        give(match, "F1", *match.cities["gifu"].neighbors)
+        guard, foe = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        place(match, foe, "gifu")
+        match.cities["gifu"].defense = 1.0
+        match.play_day()
+        self.assertEqual(match.cities["gifu"].owner, "F2")
+        self.assertEqual(guard.soldiers, 60 - round(60 * RULES["garrison"]["fallen"]))
+        self.assertTrue(guard.retreating and guard.road["from"] == "gifu")
+        self.assertEqual(len(events(match, "breakout")), 1)
+
+    def test_avoiding_battle_costs_stragglers_and_morale(self):
+        lost = {}
+        for name, chaser in (("foot", SPEAR), ("horse", RIDER)):
+            for seed in range(60):
+                match = ready({"build": one_army(dict(SPEAR, soldiers=200)), "engage": lambda s: "avoid"},
+                              {"build": one_army(dict(chaser, soldiers=200)), "engage": lambda s: "attack"}, seed=seed)
+                army = match.factions["F1"].armies[0]
+                place(match, match.factions["F2"].armies[0], "gifu")
+                match.play_day()
+                if events(match, "evaded"):
+                    lost[name] = 200 - army.soldiers
+                    self.assertLess(army.squads[0].morale, army.squads[0].max_morale)
+                    break
+        self.assertEqual(lost["foot"], round(200 * RULES["evade"]["loss"]))
+        self.assertGreater(lost["horse"], 2 * lost["foot"])
+
+    def test_the_beaten_army_leaves_its_baggage(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=100)), "engage": lambda s: "attack"},
+                      {"build": one_army(dict(SPEAR, soldiers=600)), "engage": lambda s: "attack"})
+        loser, winner = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        place(match, winner, "gifu")
+        winner.food = 5
+        food = loser.food
+        match.encounter(match.city_site(match.cities["gifu"]), match.garrison["gifu"])
+        self.assertEqual(winner.food, 5 + RULES["baggage"]["seized"])
+        self.assertEqual(loser.food, int(food * (1 - RULES["baggage"]["lost"])))
+
+    def test_siege_modes_trade_speed_for_losses(self):
+        result = {}
+        for mode in ("siege", "storm", "encircle", "raid"):
+            match = ready({"build": one_army(dict(SIEGE, soldiers=300))}, {})
+            faction, army, city = match.factions["F1"], match.factions["F1"].armies[0], match.cities["ueda"]
+            place(match, army, "ueda")
+            city.defense = city.max_defense = 10 ** 5
+            army.siege_mode, gold = mode, faction.gold
+            match.besiege(city)
+            result[mode] = 10 ** 5 - city.defense, 300 - army.soldiers, faction.gold - gold
+        self.assertAlmostEqual(result["storm"][0] / result["siege"][0], realm.SIEGES["storm"]["power"], delta=0.01)
+        self.assertLess(result["encircle"][0], result["siege"][0])
+        self.assertEqual([result[m][1] > 0 for m in ("siege", "storm", "encircle")], [False, True, False])
+        self.assertEqual(result["raid"][0], 0)
+        self.assertGreater(result["raid"][2], 0)
+
+    def test_encircled_city_falls_when_stores_run_out(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=300, gear="hyoro"))}, {})
+        army, city = match.factions["F1"].armies[0], match.cities["ueda"]
+        place(match, army, "ueda")
+        army.siege_mode, city.stores = "encircle", 2
+        match.play_day()
+        self.assertGreater(city.defense, 0.8 * city.max_defense)
+        for _ in range(4):
+            match.play_day()
+        self.assertEqual(city.owner, "F1")
+
+    def test_cannons_prefer_flat_castles(self):
+        gun = {"unit": "ishibiya", "weapon": "ozutsu", "armor": "none", "gear": "none", "soldiers": 100, "row": "rear"}
+        army = Army("F1-1", "F1", "x", "gyorin", "x")
+        army.add(gun)
+        powers = [army.siege(realm.CASTLES[c]["cannon"]) for c in ("mountain", "flat")]
+        self.assertGreater(powers[1], powers[0] * 1.5)
+
+    def test_strongest_besieger_takes_the_city(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=500)), **HOLD}, {"build": one_army(SIEGE), **HOLD})
+        for faction in match.factions.values():
+            place(match, faction.armies[0], "suwa")
+        match.cities["suwa"].defense = 10
+        match.play_day()
+        self.assertEqual(match.cities["suwa"].owner, "F2")
+
+    def test_capturing_a_city_loots_its_share(self):
+        match = ready({"build": one_army(SIEGE), "command": march_to("ueda")}, {}, homes=("fukashi", "kofu"))
+        victim, city = match.factions["F2"], match.cities["ueda"]
+        give(match, "F2", "ueda")
+        city.buildings, victim.gold = ["market"], 5001
+        while city.owner == "F2":
+            before = victim.gold
+            match.play_day()
+        event = events(match, "captured")[0]
+        self.assertEqual((event["faction"], event["from"], event["loot"]), ("F1", "F2", before // 2))
+        self.assertGreater(event["loot_rice"], 0)
+        self.assertEqual(city.buildings, [])                                # 唯一的建築在攻城時焚毀
+        self.assertLess(city.loyalty, REALM["loyalty"]["neutral"])
+
+
+    # ---------------------------------------------------------------- 築陣、夜襲、積雪、水攻、坑道、支城、封鎖
+    def test_digging_in_takes_days_and_is_lost_by_moving(self):
+        match = ready({"build": one_army(SPEAR), **HOLD}, {})
+        faction, army = match.factions["F1"], match.factions["F1"].armies[0]
+        match.apply_orders(faction, [{"type": "pace", "army": "F1-1", "pace": "fortify"}, {"type": "move", "army": "F1-1", "to": "gujo"}])
+        for _ in range(3):
+            match.play_day()
+        self.assertEqual((army.city, army.works), ("gifu", 1.0))
+        match.apply_orders(faction, [{"type": "pace", "army": "F1-1", "pace": "normal"}, {"type": "move", "army": "F1-1", "to": "gujo"}])
+        match.play_day()
+        self.assertEqual(army.works, 0)
+
+    def test_night_raid_is_a_gamble(self):
+        seen = []
+
+        def raid(state):
+            seen.append(state["night_chance"]["F2"])
+            return "night"
+        done = []
+        for seed in range(12):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=200)), "engage": raid}, {"build": one_army(dict(SPEAR, soldiers=200)), **HOLD},
+                          seed=seed)
+            one, two = (match.factions[f].armies[0] for f in ("F1", "F2"))
+            place(match, one, "kiyosu")
+            place(match, two, "kiyosu")
+            match.play_day()
+            battle, night = match.day_battles[0], events(match, "night")[0]
+            self.assertTrue(battle["night"])
+            self.assertEqual(battle["surprised"], ["F2"] if night["success"] else ["F1"])
+            done.append(night["success"])
+        self.assertEqual(set(seen), {RULES["night"]["base"]})
+        self.assertEqual(set(done), {True, False})
+        match.climate.weather = dict.fromkeys(match.climate.regions, "fog")
+        two.leader = Leader("schemer", "智")
+        site = match.city_site(match.cities["kiyosu"])
+        chance = match.night_chance("F1", [one], [two], site)
+        self.assertAlmostEqual(chance, RULES["night"]["base"] + RULES["night"]["fog"] - RULES["night"]["cunning"])
+
+    def test_snow_and_floods_slow_the_roads(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        army = match.factions["F1"].armies[0]
+
+        def pace(start, end, **state):
+            for name in ("snow", "swell"):
+                setattr(match.climate, name, dict.fromkeys(match.climate.regions, state.get(name, 0)))
+            on_road(match, army, start, end)
+            return match.daily_pace(army)
+        self.assertLess(pace("gujo", "kiso", snow=10), 0.7 * pace("gujo", "kiso"))
+        self.assertGreater(pace("gifu", "kiyosu", snow=10) / pace("gifu", "kiyosu"), pace("gujo", "kiso", snow=10) / pace("gujo", "kiso"))
+        self.assertLess(pace("kiyosu", "iwamura", swell=6), pace("kiyosu", "iwamura"))
+        self.assertEqual(pace("gifu", "kiyosu", swell=6), pace("gifu", "kiyosu"))
+
+        climate = Climate(match.climate.regions, random.Random(1))
+        region = climate.regions[0]
+        climate.weather[region], climate.temperature[region] = "blizzard", -5
+        climate.settle()
+        depth = climate.snow[region]
+        self.assertGreater(depth, 0)
+        climate.weather[region], climate.temperature[region] = "clear", 15
+        climate.settle()
+        self.assertLess(climate.snow[region], depth)
+
+    def test_flooding_drowns_a_low_lying_castle(self):
+        match = ready({"build": one_army(dict(SIEGE, soldiers=120)), **HOLD}, {})
+        faction, army = match.factions["F1"], match.factions["F1"].armies[0]
+        match.apply_orders(faction, [{"type": "siege", "army": "F1-1", "mode": "flood"}])
+        self.assertIn("土木普請", faction.errors[0])
+        faction.techs += ["masonry", "civil"]
+        faction.recount()
+        faction.gold = 9999
+        match.apply_orders(faction, [{"type": "siege", "army": "F1-1", "mode": "flood"}])
+        city = match.cities["suwa"]
+        place(match, army, "suwa")
+        days = 0
+        while city.dam < 1 and days < 30:
+            self.assertEqual(city.defense, city.max_defense)
+            gold, days = faction.gold, days + 1
+            match.besiege(city)
+            self.assertEqual(faction.gold, gold - REALM["flood"]["cost"])
+        self.assertGreater(days, 1)
+        stores = city.stores
+        match.besiege(city)
+        self.assertLess(city.defense, city.max_defense)
+        self.assertLessEqual(city.stores, stores - 3)
+        hill = match.cities["gifu"]                              # 山城淹不了
+        place(match, army, "gujo")
+        match.besiege(match.cities["gujo"])
+        self.assertEqual((match.cities["gujo"].dam, hill.dam), (0, 0))
+
+    def test_tunnels_ignore_the_walls_but_need_sappers(self):
+        def progress(unit, mode, men=0):
+            match = ready({"build": one_army(dict(SIEGE, unit=unit, soldiers=300, gear="none")), **HOLD},
+                          {"build": one_army(dict(SPEAR, soldiers=max(10, men))), **HOLD}, homes=("gifu", "takato"))
+            city, army = match.cities["takato"], match.factions["F1"].armies[0]
+            if not men:
+                match.factions["F2"].armies = []
+            place(match, army, "takato")
+            army.siege_mode = mode
+            match.besiege(city)
+            return city.max_defense - city.defense, 300 - army.soldiers
+        self.assertEqual(progress("ashigaru", "mine")[0], 0)
+        self.assertGreater(progress("engineer", "mine")[0], progress("engineer", "siege")[0])
+        self.assertGreater(progress("engineer", "mine")[1], 0)
+        self.assertGreater(progress("engineer", "mine", 150)[0], 0)
+        self.assertEqual(progress("engineer", "siege", 150)[0], 0)
+
+    def test_local_militia_holds_a_city_without_an_army(self):
+        def progress(built):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=60)), **HOLD}, {})
+            city, army = match.cities["kiyosu"], match.factions["F1"].armies[0]
+            give(match, "F2", "kiyosu")
+            city.buildings = ["shijo"] if built else []
+            city.rebuild({})
+            place(match, army, "kiyosu")
+            match.besiege(city)
+            return city.max_defense - city.defense
+        self.assertLess(progress(True), progress(False))
+
+    def test_blockade_takes_the_income_of_enemy_ports(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=300)), **HOLD}, {})
+        faction, army = match.factions["F1"], match.factions["F1"].armies[0]
+        give(match, "F2", "toba", "yoshida")
+        free, mine = match.income("F2"), match.income("F1")
+        match.apply_orders(faction, [{"type": "pace", "army": "F1-1", "pace": "patrol"}])
+        on_road(match, army, "toba", "yoshida")
+        army.ships = {"kobaya": 10}
+        for _ in range(6):
+            match.march(army)
+        match.locate()
+        self.assertEqual(army.road["done"], army.road["length"] / 2)                       # 停在航路中途
+        ports = sum(match.cities[c].income for c in ("toba", "yoshida"))
+        match.refresh_economy()
+        self.assertAlmostEqual(match.income("F2"), free - ports * REALM["blockade"]["cut"], delta=2)
+        self.assertGreater(match.income("F1"), mine)
+        army.hired = 50                                                                    # 雇來的船不肯打仗
+        self.assertEqual(match.blockades(), {})
+
+
+class BattleTest(unittest.TestCase):
+    def fight(self, one, two, orders_one=None, orders_two=None, seed=0, terrain="plain", weather="clear", owner=None, wall=0.0,
+              forms=("gyorin", "gyorin"), surprised=(), setup=None, works=None, night=False):
+        armies = {}
+        for fid, squads, form in (("F1", one, forms[0]), ("F2", two, forms[1])):
+            army = Army(f"{fid}-1", fid, fid, form, "x")
+            army.moved = True
+            for spec in squads:
+                army.add({"armor": "none", "gear": "none", "row": "front", **spec})
+            armies[fid] = [army]
+        if setup:
+            setup(armies)
+        plans, notes = {"F1": orders_one, "F2": orders_two}, []
+        battle = Battle(Site("測試", terrain, weather, defender=owner, wall=wall, night=night), armies, {"F1": {"F2"}, "F2": {"F1"}},
+                        random.Random(seed), lambda states: {f: plans[f](s) for f, s in states.items() if plans[f]},
+                        lambda fid, text: notes.append(text), surprised=surprised, works=works)
+        return battle.run(), armies, battle, notes
+
+    def losses(self, fid, *args, **kwargs):
+        """十場平均的損失比例。"""
+        rows = [self.fight(*args, seed=s, **kwargs)[0]["sides"][fid] for s in range(10)]
+        return sum((r["before"] - r["after"]) / r["before"] for r in rows) / 10
+
+    def test_outcome_depends_on_ratio_not_scale(self):
+        def scaled(k):
+            return [dict(SPEAR, soldiers=100 * k), dict(BOW, soldiers=80 * k)], [dict(RIDER, soldiers=90 * k)]
+        small, huge = (self.losses("F1", *scaled(k)) for k in (10, 1000))
+        self.assertAlmostEqual(small, huge, delta=0.15 * huge)
+
+    def test_splitting_a_squad_gives_no_advantage(self):
+        whole = [dict(SPEAR, soldiers=1200)]
+        parts = [dict(SPEAR, soldiers=300, gear=g) for g in ("none", "hyoro", "kusuribako", "hashigo")]     # 不影響戰鬥的配件
+        foe = [dict(SPEAR, soldiers=1200)]
+        kills = [sum(self.fight(mine, foe, seed=s)[0]["sides"]["F1"]["kills"] for s in range(12)) for mine in (whole, parts)]
+        self.assertLess(kills[1] / kills[0], 1.03)
+        self.assertGreater(kills[1] / kills[0], 0.8)        # 先潰逃的小隊會動搖友軍，所以略為吃虧，但不至於崩盤
+
+    def test_army_wide_effect_needs_enough_carriers(self):
+        def aura(drummers):
+            army = Army("F1-1", "F1", "x", "gyorin", "x")
+            army.add(dict(SPEAR, soldiers=1000 - drummers))
+            army.add(dict(SPEAR, soldiers=drummers, gear="jindaiko"))
+            return army.aura("army_morale", 1.0)
+        full = catalog.GEARS["jindaiko"]["effects"]["army_morale"]
+        self.assertGreater(aura(10), 0.98)
+        self.assertAlmostEqual(aura(125), (1 + full) / 2)
+        self.assertAlmostEqual(aura(250), full)
+        self.assertAlmostEqual(aura(600), full)
+
+    def test_narrow_ground_helps_the_smaller_army(self):
+        few, many = [dict(SPEAR, soldiers=300)], [dict(SPEAR, soldiers=900)]
+        plain, trail = (sum(self.fight(few, many, seed=s, terrain=t)[0]["sides"]["F1"]["kills"] for s in range(10))
+                        for t in ("plain", "pass"))
+        self.assertGreater(trail, plain * 1.3)
+
+    def test_crowding_limits_attackers_per_target(self):
+        _, _, battle, _ = self.fight([dict(SPEAR, soldiers=5000)], [SPEAR])
+        battle.round = 2
+        big, small = battle.fighters["F1"][0], battle.fighters["F2"][0]
+        big.squad.soldiers, small.squad.soldiers, small.squad.morale = 5000, 100, 60
+        big.status = small.status = "active"
+        battle.refresh()
+        big.do, big.target, big.aimed = "attack", small, True
+        self.assertLessEqual(sum(b[3] for b in battle.allocate([big])), 100 * len(catalog.TERRAIN["plain"]["width"]))
+
+    def test_guarding_spears_punish_charge(self):
+        def charge(state):
+            return {"all": "charge" if state["round"] == 1 else "guard"}
+        seen = []
+
+        def watch(state):
+            seen.append(state["my_squads"][0]["disordered"])
+            return charge(state)
+        guard = self.losses("F1", [RIDER], [SPEAR], charge, lambda s: {"all": "guard"})
+        idle = self.losses("F1", [RIDER], [SPEAR], charge, lambda s: {"all": "attack" if s["round"] > 1 else "shift"})
+        self.assertGreater(guard, idle)
+        self.fight([RIDER], [SPEAR], watch, lambda s: {"all": "guard"})
+        self.assertEqual(seen[:3], [False, True, False])                    # 撞上槍陣後混亂一回合
+
+    def test_infantry_cannot_strike_in_first_round(self):
+        report, _, _, _ = self.fight([SPEAR], [SPEAR], lambda s: {"all": "attack"}, lambda s: {"all": "attack"})
+        self.assertEqual(report["series"]["F1"][:2], [100, 100])
+        self.assertLess(report["series"]["F1"][2], 100)
+
+    def test_rear_is_protected_while_front_can_screen_it(self):
+        for rear, covered in ((100, True), (250, True), (400, False)):
+            seen = []
+            self.fight([SPEAR], [SPEAR, dict(BOW, soldiers=rear)],
+                       lambda s: seen.append(s["my_squads"][0]["targets"]) if s["round"] == 2 else None,
+                       lambda s: {"all": "guard"})
+            self.assertEqual("F2-1-2" not in seen[0], covered, rear)
+
+    def test_wings_envelop_an_unguarded_rear(self):
+        riders, reached = dict(SPEAR, unit="samurai", row="wing"), {}
+        for guard in (False, True):
+            seen = []
+            foe = [SPEAR, dict(BOW, soldiers=100)] + [dict(SPEAR, row="wing", soldiers=80)] * guard
+            self.fight([SPEAR, riders], foe, lambda s: seen.append((s["enemy_outflanked"], s["my_squads"][1]["targets"])) if s["round"] == 2 else None,
+                       lambda s: {"all": "guard"})
+            reached[guard] = seen[0][0], "F2-1-2" in seen[0][1]
+        self.assertEqual(reached, {False: (True, True), True: (False, False)})
+
+    def test_reserves_rest_until_called(self):
+        guard, seen = dict(SPEAR, unit="samurai", row="reserve"), []
+
+        def call_up(state):
+            seen.append({s["id"]: (s["row"], s["soldiers"]) for s in state["my_squads"]})
+            return {"F1-1-2": {"do": "shift", "row": "front"}} if state["round"] == 3 else {}
+        self.fight([dict(SPEAR, soldiers=300), guard], [dict(SPEAR, soldiers=300)], call_up)
+        self.assertEqual([seen[i]["F1-1-2"] for i in range(3)], [("reserve", 100)] * 3)
+        self.assertEqual(seen[3]["F1-1-2"][0], "front")
+
+    def test_formation_counters_and_midbattle_change(self):
+        self.assertGreater(self.losses("F2", [SPEAR], [SPEAR], forms=("gyorin", "kakuyoku")),
+                           self.losses("F2", [SPEAR], [SPEAR], forms=("gyorin", "ganko")))
+        _, armies, _, notes = self.fight([SPEAR], [SPEAR], lambda s: {"formation": "hoen" if s["round"] == 1 else "banana"})
+        self.assertEqual(armies["F1"][0].formation, "hoen")
+        self.assertTrue(any("變陣無效" in n for n in notes))
+
+    def test_rain_silences_guns_unless_covered(self):
+        gun = {"unit": "gunner", "weapon": "tanegashima", "row": "rear", "soldiers": 100}
+        dry, wet = (self.losses("F2", [SPEAR, gun], [dict(SPEAR, soldiers=200)], weather=w) for w in ("clear", "rain"))
+        covered = self.losses("F2", [SPEAR, dict(gun, gear="kappa")], [dict(SPEAR, soldiers=200)], weather="rain")
+        self.assertGreater(dry, wet * 1.2)
+        self.assertGreater(covered, wet * 1.2)
+
+    def test_terrain_changes_what_is_strong(self):
+        spears = [dict(SPEAR, soldiers=140)]
+        self.assertGreater(self.losses("F2", [RIDER], spears, terrain="plain"), self.losses("F2", [RIDER], spears, terrain="marsh"))
+
+    def test_fire_spreads_only_in_dry_weather(self):
+        torch = {"unit": "archer", "weapon": "yumi", "gear": "hiya", "row": "rear", "soldiers": 100}
+        burning = {}
+        for weather in ("wind", "storm"):
+            seen = []
+            self.fight([SPEAR, torch], [dict(SPEAR, soldiers=150)], lambda s: {"F1-1-2": "fire"},
+                       lambda s: seen.append(s["my_squads"][0]["burning"]), weather=weather)
+            burning[weather] = any(seen)
+        self.assertEqual(burning, {"wind": True, "storm": False})
+
+    def test_feint_breaks_the_pursuers(self):
+        seen = []
+        self.fight([SPEAR], [SPEAR], lambda s: seen.append(s["my_squads"][0]["disordered"]) or {"all": "attack"},
+                   lambda s: {"all": "feint" if s["round"] == 2 else "guard"})
+        self.assertEqual(seen[:3], [False, False, True])
+
+    def test_long_fights_exhaust_the_troops(self):
+        def tired(squad):
+            seen = []
+            self.fight([dict(squad, soldiers=400)], [dict(SPEAR, soldiers=400)],
+                       lambda s: seen.append(s["my_squads"][0]["stamina"]) or {"all": "attack"}, lambda s: {"all": "guard"})
+            self.assertEqual(seen, sorted(seen, reverse=True))
+            return seen[3]
+        light, heavy = tired(SPEAR), tired(dict(SPEAR, unit="samurai", weapon="naginata", armor="oyoroi"))
+        self.assertLess(heavy, light)
+        self.assertLess(light, 100)
+
+    def test_surprise_and_cunning_leaders(self):
+        def wise(armies):
+            armies["F2"][0].leader = Leader("schemer", "智")
+        plain = self.losses("F2", [SPEAR], [SPEAR])
+        caught = self.losses("F2", [SPEAR], [SPEAR], surprised={"F2"})
+        self.assertGreater(caught, plain)
+        self.assertAlmostEqual(self.losses("F2", [SPEAR], [SPEAR], surprised={"F2"}, setup=wise), plain, delta=0.02)
+
+    def test_retreat_gives_victory_to_other_side(self):
+        report, armies, _, _ = self.fight([SPEAR], [SPEAR], lambda s: {"all": {"do": "retreat"}})
+        self.assertEqual([report["sides"][f]["result"] for f in ("F1", "F2")], ["lose", "win"])
+        self.assertGreater(armies["F1"][0].soldiers, 80)
+        _, _, _, notes = self.fight([SPEAR], [SPEAR], lambda s: {"all": "retreat"}, forms=("haisui", "gyorin"))
+        self.assertTrue(any("背水" in n for n in notes))
+
+    def hunted(self, one, two, **kwargs):
+        """F1 立刻全軍撤退時，十場平均被追擊的損失比例。"""
+        rows = [self.fight(one, two, lambda s: {"all": "retreat"}, seed=s, **kwargs)[0]["sides"]["F1"] for s in range(10)]
+        return sum(r["hunted"] / r["before"] for r in rows) / 10
+
+    def test_pursuit_depends_on_numbers_speed_and_ground(self):
+        foot = [dict(SPEAR, soldiers=300)]
+        equal = self.hunted(foot, [dict(SPEAR, soldiers=300)])
+        self.assertAlmostEqual(equal, TACTICS["pursuit_withdrawn"] * TERRAIN["plain"]["pursuit"], delta=0.03)
+        self.assertGreater(self.hunted(foot, [dict(SPEAR, soldiers=600)]), 1.6 * equal)
+        self.assertGreater(self.hunted(foot, [dict(RIDER, soldiers=300)]), 1.6 * equal)
+        self.assertLess(self.hunted([dict(RIDER, soldiers=300)], [dict(SPEAR, soldiers=300)]), 0.6 * equal)
+        self.assertLess(self.hunted(foot, [dict(SPEAR, soldiers=300)], terrain="forest", weather="fog"), 0.6 * equal)
+
+    def test_rearguard_covers_the_retreat(self):
+        army = [dict(SPEAR, soldiers=100), dict(SPEAR, weapon="nagae_yari", soldiers=300)]
+        def staged(state):
+            return {"F1-1-1": "guard" if state["round"] <= 2 else "retreat", "F1-1-2": "retreat"}
+        alone = [self.fight(army, [dict(SPEAR, soldiers=400)], lambda s: {"all": "retreat"}, seed=s)[0] for s in range(10)]
+        covered = [self.fight(army, [dict(SPEAR, soldiers=400)], staged, seed=s)[0] for s in range(10)]
+        left = [sum(r["sides"]["F1"]["roster"][1][7] for r in rows) / 10 for rows in (alone, covered)]
+        self.assertGreater(left[1], left[0] + 20)
+
+    def test_losers_leave_their_wounded(self):
+        report = self.fight([dict(SPEAR, soldiers=300)], [dict(SPEAR, soldiers=600)])[0]["sides"]
+        self.assertEqual((report["F1"]["result"], report["F2"]["result"]), ("lose", "win"))
+        self.assertGreater(RULES["wounded_return"]["win"], RULES["wounded_return"]["lose"])
+        self.assertGreater(1 - report["F1"]["after"] / 300, 0.5)
+
+    def test_walls_stop_a_slightly_larger_army(self):
+        """攻者三倍：城牆越堅固，強襲需要的兵力越多。"""
+        def wins(times, wall):
+            one, two = [dict(SPEAR, soldiers=int(200 * times))], [dict(SPEAR, soldiers=200)]
+            return sum(self.fight(one, two, seed=s, owner="F2", wall=wall)[0]["sides"]["F1"]["result"] == "win" for s in range(10))
+        self.assertEqual((wins(1.5, 0), wins(1.5, 0.5), wins(3, 0.5)), (10, 0, 10))
+
+    def test_walls_help_defender(self):
+        def mirror(state):
+            return {"all": "attack"}
+        open_field = self.losses("F2", [SPEAR], [SPEAR], mirror, mirror)
+        self.assertLess(self.losses("F2", [SPEAR], [SPEAR], mirror, mirror, owner="F2", wall=0.4), open_field)
+
+    def test_invalid_orders_fall_back_to_default(self):
+        _, _, _, notes = self.fight([BOW], [SPEAR], lambda s: {"F1-1-1": {"do": "charge"}, "Z": "attack"})
+        self.assertTrue(any("近戰武器" in n for n in notes))
+        self.assertTrue(any("沒有小隊" in n for n in notes))
+
+    # ---------------------------------------------------------------- 築陣、夜戰、死守、一騎討
+    def test_field_works_favour_the_side_that_digs_in(self):
+        one, two = [dict(SPEAR, soldiers=300)], [dict(SPEAR, soldiers=300)]
+        plain, dug = self.losses("F2", one, two), self.losses("F2", one, two, works={"F2-1": 1.0})
+        self.assertLess(dug, plain * 0.9)
+        self.assertGreater(self.losses("F1", one, two, works={"F2-1": 1.0}), self.losses("F1", one, two))
+
+    def test_night_blinds_the_missiles_and_shortens_the_chase(self):
+        bows, foe = [dict(SPEAR, soldiers=300), BOW], [dict(SPEAR, soldiers=600)]
+        kills = [sum(self.fight(bows, foe, seed=s, night=n)[0]["sides"]["F1"]["roster"][1][10] for s in range(5)) for n in (False, True)]
+        self.assertLess(kills[1], kills[0] * 0.9)
+        self.assertLess(self.hunted([SPEAR], [dict(SPEAR, soldiers=400)], night=True), self.hunted([SPEAR], [dict(SPEAR, soldiers=400)]))
+
+    def test_standing_troops_never_break_but_die_if_the_battle_is_lost(self):
+        army = [dict(SPEAR, soldiers=100), dict(SPEAR, weapon="nagae_yari", soldiers=300)]
+        foe = [dict(SPEAR, soldiers=500)]
+
+        def leave(shield):
+            return lambda state: {"F1-1-1": shield if state["round"] <= 2 else "attack", "F1-1-2": "retreat"}
+        stand = [self.fight(army, foe, leave("stand"), seed=s)[0]["sides"]["F1"]["roster"] for s in range(10)]
+        guard = [self.fight(army, foe, leave("guard"), seed=s)[0]["sides"]["F1"]["roster"] for s in range(10)]
+        self.assertGreater(sum(r[1][7] for r in stand), sum(r[1][7] for r in guard))        # 主力活下來的更多
+        self.assertLess(sum(r[0][7] for r in stand), 10 * 40)                               # 死守的人幾乎回不來
+        self.assertTrue(all(r[0][9] != "routed" or r[0][8] == 0 for r in stand))
+
+        notes = self.fight(army, foe, lambda s: {"F1-1-2": "stand"})[3]                      # 不能全軍都死守
+        self.assertTrue(any("死守的人數" in n for n in notes))
+        notes = self.fight(army, foe, lambda s: {"F1-1-1": "stand" if s["round"] == 1 else "retreat"})[3]
+        self.assertTrue(any("不能離開" in n for n in notes))
+
+    def test_a_rearguard_left_behind_does_not_win_the_field(self):
+        """主力撤走後只剩少數殿軍撐到最後一回合，仍算敗北；但敵人先垮掉就算獲勝。"""
+        def slip(state):
+            return {"F1-1-1": "guard", "F1-1-2": "retreat"}
+        army = [dict(SPEAR, soldiers=100), dict(SPEAR, weapon="nagae_yari", soldiers=300)]
+        result = self.fight(army, [dict(SPEAR, soldiers=150)], slip, lambda s: {"all": "guard"})[0]["sides"]
+        self.assertEqual((result["F1"]["result"], result["F2"]["result"]), ("lose", "win"))
+        result = self.fight(army, [dict(SPEAR, soldiers=10)], slip)[0]["sides"]
+        self.assertEqual(result["F1"]["result"], "win")
+
+    def test_single_combat_is_decided_by_valor(self):
+        def lead(armies):
+            for fid in armies:
+                armies[fid][0].leader = Leader("fierce", fid)
+
+        def bout(kinds, seed, answer=None):
+            def setup(armies):
+                for fid, kind in zip(("F1", "F2"), kinds):
+                    armies[fid][0].leader = Leader(kind, fid)
+            return self.fight([SPEAR], [SPEAR], lambda s: {"duel": "F2-1"}, answer, seed=seed, setup=setup)
+        fought = [bout(("fierce", "marksman"), s, lambda state: {"duel": "F1-1"})[0]["duels"] for s in range(40)]
+        self.assertTrue(all(len(d) == 1 for d in fought))                                   # 每位大將一場只打一次
+        wins = sum(d[0][5] == "won" for d in fought)
+        self.assertGreater(wins, 25)
+        self.assertLess(wins, 40)
+        self.assertGreater(sum(d[0][6] for d in fought), 5)                                 # 有人陣亡
+        once = [(lambda s, foe=foe: {"duel": foe} if s["round"] == 1 else {}) for foe in ("F2-1", "F1-1")]
+        both = [self.fight([SPEAR], [SPEAR], *once, seed=s, setup=lead) for s in range(40)]
+        self.assertTrue(any(b[0]["duels"][0][6] for b in both))                             # 同一回合互相叫陣，先打完的斬了對手，
+        self.assertFalse(any(b[3] for b in both))                                           # 後一個挑戰也不算錯誤
+        refused = [bout(("fierce", "marksman"), s)[0]["duels"][0][5] for s in range(40)]
+        self.assertGreater(refused.count("refused"), 20)
+        dared = [bout(("marksman", "fierce"), s)[0]["duels"][0][5] for s in range(10)]      # 對方比較勇武，不會拒絕
+        self.assertNotIn("refused", dared)
+        notes = self.fight([SPEAR], [SPEAR], lambda s: {"duel": "F2-1"})[3]
+        self.assertTrue(any("一騎討" in n for n in notes))
+
+    def test_bandits_and_rearguard_generals_change_the_chase(self):
+        band = {"unit": "nobushi", "weapon": "yari", "armor": "none", "gear": "none", "soldiers": 60, "row": "wing"}
+        self.assertGreater(self.hunted([SPEAR], [SPEAR, band]), self.hunted([SPEAR], [SPEAR, dict(band, unit="ashigaru")]))
+
+        def general(armies):
+            armies["F1"][0].leader = Leader("rearguard", "殿")
+        self.assertLess(self.hunted([SPEAR], [dict(SPEAR, soldiers=300)], setup=general), self.hunted([SPEAR], [dict(SPEAR, soldiers=300)]))
+
+
+if __name__ == "__main__":
+    unittest.main()

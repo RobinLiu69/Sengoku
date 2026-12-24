@@ -6,21 +6,21 @@ import os
 import re
 import zipfile
 
-from .catalog import (ARMORS, EFFECTS, FORMATION_EFFECTS, FORMATIONS, GEARS, RULES, TACTICS, TERRAIN, UNITS,
+from . import describe as say
+from .catalog import (ARMORS, FORMATIONS, GEARS, KINDS, NIGHT, RULES, STAMINA, STYLES, TACTICS, TERRAIN, UNITS, VS_ARMOR,
                       WEAPON_CLASSES, WEAPONS, WEATHER)
-from .match import MAX_ORDERS, Match
+from .intel import DISPATCHED
+from .match import Match
+from .orders import MAX_ORDERS
+from .realm import (BRANCHES, BUILDING_EFFECTS, BUILDINGS, CASTLES, CLIMATES, DOCTRINES, GUISES, HARVESTS, HIRED, LEADERS, PACES, PACTS,
+                    PLOTS, REALM, ROUTES, SEASONS, SHIPS, SIEGES, TECHS, TRAITS)
 from .sandbox import CALL_TIMEOUT, MAX_THINKING, PlayerProcess
+from .sight import HIDING
 from .worker import assemble
-from .worldmap import CITIES_PER_FACTION, MAPS, REGIONS, TRAITS, load_map
+from .worldmap import CITIES_PER_FACTION, MAPS, REGIONS, load_map
 
 KIT_FILES = ("README.md", "examples/my_strategy.py", "examples/sample_input.json")
-
-
-def effect_text(effects, limits=()):
-    parts = list(limits)
-    for key, value in effects.items():
-        parts.append(EFFECTS[key][1].format(v=value))
-    return "；".join(parts) or "—"
+EMPTY = say.EMPTY
 
 
 def table(header, rows):
@@ -29,69 +29,91 @@ def table(header, rows):
     return "\n".join(lines)
 
 
-def item_limits(item):
-    limits = []
-    if "only" in item:
-        limits.append("限" + "、".join({"foot": "步兵", "mounted": "騎乘"}[t] for t in item["only"]))
-    if "classes" in item:
-        limits.append("限武器類別 " + "/".join(item["classes"]))
-    return limits
+def simple(source, *columns, header):
+    """常見的表格：id、名稱，再加上幾個由 id 算出來的欄位。"""
+    return table(["id", "名稱", *header], [[f"`{k}`", item["name"], *(c(k) for c in columns)] for k, item in source.items()])
 
 
+# ---------------------------------------------------------------- 編成
 def units_table():
-    return table(
-        ["id", "名稱", "費用", "近戰", "遠程", "防禦", "士氣", "速度", "攻城", "鎧甲重量上限", "可用武器類別", "特性"],
-        [[f"`{k}`", u["name"], u["cost"], u["melee"], u["ranged"], u["defense"], u["morale"], u["speed"], u["siege"],
-          u["max_weight"], " ".join(u["weapons"]),
-          effect_text(u["effects"], ["騎乘"] if "mounted" in u["tags"] else [])] for k, u in UNITS.items()])
+    def row(k):
+        u = UNITS[k]
+        return [f"`{k}`", u["name"], KINDS[u["kind"]], u["cost"], u["melee"], u["ranged"], u["defense"], u["morale"], u["speed"],
+                u["siege"], u["max_weight"], " ".join(u["weapons"]), say.effect_text(u["effects"]), say.needs_text(u) or EMPTY]
+    return table(["id", "名稱", "類型", "費用", "近戰", "遠程", "防禦", "士氣", "速度", "攻城", "鎧重上限", "可用武器類別", "特性",
+                  "取得條件"], map(row, UNITS))
 
 
 def weapons_table():
-    return table(
-        ["id", "名稱", "類別", "費用", "攻擊", "穿甲", "重量", "後排出手", "打後排", "裝填", "攻城", "特性"],
-        [[f"`{k}`", w["name"], f"`{w['class']}` {WEAPON_CLASSES[w['class']]}", w["cost"], w["attack"], w["pierce"],
-          w["weight"], f"×{w['rear_power']}" if w["rear_power"] else "✗", f"×{w['vs_rear']}" if w["vs_rear"] else "✗",
-          w["reload"], w["siege"], effect_text(w["effects"], item_limits(w))] for k, w in WEAPONS.items()])
+    def row(k):
+        w = WEAPONS[k]
+        return [f"`{k}`", w["name"], f"`{w['class']}`", w["cost"], w["attack"], f"{w['pierce']:.0%}", w["weight"],
+                f"×{w['rear_power']}" if w["rear_power"] else "✗", f"×{w['vs_rear']}" if w["vs_rear"] else "✗", w["reload"],
+                w["siege"], say.effect_text(w["effects"], say.item_limits(w)), say.needs_text(w) or EMPTY]
+    return table(["id", "名稱", "類別", "費用", "攻擊", "穿甲", "重量", "後排出手", "打後排", "裝填", "攻城", "特性", "取得條件"],
+                 map(row, WEAPONS))
 
 
 def armors_table():
-    return table(["id", "名稱", "費用", "近戰防禦", "遠程防禦", "重量", "特性"],
-                 [[f"`{k}`", a["name"], a["cost"], a["melee_def"], a["ranged_def"], a["weight"],
-                   effect_text(a["effects"])] for k, a in ARMORS.items()])
+    def row(k):
+        a = ARMORS[k]
+        return [f"`{k}`", a["name"], STYLES[a["style"]], a["cost"], a["melee_def"], a["ranged_def"], a["weight"],
+                say.effect_text(a["effects"]), say.needs_text(a) or EMPTY]
+    return table(["id", "名稱", "形式", "費用", "近戰防禦", "遠程防禦", "重量", "特性", "取得條件"], map(row, ARMORS))
 
 
 def gears_table():
-    return table(["id", "名稱", "費用", "重量", "效果"],
-                 [[f"`{k}`", g["name"], g["cost"], g["weight"], effect_text(g["effects"], item_limits(g))]
-                  for k, g in GEARS.items()])
+    return table(["id", "名稱", "費用", "重量", "效果", "取得條件"],
+                 [[f"`{k}`", g["name"], g["cost"], g["weight"], say.effect_text(g["effects"], say.item_limits(g)),
+                   say.needs_text(g) or EMPTY] for k, g in GEARS.items()])
+
+
+def vs_armor_table():
+    return table(["武器類別", *(f"{name}甲" for name in STYLES.values())],
+                 [[f"`{c}` {WEAPON_CLASSES[c]}", *(f"×{row[s]}" for s in STYLES)] for c, row in VS_ARMOR.items()])
 
 
 def formations_table():
-    return table(["id", "名稱", "效果"],
-                 [[f"`{k}`", f["name"], "；".join(FORMATION_EFFECTS[e].format(v=v) for e, v in f["effects"].items())]
-                  for k, f in FORMATIONS.items()])
+    return simple(FORMATIONS, say.formation_text, lambda k: "、".join(FORMATIONS[f]["name"] for f in FORMATIONS[k]["beats"]) or EMPTY,
+                  lambda k: say.needs_text(FORMATIONS[k]) or EMPTY, header=["效果", "剋制", "取得條件"])
 
 
-def environment_table():
-    words = dict(WEAPON_CLASSES, flank="迂迴", charge="突擊", mounted="騎乘單位")
-    total = sum(w["weight"] for w in WEATHER.values())
-
-    def describe(mods):
-        return "；".join(f"{words[k]}傷害 ×{v}" for k, v in mods.items()) or "—"
-    rows = [["天候", f"`{k}`", w["name"], f"{w['weight'] / total:.0%}", describe(w["mods"])] for k, w in WEATHER.items()]
-    rows += [["地形", f"`{k}`", t["name"], "—", describe(t["mods"])] for k, t in TERRAIN.items()]
-    return table(["種類", "id", "名稱", "機率", "影響（攻擊方）"], rows)
+# ---------------------------------------------------------------- 天地
+def terrain_table():
+    return simple(TERRAIN, lambda k: say.mods_text(TERRAIN[k]["mods"]), lambda k: "／".join(f"{w:.0%}" for w in TERRAIN[k]["width"]),
+                  lambda k: TERRAIN[k]["cover"], lambda k: f"×{TERRAIN[k]['fire']}",
+                  lambda k: f"×{TERRAIN[k]['farm']}" if TERRAIN[k]["farm"] else EMPTY,
+                  header=["攻擊方傷害", "圍攻效率", "掩蔽", "火計", "農產"])
 
 
-def cities_table():
-    """每個地方一列，列出城池 id、名稱與特產；其餘數值程式裡都拿得到。"""
-    cities = load_map("japan")["cities"]
-    rows = []
-    for region, name in REGIONS.items():
-        here = [f"`{cid}` {c['name']}" + ("" if c["trait"] == "none" else f"（{TRAITS[c['trait']]['name']}）")
-                for cid, c in cities.items() if c["region"] == region]
-        rows.append([f"`{region}` {name}", len(here), "、".join(here)])
-    return table(["地方", "城數", "城池"], rows)
+def weather_table():
+    return simple(WEATHER, lambda k: say.mods_text(WEATHER[k]["mods"]), lambda k: f"×{WEATHER[k]['march']}",
+                  lambda k: f"{WEATHER[k]['fire']:.0%}", lambda k: f"約 {WEATHER[k]['sea']:.0%}" if WEATHER[k]["sea"] else EMPTY,
+                  header=["攻擊方傷害", "行軍路程", "火計成功率", "海上每日損失"])
+
+
+def seasons_table():
+    def chances(k):
+        rows, total = SEASONS[k]["weather"], sum(SEASONS[k]["weather"].values())
+        return "、".join(f"{WEATHER[w]['name']} {v / total:.0%}" for w, v in rows.items())
+    return simple(SEASONS, lambda k: f"×{SEASONS[k]['farm']}", lambda k: f"{SEASONS[k]['temp']}°C", chances,
+                  header=["農產", "平均氣溫", "天候機率（冬季的雨與陰天依地方變成雪、大雪）"])
+
+
+def climates_table():
+    counts = {}
+    for c in load_map("japan")["cities"].values():
+        counts[c["region"]] = counts.get(c["region"], 0) + 1
+    return simple(CLIMATES, lambda k: counts[k], lambda k: f"{CLIMATES[k]['temp']:+d}°C", lambda k: f"{CLIMATES[k]['snow']:.0%}",
+                  lambda k: f"×{CLIMATES[k]['typhoon']}", header=["城數", "氣溫差", "冬季降雪", "暴風雨頻率"])
+
+
+def routes_table():
+    kinds = [r[3] for r in load_map("japan")["roads"]]
+    return simple(ROUTES, lambda k: kinds.count(k), lambda k: f"`{ROUTES[k]['terrain']}` {TERRAIN[ROUTES[k]['terrain']]['name']}",
+                  lambda k: "依船速" if k == "sea" else f"×{ROUTES[k]['march']}",
+                  lambda k: "只有海難" if k == "sea" else f"{ROUTES[k]['weather']:.0%}",
+                  header=["全圖條數", "交戰地形", "路程", "天候影響"])
 
 
 def maps_table():
@@ -102,33 +124,106 @@ def maps_table():
     return table(["地圖", "城數", "最多國家", "範圍"], rows)
 
 
+def cities_table():
+    """每個地方一列，列出城池 id、名稱、城格與特產；其餘數值程式裡都拿得到。"""
+    cities, rows = load_map("japan")["cities"], []
+    for region, name in REGIONS.items():
+        here = [f"`{cid}` {c['name']}（{CASTLES[c['castle']]['name']}{'' if c['trait'] == 'none' else '・' + TRAITS[c['trait']]['name']}）"
+                for cid, c in cities.items() if c["region"] == region]
+        rows.append([f"`{region}` {name}", "、".join(here)])
+    return table(["地方", "城池（城格・特產）"], rows)
+
+
+# ---------------------------------------------------------------- 城與國
+def castles_table():
+    counts = [c["castle"] for c in load_map("japan")["cities"].values()]
+
+    def extra(k):
+        words = {"research": "每日研究點", "loyalty": "每日民忠"}
+        return "；".join(f"{word} +{CASTLES[k][key]}" for key, word in words.items() if key in CASTLES[k]) or EMPTY
+    columns = [lambda k: counts.count(k), *(lambda k, key=key: f"×{CASTLES[k][key]}" for key in ("income", "farm", "defense")),
+               lambda k: CASTLES[k]["slots"], lambda k: f"{CASTLES[k]['wall']:.0%}", lambda k: f"{CASTLES[k]['storm']:.1%}",
+               lambda k: f"×{CASTLES[k]['cannon']}", lambda k: CASTLES[k]["stores"], extra]
+    return simple(CASTLES, *columns, header=["全圖城數", "收入", "農產", "城防", "建築格", "守城減傷", "強攻每日損失", "砲攻城", "存糧（天）",
+                                             "其他"])
+
+
 def traits_table():
-    counts = {}
-    for c in load_map("japan")["cities"].values():
-        counts[c["trait"]] = counts.get(c["trait"], 0) + 1
-    return table(["id", "名稱", "全圖城數", "效果"],
-                 [[f"`{k}`", t["name"], counts.get(k, 0), t["desc"]] for k, t in TRAITS.items()])
+    counts = [c["trait"] for c in load_map("japan")["cities"].values()]
+    return simple(TRAITS, lambda k: counts.count(k), lambda k: TRAITS[k]["desc"], header=["全圖城數", "效果"])
 
 
+def buildings_table():
+    def needs(k):
+        b = BUILDINGS[k]
+        return "、".join([f"研究「{TECHS[t]['name']}」" for t in b.get("needs", ())] + ["港口城"] * bool(b.get("port"))) or EMPTY
+    return simple(BUILDINGS, lambda k: BUILDINGS[k]["cost"], lambda k: BUILDINGS[k]["days"],
+                  lambda k: say.bonus_text(BUILDINGS[k]["effects"], BUILDING_EFFECTS), needs, header=["費用", "天數", "效果", "條件"])
+
+
+def techs_table():
+    return table(["分支", "id", "名稱", "研究點", "前置", "效果"],
+                 [[BRANCHES[t["branch"]], f"`{k}`", t["name"], t["cost"], "、".join(f"`{n}`" for n in t["needs"]) or EMPTY,
+                   say.tech_text(k)] for branch in BRANCHES for k, t in TECHS.items() if t["branch"] == branch])
+
+
+def doctrines_table():
+    return simple(DOCTRINES, say.doctrine_text, header=["效果"])
+
+
+def leaders_table():
+    return simple(LEADERS, lambda k: LEADERS[k]["valor"], lambda k: LEADERS[k]["desc"], header=["武藝", "效果（1 級）"])
+
+
+def ships_table():
+    def row(k):
+        s = SHIPS[k]
+        return [f"`{k}`", s["name"], s["cost"], s["crew"], f"{s['speed']:+d}", f"×{s['attack']}", f"×{s['defense']}",
+                "、".join(f"研究「{TECHS[t]['name']}」" for t in s["needs"]) + ("；不怕火計" if s.get("fireproof") else "") or EMPTY]
+    return table(["id", "名稱", "費用", "載員", "速度", "海戰傷害", "海戰防禦", "條件"], [
+        *map(row, SHIPS), [EMPTY, HIRED["name"], f"每人每次 {REALM['hire']}", EMPTY, f"{HIRED['speed']:+d}", f"×{HIRED['attack']}",
+                           f"×{HIRED['defense']}", "船不夠時自動雇用"]])
+
+
+def modes_table():
+    return table(["種類", "id", "名稱", "效果"], [
+        [word, f"`{k}`", item["name"], item["desc"]] for word, source in (("行軍 `pace`", PACES), ("攻城 `siege`", SIEGES))
+        for k, item in source.items()])
+
+
+def diplomacy_table():
+    rows = [["盟約 `pact`", f"`{k}`", p["name"], EMPTY, EMPTY, p["desc"]] for k, p in PACTS.items()]
+    rows += [["調略 `plot`", f"`{k}`", p["name"], p["cost"], f"{p['chance']:.0%}", p["desc"]] for k, p in PLOTS.items()]
+    return table(["種類", "id", "名稱", "費用", "基本成功率", "效果"], rows)
+
+
+# ---------------------------------------------------------------- 數值與公式
 def limits_table():
-    r, home = RULES, RULES["home"]
-    cities = load_map("japan")["cities"].values()
-
-    def span(key):
-        values = [c[key] for c in cities]
-        return f"{min(values)}~{max(values)}"
+    r, home, loyal, trade = RULES, RULES["home"], REALM["loyalty"], REALM["trade"]
+    days = r["season_days"]
     return table(["項目", "數值"], [
-        ["開局", f"{r['start_gold']} 金（沒花完會保留）、居城一座"],
-        ["兵力", f"**人數沒有上限**，只受資金、軍餉與各城徵兵上限約束。小隊最少 {r['squad_min']} 人"],
-        ["部隊數", f"同時最多 {r['max_armies']} 支部隊，每支最多 {r['max_squads']} 種不同的小隊（相同裝備與前後排的小隊會自動合併成一支）"],
-        ["居城", f"收入至少 {home['income']}、城防至少 {home['defense']}、每日徵兵上限至少 {home['recruit']}"],
-        ["一般城", f"收入 {span('income')}、城防 {span('defense')}、每日徵兵上限 {span('recruit')}"],
-        ["軍餉", f"每日支付全軍原價（兵種與裝備）的 {r['upkeep']:.1%}。完全付不出時每日逃散 {r['desertion']:.0%} 兵力，欠一部分則按比例"],
-        ["天數", f"最多 {r['max_days']} 天；每場會戰最多 {r['battle_rounds']} 回合"],
-        ["兵糧", f"基本 {r['base_food']} 天；在我方城池過夜會補滿，否則每天 -1"],
+        ["開局", f"{r['start_gold']} 金、{r['start_rice']} 米（沒花完會保留）、居城一座"],
+        ["曆法", f"一季 {days} 天，四季為一年，第 1 天是春季第 1 天。最多 {r['max_days']} 天"],
+        ["兵力", f"**人數沒有上限**，只受資金、米與各城徵兵上限約束。小隊最少 {r['squad_min']} 人"],
+        ["部隊數", f"同時最多 {r['max_armies']} 支部隊，每支最多 {r['max_squads']} 種不同的小隊（相同裝備與位置的小隊會自動合併）"],
+        ["居城", f"基本收入至少 {home['income']}、農產 {home['farm']}、城防 {home['defense']}、每日徵兵上限 {home['recruit']}、建築 {home['slots']} 格"],
+        ["軍餉", f"每日支付全軍原價（兵種與裝備）的 {r['upkeep']:.2%}。完全付不出時每日逃散 {r['desertion']:.0%} 兵力，欠一部分則按比例"],
+        ["吃米", f"每名士兵每天 {r['ration']} 米。在我方或盟國城內吃國庫的米，並把隨身兵糧補滿；在外吃隨身兵糧（基本 {r['base_food']} 天）"],
         ["斷糧（兵糧 0）", f"每天損失 {r['starve_loss']:.0%} 兵力、{r['starve_morale']} 士氣"],
+        ["買賣米", f"買 {trade['buy']} 金、賣 {trade['sell']} 金，每日合計上限 {trade['daily']} 米"],
         ["士氣恢復", f"我方城池過夜 +{r['rest_home']}，其他地方 +{r['rest_field']}"],
-        ["城防修復", f"城內沒有他國部隊時，每天修復上限的 {r['repair']:.0%}；易主後剩上限的 {r['captured_defense']:.0%}"],
+        ["練度", f"新兵 {r['training']['start']}，每場會戰 +{r['training']['battle']}（獲勝再 +{r['training']['victory']}），"
+                 f"上限 100；每 1 點讓造成的傷害 +{r['training']['effect']:.1%}、受到的傷害以同樣比例減少"],
+        ["嚴寒", f"氣溫低於 {r['cold']['below']}°C 時，不在我方或盟國城內的部隊每天損失 {r['cold']['loss']:.1%} 兵力、{r['cold']['morale']} 士氣，且不恢復士氣"],
+        ["酷暑", f"氣溫高於 {r['heat']['above']}°C 時，行軍的部隊不恢復士氣並損失 {r['heat']['morale']}；裝備重量 3 以上的小隊體力消耗 ×{r['heat']['stamina']}"],
+        ["民忠", f"居城 {loyal['home']}、中立城 {loyal['neutral']}、剛攻下 {loyal['captured']}。低於 {loyal['goal']} 時每日 +{loyal['recover']}；"
+                 f"收入與農產倍率為 {loyal['floor']:.0%}（民忠 0）到 100%（民忠 100）"],
+        ["一揆", f"民忠低於 {loyal['revolt']} 時每日 {loyal['chance']:.0%} 機率發生：沒有我軍駐守就獨立成中立城，有駐軍則損失一些人並平定"],
+        ["稅率", "；".join(f"`{k}` {t['name']}：收入與農產 ×{t['rate']}、每日民忠 {t['loyalty']:+g}" for k, t in REALM["tax"].items())],
+        ["城防修復", f"城內沒有敵軍時，每天修復上限的 {REALM['repair']:.0%}；易主後剩上限的 {REALM['captured_defense']:.0%}"],
+        ["研究", f"每國每天 {REALM['research']} 點，再加上學問所等加成"],
+        ["大將", f"任命 {REALM['leader_cost']} 金，最多 {REALM['max_leaders']} 位，每支部隊一位；最高 {REALM['leader_level']['max']} 級，"
+                 f"每升一級效果增加 {REALM['leader_level']['step']:.0%}；敗戰時有 {REALM['leader_death']:.0%} 機率陣亡"],
         ["每日指令", f"最多 {MAX_ORDERS} 個"],
     ])
 
@@ -140,54 +235,272 @@ def program_text():
 
 def evade_text():
     e = RULES["evade"]
-    return (f"避戰成功率 = {e['base']} + {e['speed']} ×（我軍速度 − 敵軍最快速度）+ 隱密部隊 {e['stealth']}"
-            f" + 霧天 {e['fog']}，限制在 {e['min']}~{e['max']} 之間，每支部隊分別判定")
+    return (f"成功的部隊會有 {e['loss']:.0%} ×（敵軍最快速度 ÷ 該小隊速度）² 的人脫隊，並失去 {e['morale']} 士氣。\n\n"
+            f"避戰成功率 = {e['base']} + {e['speed']} ×（我軍速度 − 敵軍最快速度）+ 隱密部隊 {e['stealth']}"
+            f" + 霧天 {e['fog']}，限制在 {e['min']}~{e['max']} 之間，每支部隊分別判定。"
+            "從前一天就被包圍的城裡避戰，成功率減半")
+
+
+def diplomacy_text():
+    r = REALM
+    return "\n".join([
+        f"- **締約**：兩國都對彼此提議同一種盟約就成立（提議有效 {r['envoy_days']} 天），期限取較短的一方，"
+        f"範圍 {r['pact_days'][0]}~{r['pact_days'][1]} 天。每國最多 {r['max_pacts']['truce']} 個停戰、{r['max_pacts']['alliance']} 個同盟。",
+        f"- **毀約**：片面毀約後盟約還會維持 {r['break_notice']} 天，而且自己所有城池民忠 -{r['break_loyalty']}、威信 {r['prestige']['break']}。",
+        f"- **天下公敵**：擁有全國 {r['hegemon']:.0%} 以上城池的國家不能有任何盟約；只剩兩國時所有盟約失效。",
+        f"- **調略**：每天最多 {r['plots']} 次，目標城要在視野內，當天立即判定。目標城內有敵方忍者部隊時成功率 -20%，有我方忍者部隊時 +15%，有我方細作接應時 +{r['intel']['spy']['inside']['plot']:.0%}，"
+        "再加上威信、技術、家風與外交僧的加成，扣掉奉行所的防備。得手時對方不知道是誰做的，見[虛實與偽報](#虛實與偽報)。`persuade` 勸降另有條件，見[威信與勸降](#威信與勸降)。",
+    ])
 
 
 def actions_table():
     t = TACTICS
-    return table(["do", "名稱", "使用條件", "效果"], [
-        ["`attack`", "普通攻擊", "—", "基準"],
-        ["`charge`", "突擊", "近戰武器", f"傷害 ×{t['charge']}（每場會戰首次；之後 ×{t['recharge']}），"
-         f"並額外打擊士氣 {t['charge_shock']}；該回合受到傷害 ×{t['charge_taken']}"],
-        ["`guard`", "堅守", "—", f"受近戰傷害 ×{t['guard_melee_taken']}、受遠程傷害 ×{t['guard_ranged_taken']}，"
-         f"士氣 +{t['guard_morale']}；仍會攻擊但傷害 ×{t['guard']}。持長柄或馬防柵者被突擊時，"
-         f"抵銷對方的突擊加成，並立刻反擊（普通攻擊的 {t['counter']} 倍）"],
-        ["`flank`", "迂迴", "騎乘兵種、忍者", f"無視前後排，可打任何目標；傷害 ×{t['flank']}，額外打擊士氣 "
-         f"{t['flank_shock']}。敵方前排只要有人堅守，打後排的傷害再 ×{t['flank_blocked']}"],
-        ["`shift`", "換排", "—", f"前排與後排互換，該回合不攻擊，受到傷害 ×{t['exposed_taken']}"],
-        ["`retreat`", "撤退", "—", f"回合結束時脫離會戰，該回合不攻擊，受到傷害 ×{t['exposed_taken']}"],
+
+    def row(do, name, needs, text):
+        return [f"`{do}`", name, needs, STAMINA[do], text]
+    return table(["do", "名稱", "使用條件", "體力", "效果"], [
+        row("attack", "普通攻擊", EMPTY, "基準"),
+        row("charge", "突擊", "近戰武器", f"傷害 ×{t['charge']}（每場會戰首次；之後 ×{t['recharge']}），額外打擊士氣 {t['charge_shock']}；"
+            f"該回合受到傷害 ×{t['charge_taken']}"),
+        row("guard", "堅守", EMPTY, f"受近戰傷害 ×{t['guard_melee_taken']}、受遠程傷害 ×{t['guard_ranged_taken']}，士氣 +{t['guard_morale']}；"
+            f"仍會攻擊但傷害 ×{t['guard']}。持長柄或馬防柵者被突擊時，抵銷對方的突擊加成、立刻反擊（普通攻擊的 {t['counter']} 倍），"
+            "並使對方下回合混亂"),
+        row("flank", "迂迴", "騎馬兵種、忍者", f"無視前後排，可打任何目標；傷害 ×{t['flank']}，額外打擊士氣 {t['flank_shock']}。"
+            f"敵方前面有人堅守時，打後排的傷害再 ×{t['flank_blocked']}"),
+        row("volley", "齊射", "遠程武器", f"傷害 ×{t['volley']}，額外打擊士氣 {t['volley_shock']}；下一回合要重新裝填"),
+        row("skirmish", "游擊", "早馬、流鏑馬、蝦夷弓手", f"傷害 ×{t['skirmish']}，但受到傷害 ×{t['skirmish_taken']}"),
+        row("feint", "佯退", "輕步兵、騎馬兵種、忍者", f"不攻擊，受到傷害 ×{t['feint_taken']}；用近戰追擊它的小隊若投入三成以上的人，下回合陷入混亂"),
+        row("fire", "火計", "火矢、焙烙玉、棒火矢", f"傷害 ×{t['fire']}，並依天候、地形的火計成功率點燃目標：{t['burn_rounds']} 回合內每回合再損失 "
+            f"{t['burn_loss']:.0%} 兵力與 {t['burn_morale']} 士氣。投入人數不到目標一半時，成功率按比例降低"),
+        row("rally", "鼓舞", EMPTY, f"不攻擊，同部隊所有小隊恢復最多 {t['rally']} 士氣（占部隊四分之一以上人數才有全額）並解除混亂；受到傷害 ×{t['exposed_taken']}"),
+        row("shift", "換排", EMPTY, f"換到 `row` 指定的位置（省略時前後排互換），不攻擊，受到傷害 ×{t['exposed_taken']}"),
+        row("stand", "死守", f"最多我軍的 {t['stand_share']:.0%}", f"從此不會潰逃、也不能離開；下這個命令的回合傷害 ×{t['stand']}、受到傷害 ×{t['stand_taken']}，"
+            f"當殿軍時一人抵 {t['stand_cover']} 人。會戰打輸時損失 {t['stand_doom']:.0%}"),
+        row("retreat", "撤退", "不是背水之陣", f"回合結束時脫離會戰，不攻擊，受到傷害 ×{t['retreat_taken']}，自己失去 {t['retreat_morale']} 士氣；"
+            f"還留在場上的友軍也會動搖（{t['retreat_shock']} × 撤退人數 ÷ 開戰人數）。會戰打輸時還要被追擊，見[追擊與殿軍](#追擊與殿軍)"),
     ])
 
 
 def formula_text():
     r, t = RULES, TACTICS
-    crowd = "、".join(f"{c:.0%}" for c in r["crowding"])
     return f"""```text
 殺傷人數 = 攻擊方人數 × {t['kill_rate']} × 攻擊 ÷ 防禦 × 各種倍率 × 亂數（0.9~1.1）
 
-攻擊 = 兵種近戰（或遠程）+ 武器攻擊      ← 弓、鐵砲、投擲用「遠程」，其餘用「近戰」
+攻擊 = 兵種近戰（或遠程）+ 武器攻擊      ← 弓、鐵砲、投擲、砲用「遠程」，其餘用「近戰」
 防禦 = 兵種防禦 + 鎧甲近戰（或遠程）防禦 ×（1 − 武器穿甲）
 ```
 
-- **倍率**：動作、前後排、兵種/武器/配件特性、陣形、天候、地形全部相乘。
-- **守城**：在自己的城作戰，受到傷害再減少（城防全滿時 {r['wall_bonus']:.0%}，依城防比例計）。
-- **以逸待勞**：當天沒有移動的部隊，受到傷害 ×{r['dug_in']}。
-- **圍攻**：攻擊者達到目標人數的第 1、2、3 倍時，效率依序為 {crowd}，再多就擠不進去，會自動轉攻其他目標。沒有指定目標的小隊會自行分散到戰果最好的位置。
+- **倍率**：動作、位置、兵種／武器／配件特性、武器對鎧甲形式、陣形與陣形相剋、大將、技術與家風、練度、體力、天候、地形全部相乘。
+- **守城**：在自己的城作戰，受到傷害再減少（城防全滿時依城格，見[城格](#城格與特產)；依目前城防比例計算）。
+- **築陣**：完成的陣地讓受到的傷害 ×{1 - r['works']['shield']:g}、圍攻效率 ×{1 - r['works']['gap']:g}，見[築陣、坑道與水攻](#築陣坑道與水攻)。
+- **夜戰**：{say.mods_text(NIGHT)}，見[夜襲](#夜襲)。
+- **以逸待勞**：當天沒有移動的部隊，受到傷害 ×{r['dug_in']}（海戰不適用）。
+- **圍攻**：攻擊者達到目標人數的第 1、2、3 倍時效率遞減，再多就擠不進去，會自動轉攻其他目標。效率由地形決定：平原最寬，山道最窄，**寡兵可以守在山道、山地擋住大軍**。
 - **掩護**：前排人數 × {r['screen']} 少於後排人數時，前排擋不住，後排視同前排。
+- **包抄**：我方側翼人數 × {r['wing_screen']} 少於敵方側翼時，敵方側翼可以直接攻擊我方後排，傷害 ×{t['envelop']}。
+- **體力**：每支小隊從 100 開始，依動作消耗，裝備越重消耗越多。體力越低傷害越低，歸零時剩 {t['tired']:.0%}。預備隊每回合恢復 {t['reserve_rest']}。
+- **混亂**：造成傷害 ×{t['disorder_dealt']}、受到傷害 ×{t['disorder_taken']}，持續一回合。
+- **奇襲**：埋伏的一方主動攻擊時，被奇襲者開戰先失去 {t['surprise_morale']} 士氣，第 1 回合受到傷害 ×{t['surprise_taken']}。
 - **士氣**：損失 = {t['morale_rate']} × 該回合傷亡 ÷ 會戰開始時人數，再加上突擊、迂迴、鐵砲等額外打擊（攻擊者達到目標人數的 {t['shock_size']} 倍才有全額）。
 - **潰逃**：士氣歸零即潰逃，退出該場會戰，並打擊友軍士氣：損失 {t['rout_shock']} × 潰逃人數 ÷ 我軍開戰人數。
-- **戰後**：傷亡的 {r['wounded_return']:.0%} 會歸隊。敗方潰逃的小隊再損失 {t['pursuit_routed']:.0%}、撤退的小隊損失 {t['pursuit_withdrawn']:.0%}（勝方有存活的騎乘單位時 ×{t['pursuit_mounted']}）。
-- **「全部隊」效果**（陣太鼓、旗本、兵糧袋）：不疊加，攜帶者達到全部隊 {r['aura_share']:.0%} 才有全額，不足按比例減少。
+- **戰後**：戰場上的傷亡有一部分會歸隊——勝方 {r['wounded_return']['win']:.0%}、未分勝負 {r['wounded_return']['draw']:.0%}、敗方只有 {r['wounded_return']['lose']:.0%}（來不及帶走傷兵）；金創醫術、名醫等再加成。
+- **「全部隊」效果**（陣太鼓、旗本、兵糧袋、小荷駄）：不疊加，攜帶者達到全部隊 {r['aura_share']:.0%} 才有全額，不足按比例減少。
 
 所有規則只看人數**比例**：一萬人對一萬人，和一百人對一百人的過程相同。"""
 
 
+def pursuit_text():
+    r, t, g = RULES, TACTICS, RULES["baggage"]
+    grounds = "、".join(f"{x['name']} ×{x['pursuit']}" for x in TERRAIN.values())
+    skies = "、".join(f"{x['name']} ×{x['pursuit']}" for x in WEATHER.values() if x["pursuit"] != 1)
+    return f"""```text
+追擊強度 = 勝方剩餘人數 ÷ 敗方剩餘人數 ×（勝方速度 ÷ 這支小隊的速度）² ×（0.5 + 0.5 × 勝方體力）      ← 最高 {t['pursuit_max']}
+追擊損失 = 基本比例 × 追擊強度 × 地形 × 天候 × 其他                                                ← 最高 {t['pursuit_cap']:.0%}
+
+基本比例：潰逃的小隊 {t['pursuit_routed']:.0%}，奉命撤退的小隊 {t['pursuit_withdrawn']:.0%}
+```
+
+- **地形與天候**：{grounds}；{skies}。
+- **退路**：勝方側翼還在場時 ×{t['pursuit_wing']}；從前一天就被包圍的城裡敗走 ×{r['trapped']}；背水之陣 ×2；夜戰 ×{r['night']['pursuit']}。技術「繰引」與殿將再減少，野伏追擊時一人抵兩人。
+- **殿軍**：先離開的小隊，之後每回合只要還有友軍在場上撐著，追擊損失就再 ×{t['pursuit_head']}（殿軍人數達敵軍的 {t['rearguard']:.0%} 才有全額）。讓少數人留下來堅守一兩回合，主力就能走得幾乎無損。主力離開後，剩下的殿軍撐到最後一回合也會跟著撤走，仍算敗北。
+- **捨奸**：下令 `stand` 死守的小隊不會潰逃，掩護效果是一般殿軍的 {t['stand_cover']} 倍，但打輸時幾乎全滅。
+- **輜重**：敗軍丟下隨身兵糧的 {g['lost']:.0%}，勝方每支部隊因此多 {g['seized']} 天兵糧。
+- **士氣**：潰逃的小隊戰後只剩一成多士氣（最低 {t['rout_morale']:.0%}），要在自己的城裡休息好幾天才能再戰。
+
+會戰中的 `state["retreat_loss"]` 是「現在全軍撤退，追擊會損失多少比例」的估計，不含殿軍的掩護。"""
+
+
+def siege_text():
+    r, g = RULES, RULES["garrison"]
+    full = [f"{c['name']} {g['ratio'] * (1 - c['wall']):.0%}" for c in CASTLES.values()]
+    return f"""- **會戰占去的時間**：打過會戰的部隊當天只剩一部分時間能攻城。占去的比例 = 回合數 ÷ {r['battle_rounds']} × min(1, 2 × 敵方戰力 ÷ 我方戰力)。**只有小股敵軍來擾時，大軍分兵趕走就好，幾乎不影響攻城與行軍。**
+- **守軍**：城主與盟國在城內的部隊會讓攻城變慢。攻城力 ×（1 − 守軍戰力 ÷ 攻方戰力 ÷ {g['ratio']} ÷（1 − 城牆））；也就是守軍戰力達到攻方的這個比例就完全攻不動（城防全滿時）：{"、".join(full)}。攻城方另外每天最多損失 {g['shoot']:.1%} 的人（守軍的射擊）。
+- **落城**：城防歸零時還在城內的守軍損失 {g['fallen']:.0%}、士氣大降，突圍往鄰城敗走。
+- **強襲**：`engage()` 選 `attack` 攻打在城內 `hold` 的守軍，就是直接打進城。守軍少受傷害，而且城門與缺口擠不進太多人（第 2、3 倍人力的效率再 ×（1 − {r['breach']} × 城牆））。大約需要的戰力：平城 1.4 倍、平山城 1.7 倍、山城與要塞 2～3 倍。先圍攻削掉城防，強襲就容易得多。
+- **籠城與出城**：守方選 `hold` 是籠城，有城牆保護；選 `attack` 是出城野戰，**沒有城牆保護**。"""
+
+
+def snow_text():
+    s, w = RULES["snow"], RULES["swell"]
+
+    def rises(rule):
+        return "、".join(f"{WEATHER[k]['name']} +{v:g}" for k, v in rule.items())
+    return f"""- **積雪**：各地方累積，{rises(s['fall'])}，最深 {s['max']}；沒下雪的日子依氣溫融化，越暖越快。每 1 層讓行軍再慢 {s['slow']:.0%}（乘上道路的「天候影響」），深雪中的山道幾乎走不動，街道影響較小。
+- **增水**：{rises(w['rise'])}，最高 {w['max']}，其他日子每天退 {w['fall']:g}。只影響 `river` 渡河道，每 1 級再慢 {w['slow']:.0%}。
+
+目前的深度在 `state["snow"]` 與 `state["swell"]`（`{{地方 id: 值}}`）。北陸、奧羽的冬天出兵前先看雪深，否則會被困在路上。"""
+
+
+def prestige_text():
+    p, b = REALM["prestige"], REALM["prestige"]["win"]
+    c = PLOTS["persuade"]
+    return f"""威信（0~100，開局 {p['start']}）是天下人怎麼看你，每國的威信都公開。
+
+- **增減**：會戰獲勝最多 +{b}（以寡擊眾再多一半；小規模的勝仗按比例減少）、戰敗最多 {p['lose']}、避戰最多 {p['evade']}；攻下敵城 +{p['take']}、失城 {p['fallen']}、失去居城 {p['home']}；毀約 {p['break']}；城池被勸降 {p['turned']}。
+- **上洛**：領有特產為 `capital` 的城（京都）時，每天 +{p['capital']}。
+- **回歸**：每天往基準值（{p['start']}，名門較高）靠近 {p['drift']}。功績要持續累積，汙名也會慢慢被淡忘。
+- **影響**：與 50 每差 10 點，每日民忠 ±{p['loyalty'] * 10:g}、全軍士氣上限 ±{p['morale'] * 10:g}、調略成功率 ±{p['plot'] * 10:.0%}、勸降成功率 ±{p['persuade'] * 10:.0%}。
+
+**勸降**（調略 `persuade`，{c['cost']} 金）不流血就取得城池，城防與建築都保留。對象是與我方城池相鄰、城內沒有第三國部隊的城。他國的城要民忠低於 {c['loyalty']}、沒有駐軍、而且不是居城才可能答應，否則錢就白花了，所以勸降前最好先派[細作](#細作)查清楚。
+
+```text
+成功率 = {c['chance']} + 威信（見上，他國的城再扣掉對方威信的影響）+ 我軍兵臨城下（已在城內）{c['siege']} + 城內存糧耗盡 {c['hungry']}
+         +（{c['loyalty']} − 民忠）× 0.01（他國的城）+ 技術、家風、外交僧 − 奉行所的防備
+```"""
+
+
+def blockade_text():
+    b = REALM["blockade"]
+    return (f"**海上封鎖**：行軍方式設成 `patrol` 的部隊走上海路後，會在航路中途下錨，封鎖兩端的敵國港口：收入最多 -{b['cut']:.0%}，"
+            f"封鎖方每天抽得該城基本收入最多 {b['toll']:.0%} 的帆別錢。{b['scale']} 人以上才有全額，而且要**全隊都搭自己的船**（雇船不肯打仗）。"
+            "巡航中一樣會消耗兵糧、遇上海難與敵方船隊。改回 `normal` 就繼續原本的航程。")
+
+
+def works_text():
+    w, f, m = RULES["works"], REALM["flood"], REALM["mine"]
+    return f"""- **築陣**（`pace: "fortify"`）：在原地挖壕立柵，每天完成 {w['daily']:.0%}（土木普請與黑鍬眾加快），部隊的 `works` 是完成的比例。完成時受到傷害 -{w['shield']:.0%}，敵人第 2、3 倍人力的圍攻效率 -{w['gap']:.0%}。移動就作廢；主動 `attack` 時得不到陣地的保護；在自己的城裡已經有城牆，不再加成。適合圍城時防備援軍、在路上據守要衝，或在山道上立砦。
+- **坑道**（攻城方式 `mine`，要研究攻城術）：只有黑鍬眾出力，攻城力 ×{m['power']}，守軍只能擋下平常的一半，但每天坍方損失 {m['collapse']:.0%} 的黑鍬眾。水城與濕地不能挖。
+- **水攻**（攻城方式 `flood`，要研究土木普請）：只能用在水城，或地形為 `river`、`marsh` 的城；結冰（0°C 以下）時停工。每國每天花 {f['cost']} 金，堤防每天的進度 = 人數 ÷ {f['scale']} ÷（城防上限 + {f['base']}），黑鍬眾一人抵三人，雨天 ×{f['rain']}，每天最多 {f['most']:.0%}；進度在城的 `dam`，沒人維持就逐漸崩壞。**淹水後**守軍再強也擋不住：城防每天 -{f['defense']:.0%}、存糧每天多減 {f['stores']} 天、補給斷絕、守軍士氣每天 -{f['morale']}。
+- **支城**：建築「支城」的地侍會替你守城，效果相當於少量守軍，可以拖住小股敵軍，不必每座城都駐軍。"""
+
+
+def night_text():
+    n = RULES["night"]
+    return f"""`engage()` 回傳 `"night"` 就是夜襲：和 `attack` 一樣開戰，但是賭一把。
+
+```text
+成功率 = {n['base']} + 全隊隱密 {n['stealth']} + 霧天 {n['fog']} + 夜討名手 0.15 + 忍術、諜報的加成 + 城內有我方細作 {REALM['intel']['spy']['inside']['night']}
+         − 對方有智將 {n['cunning']} − 對方已築陣 {n['works']} − 守方城內有櫓或奉行所 {n['watch']}      （限制在 {n['min']}~{n['max']}）
+```
+
+- **得手**：對方遭到奇襲（開戰先失去士氣、第 1 回合受傷加重）；攻城時城牆的保護只剩 {n['wall']:.0%}。
+- **被識破**：反過來是自己中伏，遭到奇襲。
+- 不論成敗都是夜戰：{say.mods_text(NIGHT)}，追擊損失 ×{n['pursuit']}。適合兵力較少、怕對方弓鐵砲的一方；海上沒有夜襲。
+
+`state["night_chance"]` 是對每個國家的成功率。"""
+
+
+def duel_text():
+    d = RULES["duel"]
+    return f"""有大將的部隊可以向敵方大將叫陣。在 `battle()` 的回傳加上 `"duel"`：
+
+```python
+return {{"duel": "F4-2"}}                 # 由我方最勇武的大將，向敵方部隊 F4-2 的大將叫陣
+return {{"duel": {{"F1-1": "F4-2"}}}}       # 指定由哪支部隊的大將出馬
+```
+
+- **應戰**：對方這回合也下了 `duel`、或武藝比我方高時一定應戰；否則只有 {d['accept']:.0%} 機率應戰。**怯戰**的部隊士氣 -{d['refuse']}。
+- **勝負**：比較武藝 `valor`（依大將種類，每升一級 +1），雙方差距再加上 ±{d['luck']} 的運氣。
+- **結果**：勝方部隊士氣 +{d['win']}、敗方部隊 -{d['lose']}；敗者有 {d['death']:.0%} 機率當場討死。勝者得到 {d['exp']} 經驗。
+- 每位大將每場會戰只有一次。`my_leaders`、`enemy_leaders` 列出還在場的大將：`army`、`faction`、`kind`、`name`、`level`、`valor`、`dueled`（本場是否已經單挑過）。"""
+
+
+def sight_text():
+    i = REALM["intel"]
+    return f"""- 看得到我方城池與鄰城，以及我軍所在城池與鄰城；在路上的部隊只看得到道路兩端的城。烽火台與斥候各讓視野多 1 城；部隊所在地起霧時少 1 城。同盟國共享視野，盟友的部隊與城池一律看得清楚。
+- **斥候**：部隊裡有 {i['scouts']} 人以上的早馬或忍者就算帶了斥候，除了看得更遠，鄰城與相連道路上的敵軍也能**偵知**。
+- 道路上的他國部隊，只要道路任一端在視野內就看得到。
+- **守在城裡的部隊看不見**：躲在自己（或盟國）城牆後的守軍，從遠處連有沒有人都看不出來，**不會**出現在 `enemy_armies` 裡，那座城的 `garrison`（有沒有守軍）則是 `None`，意思是**不知道**，不是沒有。要有斥候在鄰城、細作在城內，或我軍已經到了那座城，才看得到守軍，`garrison` 也才會是 `True` 或 `False`。走在路上的部隊看得見，所以昨天看著一支大軍走進城，今天就該猜到他在裡面。
+- 全隊都是忍者的部隊、以及在掩蔽 {HIDING} 以上的地方**埋伏**且當天沒移動的部隊，遠處看不見；在城內時只有城主、同城的國家與城內的細作看得見。海上無處可躲。
+
+看得到不代表看得清楚。每支他國部隊都附上 `detail`：
+
+| `detail` | 程度 | 什麼時候 | 知道什麼 |
+|---|---|---|---|
+| 1 | 遠望 | 在視野內，守在自家城裡的除外 | 哪一國、在哪裡、速度、是否築陣，以及**估計**的人數（誤差約 ±{i['blur']:.0%}，受[虛實](#虛實與偽報)影響）與戰力（一律以每人 {i['typical']} 估計，看不出是精兵還是農兵）。其他欄位是 `None`，`squads` 是空的 |
+| 2 | 偵知 | 在我方城內、與我軍同城，或在斥候的範圍內 | 再加上確切人數與戰力、陣形、大將、行軍與攻城方式，每支小隊的兵種與裝備 |
+| 3 | 內情 | 城內有我方細作、或同城的我軍全隊都是忍者；盟友的部隊 | 再加上士氣、練度、兵糧與**目的地** |
+
+城池也分成兩半：**城外**看得到的（歸屬、城防、水攻堤防）只要在視野內就會更新；**城內**的情況（徵兵、民忠、收入、農產、存糧、建築）要有細作或全隊忍者的部隊在城內才會更新，我方與盟友的城則一直都知道。
+沒有新消息時，`cities` 停在**上次所知**的樣子：`seen` 是城外情況的日期，`probed` 是城內情況的日期（0 是開戰前人人皆知的狀況）。你不知道的城可能早就換了主人。"""
+
+
+def courier_text():
+    i, beacon = REALM["intel"], BUILDINGS["beacon"]["name"]
+    return f"""你坐鎮在居城（`me["home"]`），前線的報告與你的軍令都要靠使番傳遞。使番一天跑 {i['courier']} 路程，**離居城每滿一天的路程，報告就晚一天到、軍令也晚一天生效**，最多 {i['max_delay']} 天。每座城的 `delay` 就是到那裡的天數；居城附近是 0，當天往返。
+
+- **報告**：`cities`、`my_armies`、`enemy_armies` 與 `events` 都是使番送來的，內容是出發那天早上的樣子，日期寫在 `seen`（事件是 `day`）。遠方的部隊可能已經走到別處，甚至已經覆沒。
+- **軍令**：{'、'.join(f'`{k}`' for k in DISPATCHED)} 這些對部隊下的指令，等使番到了才執行，路上的寫在 `me["couriers"]`。之後下的同類軍令如果先到，舊的就作廢。送達時情勢已變而無法執行，會收到 `undelivered` 事件，不算錯誤。
+- **當天就生效的**：對城池與國政的指令（組建新軍、建築、造船、研究、稅率、買賣、外交、調略、細作），由各地奉行照預定的方針處理。`engage()` 與 `battle()` 是前線大將當場的判斷，看到的是眼前的敵軍，不受影響。
+- **加快**：研究傳馬制 +{TECHS['denma']['effects']['courier']:.0%}；有{beacon}的我方城池早 1 天。
+- **音訊斷絕**：我方的城被切斷補給後，除非城內有全隊忍者的部隊，否則往來都要 {i['max_delay']} 天，這些城列在 `me["silent"]`。居城被包圍時，所有訊息再晚 {i['siege']} 天。
+- **截獲**：移動的軍令每經過一座敵國的城，有 {i['intercept']:.0%} 機率被截獲（最多 {i['intercept_max']:.0%}）。對方會收到 `intercept` 事件，得知是哪支部隊、多少人、要去哪裡；你不會知道，只會發現軍令晚了一天。
+- **外交**：提議與遣使也要等使者走完兩國居城之間的路。
+
+**居城可以遷移**：`{{"type": "home", "city": "kiyosu"}}`，{i['move']['cost']} 金，要是民忠 {i['move']['loyalty']} 以上的我方城池，{i['move']['days']} 天內只能遷一次，走到新居城（至少一天）之後才生效。領地擴大後，把居城往前線搬才指揮得動。居城失守時會自動退往最近的我方城池，並損失威信。"""
+
+
+def spy_text():
+    s = REALM["intel"]["spy"]
+    return f"""`{{"type": "spy", "city": "kofu", "act": "scout"}}` 派細作去任何一座不屬於自己的城。同時最多 {s['limit']} 人（忍術 +{TECHS['ninjutsu']['effects']['spies']}、家風「諜報」 +{DOCTRINES['shadow']['effects']['spies']}），從最近的我方城池出發，一天走 {s['speed']} 路程，抵達後的報告再由使番送回。
+
+| `act` | 費用 | 效果 |
+|---|---|---|
+| `scout` 探查 | {s['scout']} | 抵達當天看清城內與城裡的所有部隊（`detail` 3），然後回來 |
+| `stay` 潛伏 | {s['stay']} | 抵達後每天都看得一清二楚，直到被發現或召回 |
+| `recall` 召回 | — | 召回潛伏或途中的細作，空出名額 |
+
+- **探得國情**：在他國的**居城**，還能知道該國的金、米、總兵力與技術（`factions` 裡的 `gold`、`rice`、`soldiers`、`techs`，日期是 `spied`）。
+- **內應**：細作在城內時可以裡應外合：我方對這座城的調略成功率 +{s['inside']['plot']:.0%}、夜襲守軍的成功率 +{s['inside']['night']:.0%}、攻城力 +{s['inside']['siege']:.0%}。細作若已被收買，這些加成全部**反過來變成扣減**。
+- **被捕**：潛入他國城池的成功率 = {s['chance']} + 調略加成 − 警戒；潛伏中每天有 {s['risk']:.1%} + 警戒 × {s['alert']} 的機率被發現。警戒 = 奉行所 {BUILDINGS['office']['effects']['guard']} + 城內有該國忍者部隊 {s['ninja']} + 忍術、諜報各 {TECHS['ninjutsu']['effects']['watch']}。去中立城不會失手。
+- **反間**：被捕的細作有 {s['turn']:.0%}（再加忍術、諜報的加成）機率被收買，你**不會收到任何通知**，只會繼續收到假報告：部隊人數、存糧與民忠都變成實際的 {s['lie'][0]:g} 倍或 {s['lie'][1]:g} 倍。數字和戰場上看到的對不起來時，就該召回重派。"""
+
+
+def deceit_text():
+    i, forge = REALM["intel"], PLOTS["forge"]
+    rows = table(["`as`", "名稱", "作法", "遠望的人數", "行軍速度"], [
+        [f"`{k}`", g["name"], g["desc"], f"×{g['seems']:g}", f"×{g['speed']:g}"] for k, g in GUISES.items()])
+    return f"""**虛實**：`{{"type": "guise", "army": "F1-1", "as": "large"}}` 改變敵人從遠處估計你的人數，會記住。對方派斥候、細作，或在同一座城碰面時就看得出來。
+
+{rows}
+
+**偽報**（調略 `forge`，{forge['cost']} 金，基本成功率 {forge['chance']:.0%}）：讓目標城的城主以為有大軍正在逼近。得手後，他的 `enemy_armies` 會多出一支並不存在的部隊（`detail` 是 1），持續 {i['forge']['days']} 天。
+
+```python
+{{"type": "plot", "city": "kofu", "act": "forge", "men": 2500, "as": "F3"}}
+```
+
+`men` 是虛報的人數（{i['forge']['men'][0]}~{i['forge']['men'][1]}），`as` 嫁禍給另一國，省略則是自己。對方在那附近有斥候或細作時會立刻識破，並知道是誰造的謠（`exposed` 事件）。
+
+**匿名**：其他調略得手時，受害者只知道出了事（事件的 `faction` 是 `None`）；失手才會被查出是誰做的。"""
+
+
+def harvest_text():
+    total = sum(h["weight"] for h in HARVESTS.values())
+    return "每年秋季第一天，各地方分別決定收成：" + "、".join(
+        f"`{k}` {h['name']}（{h['weight'] / total:.0%}，農產 ×{h['farm']}）" for k, h in HARVESTS.items()) + "，影響到冬季開始為止。"
+
+
 TABLES = {
     "limits": limits_table, "maps": maps_table, "program": program_text, "evade": evade_text, "actions": actions_table,
-    "formula": formula_text,
-    "units": units_table, "weapons": weapons_table, "armors": armors_table, "gears": gears_table,
-    "formations": formations_table, "environment": environment_table, "cities": cities_table, "traits": traits_table,
+    "formula": formula_text, "pursuit": pursuit_text, "besiege": siege_text, "units": units_table, "weapons": weapons_table, "armors": armors_table, "gears": gears_table,
+    "vs_armor": vs_armor_table, "formations": formations_table, "terrain": terrain_table, "weather": weather_table,
+    "seasons": seasons_table, "climates": climates_table, "harvest": harvest_text, "routes": routes_table, "cities": cities_table,
+    "castles": castles_table, "traits": traits_table, "buildings": buildings_table, "techs": techs_table,
+    "doctrines": doctrines_table, "leaders": leaders_table, "ships": ships_table, "modes": modes_table,
+    "diplomacy": diplomacy_table, "pacts": diplomacy_text, "snow": snow_text, "prestige": prestige_text, "blockade": blockade_text,
+    "works": works_text, "night": night_text, "duel": duel_text,
+    "sight": sight_text, "courier": courier_text, "spy": spy_text, "deceit": deceit_text,
 }
 
 
@@ -226,7 +539,7 @@ def sample_input(root):
     players = [PlayerProcess(path, i) for i, path in enumerate([os.path.join(root, "examples", "my_strategy.py"), *bots])]
     try:
         recorder = Recorder(players[0])
-        Match([recorder, *players[1:]], 1, "chubu", max_days=80).play()
+        Match([recorder, *players[1:]], 1, "chubu", max_days=100).play()
     finally:
         for player in players:
             player.close()
@@ -261,10 +574,11 @@ def update(root):
     readme = os.path.join(root, "README.md")
     with open(readme, encoding="utf-8") as file:
         text = render_readme(file.read())
+    sample = compact(sample_input(root)) + "\n"
     with open(readme, "w", encoding="utf-8", newline="\n") as file:
         file.write(text)
     with open(os.path.join(root, "examples", "sample_input.json"), "w", encoding="utf-8", newline="\n") as file:
-        file.write(compact(sample_input(root)) + "\n")
+        file.write(sample)
 
 
 def make_kit(root, folder):
