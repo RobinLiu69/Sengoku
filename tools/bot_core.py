@@ -4,6 +4,7 @@ FULL = {}                                   # 每支部隊的滿編人數
 LAST = {}                                   # 每支部隊昨天的（所在城, 目的地）
 LAND = {}                                   # {城: 陸路相通的城}
 TRACK = {}                                  # 每支敵軍最後的行蹤 {部隊: （日子, 所在或前往的城, 戰力, 國家）}
+POSTS = {}                                  # 鎮守後方的部隊 {部隊: 駐紮的城}
 EMPTY = {}                                  # 上次確定沒有守軍的日子 {城: 日子}
 
 
@@ -286,7 +287,8 @@ def command(state):
         if home and gold > 400:
             weak = FULL[a["id"]] - a["soldiers"]
             room = cities[here]["recruit_left"] - claimed.get(("men", here), 0)
-            amount = int(min(max(weak, a["soldiers"] // 6 if gold > SAVE else 0), room, gold * 0.5 / 12, room_left))
+            grow = a["soldiers"] // 6 if gold > SAVE and a["soldiers"] < 1500 + 40 * len(mine) else 0      # 一支部隊太大，就只能顧到一個地方
+            amount = int(min(max(weak, grow), room, gold * 0.5 / 12, room_left))
             if amount >= 10:
                 for s in a["squads"]:
                     part = int(amount * s["soldiers"] / a["soldiers"])
@@ -311,7 +313,7 @@ def command(state):
         speed = max(1, a["speed"])
         goal, pace = None, "normal"
         refuge = min(mine, key=lambda c: (near[c], c))
-        invaded = [c for c in mine if danger.get(c) and near[c] <= speed * 5 and danger[c] < (power + 0.7 * (ours.get(c, 0) - power * (at == c))) * 1.15]
+        invaded = [c for c in mine if danger.get(c) and near[c] <= speed * 5 and claimed.get(c, 0) < 2 * danger[c] and danger[c] < (power + 0.7 * (ours.get(c, 0) - power * (at == c))) * 1.15]
         if here not in mine and a["food"] <= near[refuge] / speed * 1.3 + 2:
             goal = refuge                                           # 剩下的兵糧只夠走回去
         elif here in border and not inside.get(here) and danger.get(here, 0) < power * 1.3:
@@ -328,8 +330,8 @@ def command(state):
             for c in border:
                 guard = danger.get(c, 0) + 0.15 * (cities[c]["owner"] != "neutral") * sum(danger.get(n, 0) for n in cities[c]["neighbors"])
                 helpers = claimed.get(c, 0)
-                if guard > (power + helpers) * BOLD:
-                    continue
+                if guard > (power + helpers) * BOLD or (helpers > 2 * guard and claimed.get(("siege", c), 0) * 4 > cities[c]["defense"]):
+                    continue                                        # 打不過，或已經有足夠的部隊去了
                 days = near[c] / speed + (cities[c]["defense"] / max(1, a["siege"])) + 1.5
                 if 2.2 * lead[c] / speed > a["max_food"] - 2:       # 離開領地後來回都要吃飯
                     continue
@@ -342,6 +344,12 @@ def command(state):
             goal = best[1] if best else None
             if goal is None and here not in mine:
                 goal = refuge
+            elif goal is None and len(mine) > 30:                   # 前線用不到的部隊分頭鎮守後方，防備海上來的敵軍
+                goal = POSTS.get(a["id"])
+                taken = [claimed["post"][x] for x in claimed.get("post", ())]
+                if goal not in mine or goal in taken:
+                    goal = max(mine, key=lambda c: (min((distance[c][p] for p in taken), default=0) - 0.3 * near[c], c))
+                POSTS[a["id"]] = claimed.setdefault("post", {})[a["id"]] = goal
         if goal is None or goal == here:
             goal = here
             if home and AMBUSH and any(n in danger for n in cities[here]["neighbors"]):
@@ -357,6 +365,7 @@ def command(state):
         if a["at_sea"] and a["pace"] == "patrol" and not a["hired"] and a["food"] > 4:
             goal, pace = a["destination"] or goal, "patrol"
         claimed[goal] = claimed.get(goal, 0) + power
+        claimed["siege", goal] = claimed.get(("siege", goal), 0) + a["siege"]
         stuck = goal != here and a["seen"] == day and LAST.get(a["id"]) == (here, goal)      # 昨天就想去卻還在原地：多半是渡海的錢不夠，改走陸路
         LAST[a["id"]] = (here, goal)
         orders.append({"type": "move", "army": a["id"], "to": goal, "route": "land" if stuck and goal in by_land(cities, at) else "any"})
