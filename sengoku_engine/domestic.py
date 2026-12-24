@@ -45,7 +45,7 @@ class Domestic:
             for other, offer in list(faction.offers.items()):
                 partner = self.factions[other]
                 back = partner.offers.get(faction.id)
-                if not back or back["kind"] != offer["kind"] or {faction.id, other} & hegemons:
+                if not back or back["kind"] != offer["kind"] or max(offer["arrive"], back["arrive"]) > self.day or {faction.id, other} & hegemons:
                     continue
                 kind, limit = offer["kind"], REALM["max_pacts"][offer["kind"]]
                 del faction.offers[other], partner.offers[faction.id]
@@ -62,21 +62,16 @@ class Domestic:
 
     # ---------------------------------------------------------------- 調略
     def can_persuade(self, faction, city):
-        """勸降的條件：與我方領地相鄰；他國的城還要民忠低、沒有駐軍，而且不是居城。"""
+        """勸降的條件：與我方領地相鄰，而且沒有別國的部隊在城內。"""
         if not any(self.cities[n].owner == faction.id for n in city.neighbors):
             raise RuleError("只能勸降與我方城池相鄰的城")
-        if city.owner:
-            if city.loyalty >= PLOTS["persuade"]["loyalty"]:
-                raise RuleError(f"{city.name}民忠太高，不會投降")
-            if city.id == self.factions[city.owner].home:
-                raise RuleError("居城不會投降")
-            if self.guards(city):
-                raise RuleError(f"{city.name}有守軍，不會投降")
         if any(self.armies_in(city.id, other) for other in self.factions if other not in (faction.id, city.owner)):
             raise RuleError(f"{city.name}已被其他國家包圍")
 
     def persuasion(self, faction, city):
-        """勸降成功率：看雙方威信、民忠與兵臨城下的程度。"""
+        """勸降成功率：看雙方威信、民忠與兵臨城下的程度。居城、有守軍或民忠高的城絕不投降；去勸之前最好先查清楚。"""
+        if city.owner and (city.loyalty >= PLOTS["persuade"]["loyalty"] or city.id == self.factions[city.owner].home or self.guards(city)):
+            return 0.0
         chance = PLOTS["persuade"]["chance"] + faction.bonus.get("persuade", 0) - city.fx.get("guard", 0)
         chance += max([a.leader.trait("persuade") for a in faction.armies if a.leader], default=0)
         chance += faction.standing * REALM["prestige"]["persuade"]
@@ -102,7 +97,7 @@ class Domestic:
                    [faction.id, *([victim.id] if victim else [])], city=city.id, faction=faction.id, act="persuade", success=done,
                    **({"by": victim.id} if victim else {}))
 
-    def scheme(self, faction, city, act):
+    def scheme(self, faction, city, act, order):
         if act == "persuade":
             self.persuade(faction, city)
             return
@@ -126,8 +121,12 @@ class Domestic:
                     for squad in army.squads:
                         if not squad.flag("fearless"):
                             squad.morale = max(1.0, squad.morale - plot["morale"])
+            elif act == "forge":
+                self.forge(faction, victim, city, order)
+        unseen = act == "forge" and done                # 偽報得手時，對方渾然不覺
         self.event("plot", f"{faction.name}對{victim.name}的{city.name}施展{plot['name']}，{'得手' if done else '失敗'}",
-                   [faction.id, victim.id], city=city.id, faction=faction.id, by=victim.id, act=act, success=done)
+                   [faction.id] if unseen else [faction.id, victim.id], city=city.id, faction=faction.id, by=victim.id, act=act, success=done,
+                   **({"private": True} if unseen else {"veil": f"{victim.name}的{city.name}遭人{plot['name']}"} if done else {}))
 
     # ---------------------------------------------------------------- 歲入
     def domains(self):

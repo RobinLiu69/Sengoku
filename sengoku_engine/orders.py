@@ -4,6 +4,7 @@ from __future__ import annotations
 from .catalog import ARMORS, FORMATIONS, GEARS, ROWS, RULES, WEAPONS
 from .model import (SLOTS, Leader, RuleError, Squad, afford, as_int, as_text, check_loadout, check_unlocked, form_army, lookup,
                     parse_army, parse_queue, parse_squad, short, total_price, unit_price)
+from .intel import DISPATCHED
 from .realm import (BUILDINGS, GIVENS, LEADERS, PACES, PACTS, PLOTS, REALM, SHIPS, SIEGES, SURNAMES, TECHS, TRAITS)
 
 MAX_ORDERS = 500
@@ -12,8 +13,8 @@ MAX_ORDERS = 500
 class Orders:
     """Match 的一部分：指令的入口是 apply_orders()，每種指令對應一個 order_ 開頭的方法。"""
 
-    KINDS = ("move", "pace", "siege", "formation", "row", "recruit", "reinforce", "raise", "equip", "transfer", "merge",
-             "appoint", "build", "demolish", "ship", "research", "tax", "trade", "plot", "pact", "break", "envoy")
+    KINDS = ("move", "pace", "siege", "formation", "row", "guise", "recruit", "reinforce", "raise", "equip", "transfer", "merge",
+             "appoint", "build", "demolish", "ship", "research", "tax", "trade", "plot", "spy", "home", "pact", "break", "envoy")
 
     def apply_orders(self, faction, orders):
         if orders is None:
@@ -31,9 +32,13 @@ class Orders:
                     raise RuleError("指令必須是 dict")
                 if not known:
                     raise RuleError(f"指令類型 {short(kind)} 不存在，可用：{', '.join(self.KINDS)}")
-                getattr(self, "order_" + kind)(faction, order)
+                if kind not in DISPATCHED or not self.dispatch(faction, order):
+                    getattr(self, "order_" + kind)(faction, order)
             except RuleError as err:
-                self.problem(faction.id, f"指令 {kind if known else short(kind)} 被拒絕：{err}", short(order))
+                if known and self.outdated(faction, order):
+                    self.event("undelivered", f"指令 {kind} 沒有執行：{err}", [faction.id], faction=faction.id, private=True)
+                else:
+                    self.problem(faction.id, f"指令 {kind if known else short(kind)} 被拒絕：{err}", short(order))
         self.sweep(faction)
 
     # ---------------------------------------------------------------- 部隊行動
@@ -327,7 +332,7 @@ class Orders:
 
     # ---------------------------------------------------------------- 調略與外交
     def order_plot(self, faction, order):
-        """調略：目標城須在視野內。當天立即判定，雙方都會收到事件。"""
+        """調略：目標城須在視野內。當天立即判定；得手時對方只知道出了事，失手才會被查出是誰做的。"""
         act = lookup(PLOTS, order.get("act"), "調略 act")
         city, plot = self.cities[lookup(self.cities, order.get("city"), "城池 city")], PLOTS[act]
         if faction.plotted >= REALM["plots"]:
@@ -344,7 +349,7 @@ class Orders:
             raise RuleError("資金不足以調略")
         self.pay(faction, plot["cost"])
         faction.plotted += 1
-        self.scheme(faction, city, act)
+        self.scheme(faction, city, act, order)
 
     def rival(self, faction, fid):
         if not isinstance(fid, str) or fid not in self.factions or fid == faction.id:
@@ -359,7 +364,8 @@ class Orders:
         kind = lookup(PACTS, order.get("kind"), "盟約 kind")
         low, high = REALM["pact_days"]
         days = min(high, max(low, as_int(order.get("days", 60), "天數 days")))
-        faction.offers[other.id] = {"kind": kind, "days": days, "until": self.day + REALM["envoy_days"]}
+        arrive = self.day + self.ride(faction, other.home)
+        faction.offers[other.id] = {"kind": kind, "days": days, "arrive": arrive, "until": arrive + REALM["envoy_days"]}
 
     def order_break(self, faction, order):
         """片面毀約：預告幾天後失效，並損失民忠。"""

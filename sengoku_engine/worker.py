@@ -134,7 +134,7 @@ class Atlas:
 
     def __init__(self, static):
         self.static = static
-        self.columns = [*static["live"], "visible"]     # 每日變動的欄位
+        self.columns = static["live"]                   # 每日變動的欄位
         self.cities = {cid: {**city, **dict.fromkeys(self.columns)} for cid, city in static["cities"].items()}
 
     def assemble(self, state):
@@ -147,10 +147,17 @@ class Atlas:
         state["distance"] = self.static["distance"]
         if "my_armies" in state:        # command()：部隊與各國資料是序列化好的位元組，由各國共用
             load = marshal.loads
-            state["factions"] = load(state["factions"])
-            del state["factions"][state["me"]["id"]]
-            state["my_armies"] = [load(army) for army in state["my_armies"]]
-            state["enemy_armies"] = [{**load(army), "faction": side} for side, army in state["enemy_armies"]]
+            public, known = load(state["factions"]), state.pop("known")
+            state["factions"] = {f: {**public[f], **known[f]} for f in known}
+            state["my_armies"] = [{**load(army), "seen": day} for army, day in state["my_armies"]]
+            foes = []
+            for side, army, day, guess in state["enemy_armies"]:
+                view = load(army)
+                view["faction"], view["seen"] = side, day
+                if guess:                   # 遠望的概數
+                    view["soldiers"], view["power"] = guess
+                foes.append(view)
+            state["enemy_armies"] = foes
         return state
 
 

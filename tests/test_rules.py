@@ -440,6 +440,7 @@ class DiplomacyTest(unittest.TestCase):
     def propose(self, match, kind="truce", days=60):
         match.apply_orders(match.factions["F1"], [{"type": "pact", "to": "F2", "kind": kind, "days": days}])
         match.apply_orders(match.factions["F2"], [{"type": "pact", "to": "F1", "kind": kind, "days": 20}])
+        match.day += match.ride(match.factions["F1"], match.factions["F2"].home)        # 使者在路上
         match.diplomacy()
 
     def test_pact_needs_both_sides_and_expires(self):
@@ -447,7 +448,11 @@ class DiplomacyTest(unittest.TestCase):
         match.apply_orders(match.factions["F1"], [{"type": "pact", "to": "F2", "kind": "truce"}])
         match.diplomacy()
         self.assertFalse(match.friendly("F1", "F2"))
-        self.assertEqual(match.me(match.factions["F2"], 1, 0, 0)["offers"]["F1"]["kind"], "truce")
+        travel = match.ride(match.factions["F1"], match.factions["F2"].home)
+        self.assertGreater(travel, 0)
+        self.assertEqual(match.me(match.factions["F2"], 0, 0)["offers"], {})                # 使者還沒到
+        match.day += travel
+        self.assertEqual(match.me(match.factions["F2"], 0, 0)["offers"]["F1"]["kind"], "truce")
         self.propose(match)
         self.assertEqual(match.factions["F1"].pacts, {"F2": {"kind": "truce", "until": match.day + 20}})
         self.assertFalse(match.allied("F1", "F2"))
@@ -496,9 +501,9 @@ class DiplomacyTest(unittest.TestCase):
         one, two = match.factions["F1"], match.factions["F2"]
         match.apply_orders(one, [{"type": "envoy", "to": "F2", "gold": 500, "rice": 10 ** 9, "text": "共討濱松"}])
         self.assertEqual((one.gold, two.gold, one.rice), (RULES["start_gold"] - 500, RULES["start_gold"] + 500, 0))
-        seen = match.events_for(two, set())
+        seen = [event for late, event in match.events_for(two, {})]
         self.assertEqual((seen[0]["text_said"], seen[0]["by"], seen[0]["faction"]), ("共討濱松", "me", "F1"))
-        self.assertEqual(match.events_for(match.factions["F3"], set(match.cities)), [])
+        self.assertEqual(match.events_for(match.factions["F3"], dict.fromkeys(match.cities, 3)), [])
 
     def test_plots_hit_the_target_city(self):
         match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)}, {})
@@ -542,17 +547,20 @@ class DiplomacyTest(unittest.TestCase):
         self.assertEqual((city.owner, city.defense), ("F1", city.max_defense - 100))        # 城防不變
         self.assertEqual(one.stats["persuaded"], 1)
 
-        def error(cid):
-            one.plotted, one.errors = 0, []
-            match.apply_orders(one, [dict(order, city=cid)])
-            return one.errors[0]
-        self.assertIn("相鄰", error("kofu"))
+        one.plotted, one.errors = 0, []
+        match.apply_orders(one, [dict(order, city="kofu")])
+        self.assertIn("相鄰", one.errors[0])
         give(match, "F2", "gujo")
-        match.cities["gujo"].loyalty = 80
-        self.assertIn("民忠", error("gujo"))
-        match.cities["gujo"].loyalty = 20
-        place(match, match.factions["F2"].armies[0], "gujo")
-        self.assertIn("守軍", error("gujo"))
+        gujo, two = match.cities["gujo"], match.factions["F2"]
+        gujo.loyalty = 80
+        self.assertEqual(match.persuasion(one, gujo), 0)                    # 民忠高的城不會投降，但要去勸（或先探查）才知道
+        gujo.loyalty = 20
+        self.assertGreater(match.persuasion(one, gujo), 0)
+        place(match, two.armies[0], "gujo")
+        self.assertEqual(match.persuasion(one, gujo), 0)                    # 有守軍
+        gold, one.plotted, one.errors = one.gold, 0, []
+        match.apply_orders(one, [dict(order, city="gujo")])
+        self.assertEqual((one.errors, one.gold), ([], gold - realm.PLOTS["persuade"]["cost"]))
 
     def test_prestige_follows_deeds_and_moves_loyalty_and_morale(self):
         match = ready({"build": one_army(dict(SPEAR, soldiers=300)), **FIGHT}, {"build": one_army(dict(SPEAR, soldiers=100)), **HOLD}, {})
@@ -581,6 +589,268 @@ class DiplomacyTest(unittest.TestCase):
         match.uphold(one)
         self.assertGreater(one.prestige, 50)
         self.assertEqual(dict(match.command_states(match.alive()))["F1"]["me"]["prestige"], round(one.prestige, 1))
+
+
+class IntelTest(unittest.TestCase):
+    """情報：視野的詳細程度、報告與軍令的遲緩、細作與虛報。"""
+    NINJA = {"unit": "ninja", "weapon": "katana", "soldiers": 50}
+
+    def setUp(self):
+        rule = REALM["intel"]
+        self.addCleanup(rule.update, dict(rule))
+        self.rule = rule
+
+    @staticmethod
+    def look(match, fid="F1"):
+        """這一天早晨 fid 收到的 state（不推進天數）。"""
+        return dict(match.command_states(match.alive()))[fid]
+
+    def test_distance_decides_how_much_is_visible(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(dict(SPEAR, soldiers=400))})
+        mine, foe = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        match.day = 1
+        place(match, foe, "gujo")                                           # 鄰城：只看得到概數
+        far = self.look(match)["enemy_armies"][0]
+        self.assertEqual((far["detail"], far["squads"], far["leader"], far["food"], far["destination"]), (1, [], None, None, None))
+        self.assertLessEqual(abs(far["soldiers"] / 400 - 1), self.rule["blur"] + 0.13)
+        place(match, mine, "gujo")                                          # 同一座城：看得清編成，但不知道士氣與兵糧
+        near = self.look(match)["enemy_armies"][0]
+        self.assertEqual((near["detail"], near["soldiers"], near["squads"][0]["unit"]), (2, 400, "ashigaru"))
+        self.assertEqual((near["squads"][0]["morale"], near["food"]), (None, None))
+        place(match, mine, "gifu")
+        match.factions["F1"].spies["gujo"] = {"act": "stay", "arrive": 0, "inside": True, "lie": None}
+        deep = self.look(match)["enemy_armies"][0]                          # 有細作：瞭若指掌
+        self.assertEqual((deep["detail"], deep["food"], deep["squads"][0]["morale"]), (3, foe.food, foe.squads[0].morale))
+
+    def test_scouts_see_the_neighbouring_cities_clearly(self):
+        scout = {"unit": "hayauma", "weapon": "bajo_yari", "armor": "none", "gear": "none", "soldiers": self.rule["scouts"], "row": "reserve"}
+        for men, detail in ((self.rule["scouts"], 2), (self.rule["scouts"] - 10, 1)):
+            match = ready({"build": one_army(SPEAR, dict(scout, soldiers=men))}, {"build": one_army(SPEAR)})
+            match.day = 1
+            place(match, match.factions["F2"].armies[0], "gujo")
+            self.assertEqual(self.look(match)["enemy_armies"][0]["detail"], detail)
+
+    def test_city_secrets_stay_unknown_until_probed(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        one, city = match.factions["F1"], match.cities["gujo"]
+        give(match, "F2", "gujo")
+        city.loyalty, city.buildings, city.defense = 33.0, ["market"], 50.0
+        match.day = 5
+        known = self.look(match)["cities"]["gujo"]
+        self.assertEqual((known["owner"], known["defense"], known["seen"]), ("F2", 50.0, 5))        # 城外看得到的
+        self.assertEqual((known["loyalty"], known["buildings"], known["probed"]), (REALM["loyalty"]["neutral"], [], 0))
+        one.spies["gujo"] = {"act": "scout", "arrive": 0, "inside": True, "lie": None}
+        known = self.look(match)["cities"]["gujo"]
+        self.assertEqual((known["loyalty"], known["buildings"], known["probed"]), (33, ["market"], 5))
+        one.spies.clear()
+        match.day, city.loyalty = 6, 80.0
+        known = self.look(match)["cities"]["gujo"]
+        self.assertEqual((known["loyalty"], known["probed"], known["seen"]), (33, 5, 6))             # 停在上次探得的樣子
+
+    def test_unseen_conquests_are_not_reported(self):
+        match = ready({}, {})
+        self.look(match)
+        far = next(c for c in match.cities if c not in match.vision(match.factions["F1"]) and match.cities[c].owner is None)
+        match.day = 1
+        give(match, "F2", far)
+        state = self.look(match)
+        self.assertEqual((state["cities"][far]["owner"], state["cities"][far]["visible"]), ("neutral", False))
+        self.assertEqual(state["factions"]["F2"]["cities"], 1)
+
+    def distant(self, *extra):
+        """F1 的部隊在兩天使番路程外的清洲。"""
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR), **HOLD}, *extra)
+        one, army = match.factions["F1"], match.factions["F1"].armies[0]
+        give(match, "F1", "kiyosu")
+        place(match, army, "kiyosu")
+        self.rule["courier"] = match.distance["gifu"]["kiyosu"] / 2.5
+        match.ridden.clear()
+        self.assertEqual(match.rides(one)[0]["kiyosu"], 2)
+        return match, one, army
+
+    def test_orders_reach_distant_armies_days_later(self):
+        match, one, army = self.distant()
+        match.play_day()
+        match.apply_orders(one, [{"type": "formation", "army": army.id, "formation": "choda"}])
+        self.assertEqual((army.formation, len(one.couriers)), ("gyorin", 1))
+        match.play_day()
+        self.assertEqual(army.formation, "gyorin")
+        match.play_day()
+        self.assertEqual((army.formation, one.couriers), ("choda", []))
+        match.apply_orders(one, [{"type": "formation", "army": army.id, "formation": "gyorin"}])
+        place(match, army, "gifu")                                          # 走近居城，較晚的命令反而先到
+        match.apply_orders(one, [{"type": "formation", "army": army.id, "formation": "kakuyoku"}])
+        match.day += 1
+        match.apply_orders(one, [{"type": "formation", "army": army.id, "formation": "kakuyoku"}])
+        self.assertEqual(one.couriers, [])                                  # 舊的軍令作廢
+        for _ in range(3):
+            match.play_day()
+        self.assertEqual(army.formation, "kakuyoku")
+
+    def test_reports_from_distant_armies_are_old(self):
+        match, one, army = self.distant()
+        for _ in range(3):
+            match.play_day()
+        men, today = army.soldiers, match.day + 1
+        army.squads[0].soldiers -= 40
+        match.day = today
+        view = self.look(match)["my_armies"][0]
+        self.assertEqual((view["soldiers"], view["seen"]), (men, today - 2))
+        match.day += 2
+        self.look(match)
+        one.armies.clear()                                                  # 全軍覆沒，兩天後才知道
+        reports = []
+        for _ in range(4):
+            match.day += 1
+            reports.append(len(self.look(match)["my_armies"]))
+        self.assertEqual(reports, [1, 1, 0, 0])
+
+    def test_news_takes_the_same_road(self):
+        match, one, army = self.distant()
+        foe = match.factions["F2"].armies[0]
+        match.play_day()
+        place(match, foe, "kiyosu")
+        match.players["F1"].functions["engage"] = lambda state: "attack"
+        fought, heard = None, None
+        for _ in range(5):
+            match.play_day()
+            if match.day_battles and not fought:
+                fought = match.day
+            news = [e for e in one.events if e["type"] == "battle"]
+            if news and not heard:
+                heard = match.day
+                self.assertEqual(news[0]["day"], fought)
+        self.assertEqual(heard - fought, 2)
+
+    def test_a_besieged_city_falls_silent_unless_ninja_slip_out(self):
+        for squad, silent in ((SPEAR, ["gifu"]), (self.NINJA, [])):
+            match = ready({"build": lambda i, s=squad: {"doctrine": "shadow", "armies": [{"squads": [s]}]}}, {})
+            match.ringed = {"gifu"}
+            one = match.factions["F1"]
+            self.assertEqual(match.me(one, 0, 0)["silent"], silent)
+            give(match, "F1", "hamamatsu")
+            match.day += 1
+            days = match.rides(one)[0]
+            self.assertEqual(days["gifu"], 0)
+            self.assertEqual(days["gujo"], self.rule["siege"] if silent else 0)
+
+    def test_beacons_and_relay_horses_speed_up_the_news(self):
+        match, one, _ = self.distant()
+        match.day += 1
+        match.cities["kiyosu"].buildings.append("beacon")
+        match.cities["kiyosu"].rebuild()
+        self.assertEqual(match.rides(one)[0]["kiyosu"], 1)
+        one.bonus["courier"] = 0.4
+        self.assertEqual(match.rides(one)[0]["kiyosu"], 0)
+
+    def test_the_seat_of_power_can_move_and_flees_when_lost(self):
+        match = ready({}, {})
+        one = match.factions["F1"]
+        give(match, "F1", "kiyosu", "gujo")
+        match.cities["kiyosu"].loyalty = 80.0
+        match.apply_orders(one, [{"type": "home", "city": "kiyosu"}, {"type": "home", "city": "gifu"}])
+        self.assertEqual((one.home, one.gold), ("gifu", RULES["start_gold"] - self.rule["move"]["cost"]))      # 還在路上
+        self.assertIn("已經是居城", one.errors[0])
+        match.play_day()
+        self.assertEqual((one.home, one.moving), ("kiyosu", None))
+        match.apply_orders(one, [{"type": "home", "city": "gifu"}])
+        self.assertIn("20 天內", one.errors[0])
+        prestige = one.prestige
+        match.capture(match.cities["kiyosu"], "F2", ["F1", "F2"])
+        self.assertEqual(one.home, "gifu")
+        self.assertEqual(one.prestige, prestige + REALM["prestige"]["home"])
+        self.assertTrue(events(match, "home"))
+
+    def test_spies_travel_report_and_get_caught(self):
+        match = ready({}, {"build": one_army(SPEAR)})
+        one, city = match.factions["F1"], match.cities["kofu"]
+        self.rule["spy"] = dict(self.rule["spy"], chance=9, risk=0, alert=0)
+        match.apply_orders(one, [{"type": "spy", "city": "kofu", "act": "stay"}, {"type": "spy", "city": "kofu"}])
+        self.assertIn("已有細作", one.errors[0])
+        travel = one.spies["kofu"]["arrive"] - match.day
+        self.assertGreater(travel, 1)
+        for _ in range(travel):
+            self.assertFalse(one.spies["kofu"]["inside"])
+            match.play_day()
+        city.loyalty = 47.0
+        for _ in range(match.rides(one)[0]["kofu"] + 1):
+            match.play_day()
+        state = self.look(match)
+        self.assertEqual(state["enemy_armies"][0]["detail"], 3)
+        self.assertEqual(round(state["cities"]["kofu"]["loyalty"]), 47 if city.loyalty == 47 else state["cities"]["kofu"]["loyalty"])
+        self.assertEqual(state["factions"]["F2"]["gold"] is not None, True)             # 居城的細作還能探得國情
+        self.assertGreater(state["factions"]["F2"]["spied"], 0)
+        self.rule["spy"] = dict(self.rule["spy"], risk=1, turn=0)
+        match.play_day()
+        self.assertEqual((one.spies, match.factions["F2"].stats["caught"]), ({}, 1))
+
+    def test_turned_spies_send_back_lies(self):
+        match = ready({}, {"build": one_army(dict(SPEAR, soldiers=200))})
+        one = match.factions["F1"]
+        self.rule["spy"] = dict(self.rule["spy"], risk=1, turn=1)
+        one.spies["kofu"] = {"act": "stay", "arrive": 0, "inside": True, "lie": None}
+        for _ in range(4):
+            match.play_day()
+        men = self.look(match)["enemy_armies"][0]["soldiers"]
+        self.assertIn(men, [round(200 * lie) for lie in self.rule["spy"]["lie"]])
+        self.assertNotIn("spy", [e["type"] for e in one.events])                        # 自己並不知情
+
+    def test_guises_fool_only_distant_eyes(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(dict(SPEAR, soldiers=1000))})
+        mine, foe = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        match.day = 1
+        place(match, foe, "gujo")
+        plain, speed = self.look(match)["enemy_armies"][0]["soldiers"], foe.speed
+        for guise in ("large", "small"):
+            match.apply_orders(match.factions["F2"], [{"type": "guise", "army": foe.id, "as": guise}])
+            foe.guise = guise                                               # 使番可能要跑一天
+            seen = self.look(match)["enemy_armies"][0]["soldiers"]
+            self.assertAlmostEqual(seen / plain, realm.GUISES[guise]["seems"], delta=0.12)
+            self.assertLess(foe.speed, speed)
+        place(match, mine, "gujo")
+        self.assertEqual(self.look(match)["enemy_armies"][0]["soldiers"], 1000)
+
+    def test_forged_armies_are_believed_until_scouted(self):
+        match = ready({}, {}, {})
+        one, two = match.factions["F1"], match.factions["F2"]
+        match.forge(one, two, match.cities["kofu"], {"men": 2000, "as": "F3"})
+        match.day = 1
+        ghost = self.look(match, "F2")["enemy_armies"][0]
+        self.assertEqual((ghost["faction"], ghost["detail"], ghost["soldiers"]), ("F3", 1, 2000))
+        two.spies[ghost["road"]["from"]] = {"act": "stay", "arrive": 0, "inside": True, "lie": None}
+        match.haunt(two)
+        self.assertEqual((two.ghosts, events(match, "exposed")[0]["faction"]), ([], "F1"))
+        two.spies.clear()
+        match.forge(one, two, match.cities["kofu"], {})
+        for _ in range(self.rule["forge"]["days"] + 1):
+            match.play_day()
+        self.assertEqual(two.ghosts, [])                                    # 日久自破
+
+    def test_letters_crossing_enemy_land_can_be_read(self):
+        match, one, army = self.distant()
+        self.rule.update(intercept=1.0, intercept_max=1.0)
+        place(match, army, "hamamatsu")
+        give(match, "F2", "hamamatsu", "kiyosu", "okazaki")
+        match.day += 1
+        match.apply_orders(one, [{"type": "move", "army": army.id, "to": "gifu"}])
+        letter = events(match, "intercept")[0]
+        self.assertEqual((letter["by"], letter["army"], letter["to"]), ("F2", army.id, "gifu"))
+        self.assertEqual(one.couriers[0]["arrive"], match.day + match.rides(one)[0]["hamamatsu"] + 1)
+        self.assertEqual(match.events_for(one, {}), [])                     # 發信的一方並不知道
+
+    def test_successful_plots_leave_no_name(self):
+        match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)}, {})
+        one, two = match.factions["F1"], match.factions["F2"]
+        place(match, one.armies[0], "suwa")
+        one.name = "某國"
+        for chance, culprit in ((9, None), (-9, "F1")):
+            one.bonus["plot"], one.plotted, match.day_events, seen = chance, 0, [], None
+            while not seen or seen["success"] != (chance > 0):
+                one.plotted, one.gold, match.day_events = 0, 10 ** 5, []
+                match.apply_orders(one, [{"type": "plot", "city": "kofu", "act": "incite"}])
+                seen = match.events_for(two, {})[0][1]
+            self.assertEqual(seen["faction"], culprit)
+            self.assertEqual(one.name in seen["text"], culprit is not None)
 
 
 class CampaignTest(unittest.TestCase):

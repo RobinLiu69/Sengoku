@@ -6,7 +6,7 @@ import math
 
 from .catalog import (ARMORS, EFFECTS, FORMATIONS, GEARS, MELEE_CLASSES, ROWS, RULES, TERRAIN, UNITS, WEAPON_CLASSES,
                       WEAPONS)
-from .realm import BUILDINGS, CASTLES, DOCTRINES, HIRED, LEADERS, PACES, REALM, SHIPS, TECHS, TRAITS
+from .realm import BUILDINGS, CASTLES, DOCTRINES, GUISES, HIRED, LEADERS, PACES, REALM, SHIPS, TECHS, TRAITS
 
 SLOTS = {"unit": UNITS, "weapon": WEAPONS, "armor": ARMORS, "gear": GEARS}
 FULL_STAMINA = 100.0
@@ -286,6 +286,7 @@ class Army:
         self.destination = None
         self.route = "any"          # any / land：只走陸路
         self.pace = "normal"
+        self.guise = "true"
         self.siege_mode = "siege"
         self.leader = None
         self.ships = {}             # 出海時配給的船 {船種: 艘數}
@@ -342,7 +343,7 @@ class Army:
         slowest = min([s.speed for s in self.squads]) + FORMATIONS[self.formation]["effects"].get("march", 0)
         if self.leader and self.leader.data.get("ride") and all([s.kit.mounted for s in self.squads]):
             slowest += self.leader.data["ride"]
-        return max(1, slowest) * PACES[self.pace].get("speed", 1)
+        return max(1, slowest) * PACES[self.pace].get("speed", 1) * GUISES[self.guise]["speed"]
 
     def sail_speed(self, bonus=0):
         slowest = min([SHIPS[s]["speed"] for s in self.ships] + ([HIRED["speed"]] if self.hired else []), default=0)
@@ -377,6 +378,12 @@ class Army:
                 return False
         return bool(self.squads)
 
+    @property
+    def scouts(self):
+        """有足夠的早馬或忍者外出偵察時為 1。"""
+        men = sum([s.soldiers for s in self.squads if "army_scout" in s.fx])
+        return int(men >= REALM["intel"]["scouts"])
+
     def aura(self, effect, neutral):
         """「全部隊」效果：不疊加，且攜帶者達到一定比例才有全額，避免只帶幾個人就讓大軍受惠。"""
         carriers = [(abs(s.fx[effect] - neutral), s.soldiers) for s in self.squads if effect in s.fx]
@@ -395,7 +402,7 @@ class Army:
             "id": self.id, "name": self.name, "city": self.city,
             "road": dict(road, done=round(road["done"], 2)) if road else None,
             "destination": self.destination, "route": self.route, "retreating": self.retreating,
-            "formation": self.formation, "pace": self.pace, "siege_mode": self.siege_mode, "works": round(self.works, 2),
+            "formation": self.formation, "pace": self.pace, "guise": self.guise, "siege_mode": self.siege_mode, "works": round(self.works, 2),
             "leader": self.leader.view() if self.leader else None,
             "at_sea": self.at_sea, "ships": dict(self.ships), "hired": self.hired,
             "speed": self.speed, "soldiers": self.soldiers,
@@ -492,13 +499,14 @@ class City:
                 "neighbors": self.neighbors, "roads": self.roads}
 
     def live(self):
-        """每天會變動的公開資料，順序同 LIVE。"""
+        """每天會變動的資料，順序同 LIVE。"""
         project = self.project
-        return (self.owner, round(float(self.defense), 1), self.max_defense, self.recruit_left, self.recruit, round(self.loyalty),
-                self.income, self.farm, round(float(self.stores), 1), self.buildings[:], project and project[:], round(self.dam, 2))
+        return (self.owner, round(float(self.defense), 1), self.max_defense, round(self.dam, 2), self.recruit_left, self.recruit,
+                round(self.loyalty), self.income, self.farm, round(float(self.stores), 1), self.buildings[:], project and project[:])
 
 
-LIVE = ("owner", "defense", "max_defense", "recruit_left", "recruit", "loyalty", "income", "farm", "stores", "buildings", "project", "dam")
+LIVE = ("owner", "defense", "max_defense", "dam", "recruit_left", "recruit", "loyalty", "income", "farm", "stores", "buildings", "project")
+OUTSIDE = 4         # LIVE 的前幾項從城外就看得到，其餘是城內的情況
 
 
 class Faction:
@@ -506,7 +514,20 @@ class Faction:
         self.id = fid
         self.name = name
         self.author = author
-        self.home = home
+        self.home = self.origin = home      # 目前與開局時的居城
+        self.moved_home = -999
+        self.moving = None          # 遷居途中：{"to", "arrive"}
+        self.book = None            # 所知的全國城池，見 sight.py；下面幾項是帳本的附屬資料
+        self.count = {}             # 依帳本計算的各國城數
+        self.lit = set()            # 昨天有新消息的城
+        self.fresh = set()          # 還沒告訴玩家程式的變動
+        self.serial = 0             # 第幾次把帳本交給玩家程式
+        self.rides = None           # 帳本裡的使番天數是依哪一份算的
+        self.dossiers = {}          # 所知的各國國情
+        self.couriers = []          # 還在路上的軍令
+        self.mail = []              # 還在路上的消息：（送達日, 事件）
+        self.spies = {}             # 細作 {城: {"act", "arrive", "inside", "lie"}}
+        self.ghosts = []            # 信以為真的虛報敵軍
         self.gold = RULES["start_gold"]
         self.rice = float(RULES["start_rice"])
         self.doctrine = None
@@ -532,7 +553,8 @@ class Faction:
         self.events = []            # 上一天看得到的事件
         self.stats = dict.fromkeys(("raised", "lost", "killed", "spent", "wins", "losses", "draws", "starved", "frozen", "stormed",
                                     "deserted", "taken", "fallen", "revolts", "built", "looted", "plots", "drowned",
-                                    "sea_battles", "ambushes", "hunted", "nights", "duels", "persuaded", "tolls"), 0)
+                                    "sea_battles", "ambushes", "hunted", "nights", "duels", "persuaded", "tolls",
+                                    "spies", "caught", "fooled", "intercepts"), 0)
 
     @property
     def soldiers(self):

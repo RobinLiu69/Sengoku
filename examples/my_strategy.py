@@ -18,6 +18,7 @@ AUTHOR = "玩家名稱"      # 玩家名稱
 SPEAR = {"unit": "ashigaru", "weapon": "yari", "armor": "domaru", "gear": "nobori", "row": "front"}     # 11 金
 BOW = {"unit": "archer", "weapon": "yumi", "armor": "none", "gear": "none", "row": "rear"}              # 11 金
 LADDER = {"unit": "ashigaru", "weapon": "yari", "armor": "haraate", "gear": "hashigo", "row": "front"}  # 11 金，攻城快
+SCOUT = {"unit": "hayauma", "weapon": "bajo_yari", "row": "reserve"}                                    # 早馬：30 騎就能看清鄰城的敵軍
 
 DOCTRINE = "agrarian"    # 家風：農政（糧多兵多）
 RESEARCH = ["irrigation", "rakuichi", "drill", "spear_wall", "kenchi", "retainers", "heino", "masonry", "siegecraft"]
@@ -41,7 +42,7 @@ def build(info):
         "doctrine": DOCTRINE,
         "research": RESEARCH,
         "armies": [
-            {"name": "本隊", "formation": "gyorin", "leader": "fierce", "squads": [men(SPEAR, 220), men(BOW, 140)]},
+            {"name": "本隊", "formation": "gyorin", "leader": "fierce", "squads": [men(SPEAR, 200), men(BOW, 120), men(SCOUT, 30)]},
             {"name": "先遣一", "formation": "gyorin", "squads": [men(LADDER, 150)]},
             {"name": "先遣二", "formation": "gyorin", "squads": [men(LADDER, 150)]},
         ],
@@ -52,6 +53,21 @@ def build(info):
 def where(army):
     """部隊所在城池；在道路或海上時回傳前方的城池。"""
     return army["city"] or army["road"]["to"]
+
+
+def scouting(state, border, gold):
+    """情報：在最近的強敵居城安插細作，再探查一座沒看過底細的邊境城。"""
+    me, cities, orders = state["me"], state["cities"], []
+    seats = [nation["home"] for nation in state["factions"].values() if nation["alive"]]
+    seats = [c for c in seats if cities[c]["owner"] not in ("me", "neutral")]
+    stale = [c for c in border if cities[c]["owner"] != "neutral" and state["day"] - cities[c]["probed"] > 20]
+    near = state["distance"][me["home"]].get
+    plans = [(c, "stay", 150) for c in sorted(seats, key=near)[:1]] + [(c, "scout", 60) for c in sorted(stale, key=near)[:1]]
+    for city, act, cost in plans:
+        if city not in me["spies"] and len(me["spies"]) + len(orders) < me["max_spies"] and gold > 800:
+            orders.append({"type": "spy", "city": city, "act": act})
+            gold -= cost
+    return orders, gold
 
 
 def manage(state, calm, gold):
@@ -79,7 +95,7 @@ def command(state):
     cities, distance, me = state["cities"], state["distance"], state["me"]
     mine = [c for c in cities if cities[c]["owner"] == "me"]
 
-    # 每座城裡（或正往那裡走）的他國戰力
+    # 每座城裡（或正往那裡走）的他國戰力；detail 是 1 的只是遠望的估計
     guard = {}
     for army in state["enemy_armies"]:
         guard[where(army)] = guard.get(where(army), 0) + army["power"]
@@ -90,7 +106,11 @@ def command(state):
 
     # 與我方接壤的非我方城池，就是可以進攻的目標
     border = {n for c in mine for n in cities[c]["neighbors"] if cities[n]["owner"] != "me"}
+    spies, gold = scouting(state, border, gold)
+    orders += spies
     claimed = {}                                    # 每個目標已經派了幾支部隊
+    # 補員的軍令還在路上的部隊，先不要重複下令
+    waiting = {c["order"]["squad"] for c in me["couriers"] if c["order"]["type"] == "reinforce"}
 
     # 領地的農產養得起多少兵（農產欄位是全年平均）
     room = sum(cities[c]["farm"] for c in mine) / RULES.get("ration", 0.1) - me["soldiers"]
@@ -105,7 +125,7 @@ def command(state):
         if here in calm and gold >= 500:
             for squad in army["squads"]:
                 amount = int(min(recruits[here], room, gold / 2 / squad["price"]))
-                if amount >= 10:
+                if amount >= 10 and squad["id"] not in waiting:
                     orders.append({"type": "reinforce", "squad": squad["id"], "soldiers": amount})
                     gold -= amount * squad["price"]
                     recruits[here] -= amount

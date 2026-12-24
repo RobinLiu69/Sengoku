@@ -5,9 +5,9 @@ from dataclasses import replace
 
 from .battle import Battle, Lazy, Site, afloat
 from .catalog import RULES, WEATHER
-from .model import LIVE, check_unlocked, short
+from .model import LIVE, OUTSIDE, check_unlocked, short
 from .realm import BUILDINGS, ENCIRCLE_DECAY, RAID, REALM, ROUTES, SHIPS, SIEGES
-from .sight import relation
+from .sight import DEEP, NEAR, SEEN, glimpse, relation
 
 STANCES = ("attack", "night", "hold", "avoid")
 
@@ -250,13 +250,14 @@ class Campaign:
         power = {fid: round(sum(a.power for a in present[fid]), 1) for fid in sides}
         views = {fid: [a.view() for a in present[fid]] for fid in sides}
         city = site.city
+        close = {fid: DEEP if any(a.scouts for a in present[fid]) or (city and self.planted(fid, city.id)) else NEAR for fid in sides}
 
         def state_for(fid):
             return {
                 **self.calendar(), "place": site.name, "terrain": site.terrain, "local_weather": site.weather,
                 "city_id": city.id if city else None, "road": site.road, "defending": bool(city) and city.owner == fid, "wall": round(site.wall, 3),
                 "city": self.city_view(city, fid) if city else None,
-                "my_armies": views[fid], "enemy_armies": [dict(view, faction=o) for o in known[fid] for view in views[o]],
+                "my_armies": views[fid], "enemy_armies": [dict(glimpse(view, close[fid]), faction=o, seen=self.day) for o in known[fid] for view in views[o]],
                 "trapped": bool(city) and city.id in self.ringed and city.owner == fid,
                 "night_chance": {o: round(self.night_chance(fid, present[fid], present[o], site), 2) for o in known[fid]},
                 "my_power": power[fid], "enemy_power": round(sum([power[o] for o in known[fid]]), 1),
@@ -335,9 +336,21 @@ class Campaign:
             return all(a.pace == "ambush" and not a.moved and self.hidden(a) for a in armies)
         return all(self.unseen(a) for a in armies)
 
+    def planted(self, fid, cid):
+        """城內有我方尚未被收買的細作。"""
+        spy = self.factions[fid].spies.get(cid)
+        return bool(spy and spy["inside"] and not spy["lie"])
+
     def city_view(self, city, fid):
-        """engage() 收到的城池資料，欄位與 command() 的 cities 相同。"""
-        return {**city.fixed(), **dict(zip(LIVE, city.live())), "owner": relation(fid, city.owner), "visible": True}
+        """engage() 收到的城池資料，欄位與 command() 的 cities 相同；城內的情況仍是上次探知的。"""
+        faction, row = self.factions[fid], city.live()
+        if not faction.book:
+            self.open_book(faction)
+        known = faction.book[city.id]
+        inside = city.owner == fid or self.allied(fid, city.owner) or self.planted(fid, city.id)
+        live = (relation(fid, row[0]), *row[1:OUTSIDE], *(row if inside else known)[OUTSIDE:SEEN])
+        return {**city.fixed(), **dict(zip(LIVE, live)), "seen": self.day, "probed": self.day if inside else known[SEEN + 1],
+                "delay": self.rides(faction)[0][city.id], "visible": True}
 
     def stances(self, fid, answer, power, rivals, home):
         """解讀 engage() 的回傳：一個字串套用到所有對手，或用 dict 分別指定。home：在自己的城內，沒把握就不出城。"""
@@ -712,9 +725,11 @@ class Campaign:
 
     def hand_over(self, city, owner, loyalty):
         """城池易主（或獨立）：興建中的建築作廢，城防只剩一部分。"""
-        faction = self.factions.get(owner)
+        faction, loser = self.factions.get(owner), self.factions.get(city.owner)
         bonus = faction.bonus if faction else {}
         city.owner, city.project, city.recruit_left, city.dam = owner, None, 0, 0.0
+        if loser and loser is not faction and loser.home == city.id:
+            self.flee_home(loser)
         city.loyalty = float(loyalty)
         city.rebuild(bonus)
         city.defense = city.max_defense * REALM["captured_defense"]

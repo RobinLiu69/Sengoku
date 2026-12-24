@@ -39,6 +39,19 @@ REALM = {
     "blockade": {"cut": 0.5, "toll": 0.3, "scale": 300},      # 海上封鎖：港口城減少的收入、封鎖方抽得的比例、達到全額所需人數
     "flood": {"cost": 100, "scale": 4, "base": 400, "most": 0.34, "rain": 1.5, "stores": 3, "defense": 0.06, "morale": 12},   # 水攻：每日花費、堤防進度、淹水後的影響
     "mine": {"power": 2.0, "collapse": 0.01},                 # 坑道：黑鍬眾的攻城力倍率、每日損失
+    "intel": {
+        "courier": 18,                                        # 使番一天跑的路程：每滿一天的路程，報告與軍令就晚一天
+        "max_delay": 6, "siege": 2,                           # 最多晚幾天（被包圍的城也是）；居城被包圍時全部再晚幾天
+        "blur": 0.25, "typical": 1.7,                         # 遠望人數的誤差；估計戰力時每名士兵的戰力
+        "scouts": 30,                                         # 部隊裡有這麼多早馬或忍者，才算有斥候
+        "intercept": 0.08, "intercept_max": 0.4,              # 軍令途經每座敵城被截獲的機率、上限
+        "move": {"cost": 500, "days": 20, "loyalty": 50},     # 遷移居城：費用、間隔天數、民忠要求
+        "spy": {"scout": 60, "stay": 150, "limit": 3, "speed": 12,      # 細作：探查與潛伏的費用、人數上限、一天的路程
+                "chance": 0.85, "ninja": 0.25,                # 抵達時的成功率；城內有對方忍者時的扣減
+                "risk": 0.015, "alert": 0.15,                 # 潛伏中每天被發現的機率、對方每點警戒增加的機率
+                "turn": 0.25, "lie": [0.5, 1.8]},             # 被捕後遭收買的機率；假情報把數字縮小或誇大的倍率
+        "forge": {"men": [200, 4000], "days": 6},             # 偽報：可以虛報的人數、持續天數
+    },
 }
 
 # 國家加成的說明；{v} 為百分比，{n} 為數值
@@ -53,6 +66,7 @@ BONUSES = {
     "cannon": "砲傷害 {v}", "horse": "騎馬兵種傷害 {v}", "taken": "受到傷害 {v}",
     "persuade": "勸降成功率 {v}", "works": "築陣與堤防進度 {v}", "retreat": "敗退時被追擊損失 {v}", "prestige": "威信基準 {n}",
     "night": "夜襲成功率 {v}", "truces": "停戰國數上限 {n}",
+    "courier": "使番速度 {v}", "spies": "細作人數上限 {n}", "watch": "識破與收買敵方細作的機率 {v}",
 }
 
 # ---------------------------------------------------------------- 四季與各地氣候
@@ -160,7 +174,7 @@ BRANCHES = {"economy": "農商", "arms": "武備", "fire": "火器", "tactics": 
 TECHS = {
     "irrigation":  {"name": "灌溉", "branch": "economy", "cost": 100, "needs": [], "effects": {"farm": 0.15}},
     "rakuichi":    {"name": "樂市樂座", "branch": "economy", "cost": 120, "needs": [], "effects": {"income": 0.12}},
-    "denma":       {"name": "傳馬制", "branch": "economy", "cost": 160, "needs": ["rakuichi"], "effects": {"highway": 0.3}},
+    "denma":       {"name": "傳馬制", "branch": "economy", "cost": 160, "needs": ["rakuichi"], "effects": {"highway": 0.3, "courier": 0.4}},
     "kenchi":      {"name": "檢地", "branch": "economy", "cost": 260, "needs": ["irrigation"], "effects": {"income": 0.1, "farm": 0.1}},
     "mining":      {"name": "灰吹法", "branch": "economy", "cost": 240, "needs": ["rakuichi"], "effects": {"mine_income": 0.6, "income": 0.04}},
     "medicine":    {"name": "金創醫術", "branch": "economy", "cost": 220, "needs": ["irrigation"], "effects": {"wounded": 0.12}},
@@ -187,7 +201,7 @@ TECHS = {
     "retainers":   {"name": "旗本", "branch": "tactics", "cost": 220, "needs": ["drill"], "effects": {"morale": 5}},
     "eight_formations": {"name": "八陣圖", "branch": "tactics", "cost": 260, "needs": ["drill"], "effects": {}},
     "kuribiki":    {"name": "繰引", "branch": "tactics", "cost": 240, "needs": ["drill"], "effects": {"retreat": -0.25}},
-    "ninjutsu":    {"name": "忍術", "branch": "tactics", "cost": 180, "needs": [], "effects": {"plot": 0.1, "night": 0.05}},
+    "ninjutsu":    {"name": "忍術", "branch": "tactics", "cost": 180, "needs": [], "effects": {"plot": 0.1, "night": 0.05, "spies": 2, "watch": 0.1}},
     "envoys":      {"name": "取次", "branch": "tactics", "cost": 260, "needs": ["ninjutsu"], "effects": {"persuade": 0.1, "truces": 1}},
     "intrigue":    {"name": "調略", "branch": "tactics", "cost": 340, "needs": ["ninjutsu"], "effects": {"plot": 0.2, "loyalty": 0.3}},
     "council":     {"name": "軍評定", "branch": "tactics", "cost": 420, "needs": ["retainers", "eight_formations"], "effects": {"leaders": 3, "taken": -0.03}},
@@ -212,7 +226,7 @@ DOCTRINES = {
     "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.25, "port_income": 0.2}},
     "agrarian": {"name": "農政", "desc": "糧多兵多", "effects": {"farm": 0.25, "recruit": 0.25, "loyalty": 0.3}},
     "faith":    {"name": "宗門", "desc": "任何城都能徵募僧兵與一揆眾", "effects": {"loyalty": 0.8, "morale": 10}},
-    "shadow":   {"name": "諜報", "desc": "任何城都能徵募忍者，擅長調略與夜襲", "effects": {"plot": 0.2, "night": 0.05}},
+    "shadow":   {"name": "諜報", "desc": "任何城都能徵募忍者，擅長諜報、調略與夜襲", "effects": {"plot": 0.2, "night": 0.05, "spies": 2, "watch": 0.1}},
     "naval":    {"name": "水軍", "desc": "開局擁有船隊", "effects": {"ship_cost": -0.25, "sea": 0.12, "sail": 1, "port_income": 0.15},
                  "techs": ["navy"], "ships": {"sekibune": 4}},
     "builder":  {"name": "築城", "desc": "建築便宜、城堅固", "effects": {"build_cost": -0.2, "defense": 0.15, "siege": 0.05}},
@@ -260,6 +274,12 @@ PACES = {
     "patrol": {"name": "巡航", "desc": "在海路中途下錨封鎖兩端的港口：敵方港口收入最多減半，並抽取帆別錢。要全隊搭乘自己的船"},
     "ambush": {"name": "埋伏", "desc": "原地不動（在路上也可以）。地形掩蔽 0.3 以上時敵軍看不見，且主動攻擊時為奇襲", "speed": 0},
 }
+# 虛實：敵人從遠處估計這支部隊時，人數看起來是實際的幾倍；要多立旗幟或隱藏炊煙，所以走得慢些
+GUISES = {
+    "true":  {"name": "如實", "desc": "不做掩飾", "seems": 1.0, "speed": 1.0},
+    "large": {"name": "虛張聲勢", "desc": "多立旗幟、多燃篝火", "seems": 1.8, "speed": 0.9},
+    "small": {"name": "偃旗息鼓", "desc": "收起旗幟、不舉炊煙", "seems": 0.5, "speed": 0.85},
+}
 SIEGES = {
     "siege":    {"name": "圍攻", "desc": "一般攻城", "power": 1.0},
     "storm":    {"name": "強攻", "desc": "攻城力 ×1.8，但攻城方依城格每日損失兵力", "power": 1.8},
@@ -283,6 +303,7 @@ PLOTS = {
     "arson":    {"name": "燒糧", "cost": 250, "chance": 0.5, "desc": "目標國損失 15% 存米（最多 1500），目標城存糧減半", "rice": 0.15, "limit": 1500},
     "traitor":  {"name": "內應", "cost": 400, "chance": 0.4, "desc": "目標城城防 -30%", "defense": 0.3},
     "rumor":    {"name": "流言", "cost": 200, "chance": 0.55, "desc": "目標城內該國部隊士氣 -20", "morale": 20},
+    "forge":    {"name": "偽報", "cost": 250, "chance": 0.6, "desc": "讓城主以為有大軍正朝這座城逼近，持續 6 天。`men` 是虛報的人數，`as` 可以嫁禍給別國；附近有斥候就會被識破"},
     "persuade": {"name": "勸降", "cost": 800, "chance": 0.1, "siege": 0.2, "hungry": 0.2, "desc": "勸相鄰的中立城，或民忠低於 45、沒有駐軍的他國城池直接歸順，城防與建築都保留。威信越高越容易；居城不會投降",
                  "loyalty": 45},
 }

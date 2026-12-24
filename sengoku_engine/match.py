@@ -1,20 +1,22 @@
 """一場天下爭霸：建立戰場、每日流程、滅國與統一，以及給回放的紀錄。
 
-規則分散在四個部分：sight（視野與玩家的 state）、orders（指令）、campaign（行軍、會戰、攻城）、domestic（內政與外交）。
+規則分散在五個部分：sight（視野、報告與玩家的 state）、intel（使番、細作與虛報）、orders（指令）、campaign（行軍、會戰、攻城）、domestic（內政與外交）。
 """
 from __future__ import annotations
 
 import marshal
 import random
+from collections import deque
 
 from .battle import Lazy
 from .campaign import Campaign
 from .catalog import RULES
 from .climate import Climate
 from .domestic import Domestic
+from .intel import Intel
 from .model import City, Faction, muster
 from .orders import Orders
-from .realm import HARVESTS
+from .realm import HARVESTS, REALM
 from .sandbox import call_many
 from .sight import Vision
 from .worker import expand
@@ -31,7 +33,10 @@ def condense(issues):
             for text, days in groups.items()]
 
 
-class Match(Vision, Orders, Campaign, Domestic):
+SECRETS = ("envoy", "spy", "intercept", "exposed", "plot")       # 只有當事國知道、但回放會公開的事件
+
+
+class Match(Vision, Intel, Orders, Campaign, Domestic):
     def __init__(self, players, seed=0, map_id="japan", homes=None, max_days=None):
         """players：玩家物件的 list，需有 name、author、has（函式名）、setup(static)、call（函式名, 參數）->（結果, 錯誤）。
 
@@ -54,8 +59,10 @@ class Match(Vision, Orders, Campaign, Domestic):
         self.paths = {"any": routes(map_id), "land": routes(map_id, False)}     # {路線: （路程, 下一座城）}
         self.distance = self.paths["any"][0]
         self.reach = {}         # 視野快取：{（城, 半徑）: 半徑內的城池}
-        self.sighted = {}       # 視野快取：{國家: （觀測點, 看得見的城池）}
-        self.survey = None
+        self.sighted = {}       # 視野快取：{國家: （觀測點, 視野）}
+        self.ridden = {}        # 使番天數快取，見 rides()
+        self.diary = deque(maxlen=REALM["intel"]["max_delay"] + 1)      # 最近幾天早晨的全國實況，今天的在最前面
+        self.murk = self.rng.getrandbits(32)        # 遠望誤差的種子
         if homes is None:
             homes = pick_homes(self.world, self.distance, len(players), self.rng)
             self.rng.shuffle(homes)
@@ -183,12 +190,18 @@ class Match(Vision, Orders, Campaign, Domestic):
             for army in faction.armies:
                 army.moved = False
 
-        # 1. 各國同時下令，隨後處理外交
+        self.spies_at_work()
+        for faction in alive:
+            self.haunt(faction)
+            self.reach_home(faction)
+
+        # 1. 各國依送達的報告下令，路程一天內的軍令當天生效；隨後處理外交
         states = self.command_states(alive)
         for faction in alive:
             faction.errors = []
         orders = self.ask("command", states)
         for faction in alive:
+            self.couriers_arrive(faction)
             self.apply_orders(faction, orders.get(faction.id))
         self.diplomacy()
         # 2. 行軍與路上的遭遇
@@ -220,7 +233,7 @@ class Match(Vision, Orders, Campaign, Domestic):
         self.judge()
         owned = self.domains()[0]
         for faction in self.alive():
-            faction.events = self.events_for(faction, self.vision(faction, owned[faction.id]))
+            self.deliver_events(faction, owned[faction.id])
         self.record()
 
     def announce_harvest(self):
@@ -302,7 +315,7 @@ class Match(Vision, Orders, Campaign, Domestic):
             "events": [{"type": e["type"], "text": e["text"], "city": e.get("city"), "road": e.get("road"),
                         "who": [f for f in self.factions if f in e["involved"]], "by": e.get("faction"),
                         "from": e.get("from"), "tech": e.get("tech"), "act": e.get("act")}
-                       for e in self.day_events if not e.get("private") or e["type"] == "envoy"],
+                       for e in self.day_events if not e.get("private") or e["type"] in SECRETS],
             "battles": self.day_battles,
         })
 
@@ -325,7 +338,7 @@ class Match(Vision, Orders, Campaign, Domestic):
             self.world["cities"][cid].update(port=city.port, slots=city.slots)
         return {
             "map": self.world, "seed": self.seed, "result": self.result, "max_days": self.max_days,
-            "factions": {f.id: {"name": f.name, "author": f.author, "home": f.home, "rank": f.rank, "doctrine": f.doctrine,
+            "factions": {f.id: {"name": f.name, "author": f.author, "home": f.origin, "rank": f.rank, "doctrine": f.doctrine,
                                 "techs": f.techs, "fallen_day": f.fallen_day, "fallen_by": f.fallen_by, "stats": f.stats,
                                 "history": self.history[f.id]} for f in self.factions.values()},
             "frames": self.frames,

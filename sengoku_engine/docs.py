@@ -9,11 +9,13 @@ import zipfile
 from . import describe as say
 from .catalog import (ARMORS, FORMATIONS, GEARS, KINDS, NIGHT, RULES, STAMINA, STYLES, TACTICS, TERRAIN, UNITS, VS_ARMOR,
                       WEAPON_CLASSES, WEAPONS, WEATHER)
+from .intel import DISPATCHED
 from .match import Match
 from .orders import MAX_ORDERS
-from .realm import (BRANCHES, BUILDING_EFFECTS, BUILDINGS, CASTLES, CLIMATES, DOCTRINES, HARVESTS, HIRED, LEADERS, PACES, PACTS,
+from .realm import (BRANCHES, BUILDING_EFFECTS, BUILDINGS, CASTLES, CLIMATES, DOCTRINES, GUISES, HARVESTS, HIRED, LEADERS, PACES, PACTS,
                     PLOTS, REALM, ROUTES, SEASONS, SHIPS, SIEGES, TECHS, TRAITS)
 from .sandbox import CALL_TIMEOUT, MAX_THINKING, PlayerProcess
+from .sight import HIDING
 from .worker import assemble
 from .worldmap import CITIES_PER_FACTION, MAPS, REGIONS, load_map
 
@@ -247,7 +249,7 @@ def diplomacy_text():
         f"- **毀約**：片面毀約後盟約還會維持 {r['break_notice']} 天，而且自己所有城池民忠 -{r['break_loyalty']}、威信 {r['prestige']['break']}。",
         f"- **天下公敵**：擁有全國 {r['hegemon']:.0%} 以上城池的國家不能有任何盟約；只剩兩國時所有盟約失效。",
         f"- **調略**：每天最多 {r['plots']} 次，目標城要在視野內，當天立即判定。目標城內有敵方忍者部隊時成功率 -20%，有我方忍者部隊時 +15%，"
-        "再加上威信、技術、家風與外交僧的加成，扣掉奉行所的防備。`persuade` 勸降另有條件，見[威信與勸降](#威信與勸降)。",
+        "再加上威信、技術、家風與外交僧的加成，扣掉奉行所的防備。得手時對方不知道是誰做的，見[虛實與偽報](#虛實與偽報)。`persuade` 勸降另有條件，見[威信與勸降](#威信與勸降)。",
     ])
 
 
@@ -359,7 +361,7 @@ def prestige_text():
 - **回歸**：每天往基準值（{p['start']}，名門較高）靠近 {p['drift']}。功績要持續累積，汙名也會慢慢被淡忘。
 - **影響**：與 50 每差 10 點，每日民忠 ±{p['loyalty'] * 10:g}、全軍士氣上限 ±{p['morale'] * 10:g}、調略成功率 ±{p['plot'] * 10:.0%}、勸降成功率 ±{p['persuade'] * 10:.0%}。
 
-**勸降**（調略 `persuade`，{c['cost']} 金）不流血就取得城池，城防與建築都保留。對象是與我方城池相鄰的中立城，或民忠低於 {c['loyalty']}、沒有駐軍、不是居城的他國城池，而且城內沒有第三國的部隊。
+**勸降**（調略 `persuade`，{c['cost']} 金）不流血就取得城池，城防與建築都保留。對象是與我方城池相鄰、城內沒有第三國部隊的城。他國的城要民忠低於 {c['loyalty']}、沒有駐軍、而且不是居城才可能答應，否則錢就白花了，所以勸降前最好先派[細作](#細作)查清楚。
 
 ```text
 成功率 = {c['chance']} + 威信（見上，他國的城再扣掉對方威信的影響）+ 我軍兵臨城下（已在城內）{c['siege']} + 城內存糧耗盡 {c['hungry']}
@@ -413,6 +415,74 @@ return {{"duel": {{"F1-1": "F4-2"}}}}       # 指定由哪支部隊的大將出�
 - 每位大將每場會戰只有一次。`my_leaders`、`enemy_leaders` 列出還在場的大將：`army`、`faction`、`kind`、`name`、`level`、`valor`、`dueled`（本場是否已經單挑過）。"""
 
 
+def sight_text():
+    i = REALM["intel"]
+    return f"""- 看得到我方城池與鄰城，以及我軍所在城池與鄰城；在路上的部隊只看得到道路兩端的城。烽火台與斥候各讓視野多 1 城；部隊所在地起霧時少 1 城。同盟國共享視野，盟友的部隊與城池一律看得清楚。
+- **斥候**：部隊裡有 {i['scouts']} 人以上的早馬或忍者就算帶了斥候，除了看得更遠，鄰城與相連道路上的敵軍也能**偵知**。
+- 道路上的他國部隊，只要道路任一端在視野內就看得到。
+- 全隊都是忍者的部隊、以及在掩蔽 {HIDING} 以上的地方**埋伏**且當天沒移動的部隊，遠處看不見；在城內時只有城主、同城的國家與城內的細作看得見。海上無處可躲。
+
+看得到不代表看得清楚。每支他國部隊都附上 `detail`：
+
+| `detail` | 程度 | 什麼時候 | 知道什麼 |
+|---|---|---|---|
+| 1 | 遠望 | 在視野內 | 哪一國、在哪裡、速度、是否築陣，以及**估計**的人數（誤差約 ±{i['blur']:.0%}，受[虛實](#虛實與偽報)影響）與戰力（一律以每人 {i['typical']} 估計，看不出是精兵還是農兵）。其他欄位是 `None`，`squads` 是空的 |
+| 2 | 偵知 | 在我方城內、與我軍同城，或在斥候的範圍內 | 再加上確切人數與戰力、陣形、大將、行軍與攻城方式，每支小隊的兵種與裝備 |
+| 3 | 內情 | 城內有我方細作、或同城的我軍全隊都是忍者；盟友的部隊 | 再加上士氣、練度、兵糧與**目的地** |
+
+城池也分成兩半：**城外**看得到的（歸屬、城防、水攻堤防）只要在視野內就會更新；**城內**的情況（徵兵、民忠、收入、農產、存糧、建築）要有細作或全隊忍者的部隊在城內才會更新，我方與盟友的城則一直都知道。
+沒有新消息時，`cities` 停在**上次所知**的樣子：`seen` 是城外情況的日期，`probed` 是城內情況的日期（0 是開戰前人人皆知的狀況）。你不知道的城可能早就換了主人。"""
+
+
+def courier_text():
+    i, beacon = REALM["intel"], BUILDINGS["beacon"]["name"]
+    return f"""你坐鎮在居城（`me["home"]`），前線的報告與你的軍令都要靠使番傳遞。使番一天跑 {i['courier']} 路程，**離居城每滿一天的路程，報告就晚一天到、軍令也晚一天生效**，最多 {i['max_delay']} 天。每座城的 `delay` 就是到那裡的天數；居城附近是 0，當天往返。
+
+- **報告**：`cities`、`my_armies`、`enemy_armies` 與 `events` 都是使番送來的，內容是出發那天早上的樣子，日期寫在 `seen`（事件是 `day`）。遠方的部隊可能已經走到別處，甚至已經覆沒。
+- **軍令**：{'、'.join(f'`{k}`' for k in DISPATCHED)} 這些對部隊下的指令，等使番到了才執行，路上的寫在 `me["couriers"]`。之後下的同類軍令如果先到，舊的就作廢。送達時情勢已變而無法執行，會收到 `undelivered` 事件，不算錯誤。
+- **當天就生效的**：對城池與國政的指令（組建新軍、建築、造船、研究、稅率、買賣、外交、調略、細作），由各地奉行照預定的方針處理。`engage()` 與 `battle()` 是前線大將當場的判斷，看到的是眼前的敵軍，不受影響。
+- **加快**：研究傳馬制 +{TECHS['denma']['effects']['courier']:.0%}；有{beacon}的我方城池早 1 天。
+- **音訊斷絕**：我方的城被切斷補給後，除非城內有全隊忍者的部隊，否則往來都要 {i['max_delay']} 天，這些城列在 `me["silent"]`。居城被包圍時，所有訊息再晚 {i['siege']} 天。
+- **截獲**：移動的軍令每經過一座敵國的城，有 {i['intercept']:.0%} 機率被截獲（最多 {i['intercept_max']:.0%}）。對方會收到 `intercept` 事件，得知是哪支部隊、多少人、要去哪裡；你不會知道，只會發現軍令晚了一天。
+- **外交**：提議與遣使也要等使者走完兩國居城之間的路。
+
+**居城可以遷移**：`{{"type": "home", "city": "kiyosu"}}`，{i['move']['cost']} 金，要是民忠 {i['move']['loyalty']} 以上的我方城池，{i['move']['days']} 天內只能遷一次，走到新居城（至少一天）之後才生效。領地擴大後，把居城往前線搬才指揮得動。居城失守時會自動退往最近的我方城池，並損失威信。"""
+
+
+def spy_text():
+    s = REALM["intel"]["spy"]
+    return f"""`{{"type": "spy", "city": "kofu", "act": "scout"}}` 派細作去任何一座不屬於自己的城。同時最多 {s['limit']} 人（忍術 +{TECHS['ninjutsu']['effects']['spies']}、家風「諜報」 +{DOCTRINES['shadow']['effects']['spies']}），從最近的我方城池出發，一天走 {s['speed']} 路程，抵達後的報告再由使番送回。
+
+| `act` | 費用 | 效果 |
+|---|---|---|
+| `scout` 探查 | {s['scout']} | 抵達當天看清城內與城裡的所有部隊（`detail` 3），然後回來 |
+| `stay` 潛伏 | {s['stay']} | 抵達後每天都看得一清二楚，直到被發現或召回 |
+| `recall` 召回 | — | 召回潛伏或途中的細作，空出名額 |
+
+- **探得國情**：在他國的**居城**，還能知道該國的金、米、總兵力與技術（`factions` 裡的 `gold`、`rice`、`soldiers`、`techs`，日期是 `spied`）。
+- **被捕**：潛入他國城池的成功率 = {s['chance']} + 調略加成 − 警戒；潛伏中每天有 {s['risk']:.1%} + 警戒 × {s['alert']} 的機率被發現。警戒 = 奉行所 {BUILDINGS['office']['effects']['guard']} + 城內有該國忍者部隊 {s['ninja']} + 忍術、諜報各 {TECHS['ninjutsu']['effects']['watch']}。去中立城不會失手。
+- **反間**：被捕的細作有 {s['turn']:.0%}（再加忍術、諜報的加成）機率被收買，你**不會收到任何通知**，只會繼續收到假報告：部隊人數、存糧與民忠都變成實際的 {s['lie'][0]:g} 倍或 {s['lie'][1]:g} 倍。數字和戰場上看到的對不起來時，就該召回重派。"""
+
+
+def deceit_text():
+    i, forge = REALM["intel"], PLOTS["forge"]
+    rows = table(["`as`", "名稱", "作法", "遠望的人數", "行軍速度"], [
+        [f"`{k}`", g["name"], g["desc"], f"×{g['seems']:g}", f"×{g['speed']:g}"] for k, g in GUISES.items()])
+    return f"""**虛實**：`{{"type": "guise", "army": "F1-1", "as": "large"}}` 改變敵人從遠處估計你的人數，會記住。對方派斥候、細作，或在同一座城碰面時就看得出來。
+
+{rows}
+
+**偽報**（調略 `forge`，{forge['cost']} 金，基本成功率 {forge['chance']:.0%}）：讓目標城的城主以為有大軍正在逼近。得手後，他的 `enemy_armies` 會多出一支並不存在的部隊（`detail` 是 1），持續 {i['forge']['days']} 天。
+
+```python
+{{"type": "plot", "city": "kofu", "act": "forge", "men": 2500, "as": "F3"}}
+```
+
+`men` 是虛報的人數（{i['forge']['men'][0]}~{i['forge']['men'][1]}），`as` 嫁禍給另一國，省略則是自己。對方在那附近有斥候或細作時會立刻識破，並知道是誰造的謠（`exposed` 事件）。
+
+**匿名**：其他調略得手時，受害者只知道出了事（事件的 `faction` 是 `None`）；失手才會被查出是誰做的。"""
+
+
 def harvest_text():
     total = sum(h["weight"] for h in HARVESTS.values())
     return "每年秋季第一天，各地方分別決定收成：" + "、".join(
@@ -428,6 +498,7 @@ TABLES = {
     "doctrines": doctrines_table, "leaders": leaders_table, "ships": ships_table, "modes": modes_table,
     "diplomacy": diplomacy_table, "pacts": diplomacy_text, "snow": snow_text, "prestige": prestige_text, "blockade": blockade_text,
     "works": works_text, "night": night_text, "duel": duel_text,
+    "sight": sight_text, "courier": courier_text, "spy": spy_text, "deceit": deceit_text,
 }
 
 
@@ -501,10 +572,11 @@ def update(root):
     readme = os.path.join(root, "README.md")
     with open(readme, encoding="utf-8") as file:
         text = render_readme(file.read())
+    sample = compact(sample_input(root)) + "\n"
     with open(readme, "w", encoding="utf-8", newline="\n") as file:
         file.write(text)
     with open(os.path.join(root, "examples", "sample_input.json"), "w", encoding="utf-8", newline="\n") as file:
-        file.write(compact(sample_input(root)) + "\n")
+        file.write(sample)
 
 
 def make_kit(root, folder):

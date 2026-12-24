@@ -21,6 +21,8 @@ DEFAULT = {
     "NIGHT": 0.75,          # 夜襲成功率達到多少就趁夜進攻
     "PATROL": False,        # 沒有目標時是否出海封鎖敵港
     "STAND": False,         # 敗退時是否留下死守的殿軍
+    "BLUFF": False,         # 寡兵守城時是否虛張聲勢
+    "SNEAK": False,         # 進攻時是否偃旗息鼓
     "LIKES": ["market", "mine", "capital"],
     "FORM": ["gyorin", "gyorin"], "FORMS": ["gyorin", "kakuyoku", "hoshi", "ganko", "hoen"], "MARCH_FORM": "gyorin",
     "HOME_BUILD": ["market", "paddy", "school", "barracks", "office"],
@@ -30,6 +32,7 @@ DEFAULT = {
 }
 SPEARS = [("ashigaru", "nagae_yari", "okegawa", "nobori"), ("ashigaru", "nagae_yari", "domaru", "nobori"), ("ashigaru", "yari", "domaru", "nobori")]
 BOWS = [("archer", "daikyu", "haraate", "none"), ("archer", "yumi", "none", "none")]
+SCOUTS = [("hayauma", "bajo_yari", "none", "none")]
 LADDERS = [("engineer", "kakeya", "haraate", "hashigo"), ("ashigaru", "yari", "haraate", "hashigo")]
 GUNS = [("gunner", "tanegashima", "none", "hayago"), ("gunner", "tanegashima", "haraate", "kappa")]
 
@@ -67,7 +70,7 @@ STYLES = {
                  "siege": [("ninja", "katana", "none", "hashigo"), *LADDERS]},
         "OPENING": [("百地眾", "schemer", {"front": 0.45, "wing": 0.25, "rear": 0.3}, 390), ("下忍一", None, {"siege": 1}, 110), ("下忍二", None, {"siege": 1}, 100)],
         "SHARES": [{"front": 0.45, "wing": 0.3, "rear": 0.25}, {"front": 0.5, "rear": 0.3, "siege": 0.2}],
-        "LIKES": ["shinobi", "market"], "AMBUSH": True, "NIGHT": 0.55, "PLOT": ["traitor", "incite", "arson", "rumor"], "BRAVE": 1.1, "RAID": "raid",
+        "LIKES": ["shinobi", "market"], "AMBUSH": True, "NIGHT": 0.55, "SNEAK": True, "PLOT": ["traitor", "incite", "forge", "arson", "rumor"], "BRAVE": 1.1, "RAID": "raid",
         "FORM": ["kakuyoku", "kakuyoku"], "LEADERS": ["raider", "schemer", "sapper"], "HOME_BUILD": ["market", "paddy", "school", "office"],
     },
     "hojo": {
@@ -78,7 +81,7 @@ STYLES = {
                  "rear": BOWS, "siege": LADDERS, "reserve": [("samurai", "katana", "domaru", "none")]},
         "OPENING": [("五色備", "steadfast", {"front": 0.6, "rear": 0.4}, 400), ("先手一", "sapper", {"siege": 1}, 130), ("先手二", None, {"siege": 1}, 100)],
         "SHARES": [{"front": 0.55, "rear": 0.45}, {"front": 0.4, "rear": 0.3, "siege": 0.3}, {"front": 0.5, "rear": 0.3, "reserve": 0.2}],
-        "PEACE": 0.8, "BRAVE": 1.05, "SAVE": 2600, "FORM": ["hoen", "gyorin"], "LEADERS": ["steadfast", "sapper", "beloved", "steadfast"],
+        "BLUFF": True, "PEACE": 0.8, "BRAVE": 1.05, "SAVE": 2600, "FORM": ["hoen", "gyorin"], "LEADERS": ["steadfast", "sapper", "beloved", "steadfast"],
         "HOME_BUILD": ["market", "paddy", "school", "shrine", "barracks"], "FRONT_BUILD": ["yagura", "shijo", "walls", "moat", "keep", "granary"],
     },
     "shimazu": {
@@ -90,7 +93,7 @@ STYLES = {
                  "rear": [*GUNS, *BOWS], "siege": LADDERS},
         "OPENING": [("釣野伏", "schemer", {"front": 0.5, "wing": 0.15, "rear": 0.35}, 390), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 120)],
         "SHARES": [{"front": 0.45, "wing": 0.2, "rear": 0.35}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
-        "STAND": True, "FEINT": True, "AMBUSH": True, "PEACE": 0.4, "FORM": ["kakuyoku", "gyorin"], "LEADERS": ["rearguard", "marksman", "fierce"],
+        "STAND": True, "SNEAK": True, "FEINT": True, "AMBUSH": True, "PEACE": 0.4, "FORM": ["kakuyoku", "gyorin"], "LEADERS": ["rearguard", "marksman", "fierce"],
         "LIKES": ["gunsmith", "market", "nanban"],
     },
     "mori": {
@@ -102,7 +105,7 @@ STYLES = {
                  "rear": [("archer", "yumi", "none", "hiya"), *BOWS], "siege": LADDERS},
         "OPENING": [("村上水軍", "admiral", {"front": 0.6, "rear": 0.4}, 410), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 140)],
         "SHARES": [{"front": 0.55, "rear": 0.45}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
-        "PATROL": True, "FLEET": 7, "PEACE": 0.6, "PLOT": ["incite", "traitor"], "FORM": ["gyorin", "funazonae"], "LIKES": ["port", "market", "nanban", "water"],
+        "PATROL": True, "FLEET": 7, "PEACE": 0.6, "PLOT": ["incite", "forge", "traitor"], "FORM": ["gyorin", "funazonae"], "LIKES": ["port", "market", "nanban", "water"],
         "LEADERS": ["admiral", "schemer", "sapper"], "HOME_BUILD": ["harbor", "market", "paddy", "school", "barracks"],
     },
     "honganji": {
@@ -140,6 +143,7 @@ def render(key):
              f'NAME = "{title}"', 'AUTHOR = "陪練"', "", "# ------------------------------------------------------------------ 性格"]
     for name, value in {**DEFAULT, **style}.items():
         if name == "KITS":
+            value = {**value, "scout": SCOUTS}
             lines.append("KITS = {              # 每個角色想要的裝備，由好到差；取得不到就用下一套")
             for role, options in value.items():
                 rows = f",\n{' ' * (len(role) + 9)}".join('("' + '", "'.join(o) + '")' for o in options)
