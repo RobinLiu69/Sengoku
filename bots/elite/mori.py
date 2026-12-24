@@ -49,7 +49,15 @@ GROUND = 1.0
 HOLD = 1.0
 HONOR = 900
 FOCUS = 1.4
+RESTLESS = 60
 PREDATOR = 1.3
+CONTENT = 0
+HUNGRY = 0.7
+FINALE = 4
+PATIENCE = 480
+REVENGE = 20
+CRUSH = 2.5
+WARDS = 3
 WEARY = 0.6
 WORN = 0.55
 QUIT = 0.4
@@ -101,6 +109,9 @@ CATALOG, RULES, REALM = {}, {}, {}
 FULL = {}                                   # 每支部隊的滿編人數
 TRACK = {}                                  # 每支敵軍最後的行蹤 {部隊: （日子, 所在或前往的城, 戰力, 國家）}
 GOALS = {}                                  # 每支部隊最近一次攻打的目標
+OURS = set()                                # 曾經屬於我方的城
+MOOD = {"content": False, "land": 0, "since": 0}        # 守成的國家是否已經停止擴張；領地從哪一天起沒有變動
+BEATEN = {}                                 # 上次在我方城下打敗這個國家的日子
 EMPTY = {}                                  # 上次確定沒有守軍的日子 {城: 日子}
 
 
@@ -203,13 +214,34 @@ def presume(cities):
         city.update({key: value for key, value in guess.items() if city[key] is None})
 
 
+# ------------------------------------------------------------------ 守成
+def restraint(state, mine):
+    """守成的國家（CONTENT 大於 0）城數夠多就停止擴張，落後太多才重新開始。回傳還願意攻打的城；None 表示不設限。"""
+    cities, powers, day = state["cities"], state["factions"], state["day"]
+    OURS.update(mine)
+    for e in state["events"]:                   # 在我方城下吃了敗仗的國家，一陣子內是反擊的對象
+        if e["type"] == "battle" and e.get("city") in mine and e["sides"].get("me", {}).get("result") == "win":
+            BEATEN.update({f: day for f, side in e["sides"].items() if f != "me" and side["result"] == "lose"})
+    nations = 1 + sum(f["alive"] for f in powers.values())
+    if len(mine) >= CONTENT * len(cities) / nations:
+        MOOD["content"] = True
+    elif len(mine) < HUNGRY * len(cities) / nations:        # 落後太多，不擴張就要被併吞了
+        MOOD["content"] = False
+    if not MOOD["content"] or nations <= FINALE or day > PATIENCE:
+        return None
+    return {c for c in cities if c in OURS or cities[c]["owner"] in powers and (
+        day - BEATEN.get(cities[c]["owner"], -99) <= REVENGE or len(mine) >= CRUSH * powers[cities[c]["owner"]]["cities"])}
+
+
 # ------------------------------------------------------------------ 外交
-def diplomacy(state, mine, friends):
+def diplomacy(state, mine, friends, wanted):
     """向最強的幾個鄰國提議停戰或同盟，快到期的續約；最弱的鄰國留作進攻的目標；成為大國以後，也不再和弱得多的國家締約。"""
     day, me, cities, powers = state["day"], state["me"], state["cities"], state["factions"]
     around = {cities[n]["owner"] for c in mine for n in cities[c]["neighbors"]} - {"me", "neutral"}
     around = sorted(around, key=lambda f: (powers[f]["cities"], f))
     prey = next((f for f in around if f not in friends), around[0] if around else None)
+    if wanted is not None and not any(cities[c]["owner"] == prey for c in wanted):
+        prey = None                             # 守成的國家不打算出兵，和誰都願意締約
     bonus = [CATALOG["doctrines"][DOCTRINE]["effects"], *(CATALOG["techs"][t]["effects"] for t in me["techs"])]
     lasting = {f: p["kind"] for f, p in me["pacts"].items() if p["until"] - day > RENEW}       # 還有好一陣子才到期的盟約
     room = {"alliance": REALM["max_pacts"]["alliance"], "truce": REALM["max_pacts"]["truce"] + sum(e.get("truces", 0) for e in bonus)}
@@ -327,6 +359,21 @@ def investments(state, safe, risk):
     return sorted(result)
 
 
+def fortify(state, safe, border, gold, orders):
+    """替前線城池蓋防備用的建築，回傳剩下的錢。"""
+    cities, techs = state["cities"], set(state["me"]["techs"])
+    for c in sorted(safe, key=lambda c: (-cities[c]["income"], c)):
+        city = cities[c]
+        if city["project"] or len(city["buildings"]) >= city["slots"] or city["loyalty"] < 25 or not any(n in border for n in city["neighbors"]):
+            continue
+        todo = [b for b in FRONT_BUILD if b not in city["buildings"] and set(CATALOG["buildings"][b].get("needs", [])) <= techs]
+        if len(set(FRONT_BUILD) & set(city["buildings"])) < WARDS and todo and gold > CATALOG["buildings"][todo[0]]["cost"] + 300:
+            orders.append({"type": "build", "city": c, "building": todo[0]})
+            city["project"] = {"building": todo[0]}
+            gold -= CATALOG["buildings"][todo[0]]["cost"]
+    return gold
+
+
 def better_home(state, mine, border):
     """領地擴大後，把居城遷到離前線較近的地方，縮短報告與軍令的路程。"""
     me, cities, distance = state["me"], state["cities"], state["distance"]
@@ -394,7 +441,7 @@ def waypoint(state, legs, start, goal):
     return best
 
 
-def deploy(state, armies, mine, border, danger, inside, unknown, friends, gold):
+def deploy(state, armies, mine, border, danger, inside, unknown, friends, gold, wanted):
     """決定每支部隊的去處。回傳（{部隊: （目的地, 行軍方式, 路線）}, {攻打的城: 合計攻城力}, 扣掉船資後剩下的錢）。
 
     依序處理：撤退與休整 → 救援 → 進攻 → 其餘的部隊到前線待命。
@@ -479,8 +526,7 @@ def deploy(state, armies, mine, border, danger, inside, unknown, friends, gold):
     # 2. 救援：正被攻打、或敵軍正在路上的城
     alarms = [c for c in mine if danger.get(c, 0) > 0]
     for c in sorted(alarms, key=lambda c: (-cities[c]["income"], c)):
-        need = danger[c] * RESCUE
-        team = gather(c, need, 5)
+        team = gather(c, danger[c] * RESCUE, 5)
         if team:
             far = max(march(a, c) for a in team)
             send(team, c, "forced" if far > 1.1 else "normal")
@@ -512,7 +558,10 @@ def deploy(state, armies, mine, border, danger, inside, unknown, friends, gold):
     alive = state["factions"]
     rivals = {cities[c]["owner"] for c in border} - {"neutral"}
     prey = min(rivals, key=lambda f: (alive[f]["cities"], f), default=None)
-    todo = set(border)
+    todo = set(border) if wanted is None else border & wanted
+    if MOOD["land"] != sorted(mine):
+        MOOD.update(land=sorted(mine), since=day)
+    daring = min(3, 1 + max(0, day - MOOD["since"] - RESTLESS) / 60)        # 僵持太久就放手一搏，圍城斷糧
     while free and todo:
         best = None
         for c in todo:
@@ -522,7 +571,7 @@ def deploy(state, armies, mine, border, danger, inside, unknown, friends, gold):
             if c in unknown and not any(a["city"] == c for a in armies):      # 不知虛實：先當作有人
                 guard = max(guard, DOUBT * mean)
             around = sum(danger.get(n, 0) for n in city["neighbors"]) * (0.5 if city["owner"] == "neutral" else 1)
-            need = max(1, guard * BRAVE * 1.1 / (1 - wall) ** 1.3 * 0.8 / BOLD + RELIEF * around)
+            need = max(1, guard * BRAVE * 1.1 / (1 - wall) ** 1.3 * 0.8 / BOLD + RELIEF * around) / daring
             team = gather(c, need, 9, max(1, city["defense"]))
             if not team:
                 continue
@@ -581,6 +630,8 @@ def command(state):
         danger[c], inside[c] = danger.get(c, 0) + power, inside.get(c, 0) + power
     border = {n for c in mine for n in cities[c]["neighbors"] if cities[n]["owner"] != "me" and cities[n]["owner"] not in friends}
 
+    wanted = restraint(state, mine) if CONTENT else None
+
     def risk(city):
         """這座城附近的敵軍戰力。"""
         return danger.get(city, 0) + 0.5 * sum(danger.get(n, 0) for n in cities[city]["neighbors"])
@@ -604,6 +655,8 @@ def command(state):
         orders.append({"type": "trade", "rice": -amount})
         gold += int(amount * REALM["trade"]["sell"])
     safe = [c for c in mine if not inside.get(c)]
+    if wanted is not None:                                              # 守成：前線城池先築防備，再談收入
+        gold = fortify(state, safe, border, gold, orders)
     for days, c, b in investments(state, safe, risk):                   # 回本快的建築優先
         data = CATALOG["buildings"][b]
         if days < PAYBACK and gold > data["cost"] + 100 and not cities[c]["project"]:
@@ -626,7 +679,7 @@ def command(state):
 
     # ---- 外交
     if len(state["factions"]) > 2:
-        orders += diplomacy(state, mine, friends)
+        orders += diplomacy(state, mine, friends, wanted)
 
     # ---- 情報
     spies = scouting(state, border, unknown, gold)
@@ -694,7 +747,7 @@ def command(state):
                 orders.append({"type": "merge", "army": a["id"], "to": host["id"]})
                 merged.add(a["id"])
     active = [a for a in armies if a["id"] not in merged and not a["retreating"]]
-    plan, crew, gold = deploy(state, active, mine, border, danger, inside, unknown, friends, gold)
+    plan, crew, gold = deploy(state, active, mine, border, danger, inside, unknown, friends, gold, wanted)
     for a in active:
         here, at, power = a["city"], spot(a), a["power"]
         home = here in safe

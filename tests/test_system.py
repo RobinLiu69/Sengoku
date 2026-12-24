@@ -287,6 +287,25 @@ def engage(state): return "attack"
         _, notes = play_war(entries, 4, "chubu", max_days=90)
         self.no_program_errors(entries, notes)
 
+    def test_the_defensive_bot_stops_expanding_once_content(self):
+        for path in (os.path.join(BOTS, "hojo.py"), os.path.join(BOTS, "elite", "hojo.py")):
+            bot = {"__name__": "bot"}
+            with open(path, encoding="utf-8") as file:
+                exec(compile(file.read(), path, "exec"), bot)
+            owners = ["me"] * 10 + ["F2"] * 8 + ["F3"] * 2 + ["F4"] * 5 + ["neutral"] * 5
+            state = {"day": 50, "events": [], "cities": {f"c{i}": {"owner": owner} for i, owner in enumerate(owners)},
+                     "factions": {f"F{i}": {"alive": True, "cities": owners.count(f"F{i}")} for i in range(2, 7)}}
+            mine = [c for c, city in state["cities"].items() if city["owner"] == "me"]
+            self.assertIsNone(bot["restraint"](state, mine[:4]))                                # 城還不夠：不設限
+            self.assertEqual(bot["restraint"](state, mine), {*mine, "c18", "c19"})              # 停手後只打遠不如自己的國家
+            state["cities"]["c9"]["owner"] = "F2"
+            self.assertIn("c9", bot["restraint"](state, mine[:9]))                              # 失地要收復
+            state["events"] = [{"type": "battle", "city": "c0", "sides": {"me": {"result": "win"}, "F4": {"result": "lose"}}}]
+            self.assertIn("c20", bot["restraint"](state, mine[:9]))                             # 來犯的敗軍之國可以反擊
+            for faction in ("F5", "F6"):
+                state["factions"][faction]["alive"] = False
+            self.assertIsNone(bot["restraint"](state, mine[:9]))                                # 天下只剩四國：出來決戰
+
     def test_nobody_can_borrow_a_name_or_guess_the_dice(self):
         entries, _ = enlist([EXAMPLE, EXAMPLE], [], 0, 1, progress=lambda *_: None)
         self.assertEqual(len({e["name"] for e in entries}), 2)

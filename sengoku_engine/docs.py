@@ -541,27 +541,30 @@ class Recorder:
         return self.player.call(fn, state)
 
 
-def sample_input(root):
-    """在練習地圖跑一場真實對局，為每個函式各挑一筆有代表性的輸入。"""
-    bots = [os.path.join(root, "bots", name) for name in ("oda.py", "takeda.py", "hojo.py")]
-    players = [PlayerProcess(path, i) for i, path in enumerate([os.path.join(root, "examples", "my_strategy.py"), *bots])]
-    try:
-        recorder = Recorder(players[0])
-        Match([recorder, *players[1:]], 1, "chubu", max_days=100).play()
-    finally:
-        for player in players:
-            player.close()
+TYPICAL = {         # 每個函式的範例輸入要符合的條件，讓各種欄位都有內容可看
+    "build": lambda s: True,
+    "command": lambda s: s["enemy_armies"] and any(a["road"] for a in s["my_armies"])
+    and any(a["city"] for a in s["my_armies"]) and any("winners" in e and e["mine"] for e in s["events"]),
+    "engage": lambda s: s["defending"],
+    "battle": lambda s: s["round"] == 2 and len(s["my_squads"]) > 1,
+}
 
-    def pick(fn, good):
-        states = [s for f, s in recorder.inputs if f == fn]
-        return next((s for s in states if good(s)), states[0])
-    return {
-        "build": pick("build", lambda s: True),
-        "command": pick("command", lambda s: s["enemy_armies"] and any(a["road"] for a in s["my_armies"])
-                        and any(a["city"] for a in s["my_armies"]) and any("winners" in e and e["mine"] for e in s["events"])),
-        "engage": pick("engage", lambda s: s["defending"]),
-        "battle": pick("battle", lambda s: s["round"] == 2 and len(s["my_squads"]) > 1),
-    }
+
+def sample_input(root):
+    """在練習地圖跑真實對局，為每個函式各挑一筆有代表性的輸入；這一場挑不齊就換下一個種子。"""
+    paths = [os.path.join(root, "examples", "my_strategy.py"), *(os.path.join(root, "bots", name) for name in ("oda.py", "takeda.py", "hojo.py"))]
+    for seed in range(1, 30):
+        players = [PlayerProcess(path, i) for i, path in enumerate(paths)]
+        try:
+            recorder = Recorder(players[0])
+            Match([recorder, *players[1:]], seed, "chubu", max_days=100).play()
+        finally:
+            for player in players:
+                player.close()
+        found = {fn: next((s for f, s in recorder.inputs if f == fn and good(s)), None) for fn, good in TYPICAL.items()}
+        if all(found.values()):
+            return found
+    raise RuntimeError("找不到合適的範例輸入")
 
 
 def compact(value, depth=0):

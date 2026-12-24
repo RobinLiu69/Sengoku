@@ -48,7 +48,15 @@ DEFAULT = {
     "HOLD": 1.0,            # 進攻時多在意後方被乘虛而入
     "HONOR": 1500,          # 手上有這麼多錢就任命大將
     "FOCUS": 1.4,           # 優先攻打最弱鄰國的程度
+    "RESTLESS": 60,         # 領地幾天沒有變動就開始冒險進攻
     "PREDATOR": 1.3,        # 搶別國的城比搶中立城優先多少
+    "CONTENT": 0,           # 守成：城數達到各國平均的幾倍就停止擴張（0 表示一直擴張）
+    "HUNGRY": 0.7,          # 守成時，城數掉到各國平均的幾倍以下才重新擴張
+    "FINALE": 4,            # 守成的國家在天下只剩幾國時出來決戰
+    "PATIENCE": 480,        # 守成的國家守到第幾天，天下還沒統一就出來爭天下
+    "REVENGE": 20,          # 守成時，在我方城下打了敗仗的國家，幾天內是反擊的對象
+    "CRUSH": 2.5,           # 守成時，城數是對方幾倍以上才主動攻打
+    "WARDS": 3,             # 守成時，每座前線城池先蓋幾座防備用的建築
     "WEARY": 0.6, "WORN": 0.55,     # 士氣、兵力剩幾成以下就回城休整
     "QUIT": 0.4,            # 會戰中戰力剩敵方幾成以下就撤退
     "TAX": 88,              # 民忠高於多少就加重稅
@@ -111,14 +119,14 @@ STYLES = {
         "FORM": ["kakuyoku", "kakuyoku"], "LEADERS": ["raider", "schemer", "sapper"], "HOME_BUILD": ["market", "paddy", "school", "office"],
     },
     "hojo": {
-        "title": "北條流", "text": "築城固守、善待民心、以外交拖延，國力足夠才出兵。", "DOCTRINE": "builder",
+        "title": "北條流", "text": "守成：有了足夠的領地就停手，築城固守、廣結盟約，只收復失地、反擊來犯之敵。", "DOCTRINE": "builder",
         "RESEARCH": ["masonry", "irrigation", "rakuichi", "kenchi", "civil", "sogamae", "spear_wall", "drill", "siegecraft", "smithing", "tosei",
                      "tenshu", "retainers", "heino", "heavy_bow", "council"],
         "KITS": {"front": [("samurai", "yari", "tosei", "nobori"), *SPEARS], "wing": [("samurai", "naginata", "domaru", "nobori")],
                  "rear": BOWS, "siege": LADDERS, "reserve": [("samurai", "katana", "domaru", "none")]},
         "OPENING": [("五色備", "steadfast", {"front": 0.6, "rear": 0.4}, 400), ("先手一", "sapper", {"siege": 1}, 130), ("先手二", None, {"siege": 1}, 100)],
-        "SHARES": [{"front": 0.5, "wing": 0.15, "rear": 0.35}, {"front": 0.4, "rear": 0.3, "siege": 0.3}, {"front": 0.5, "rear": 0.35, "reserve": 0.15}],
-        "BLUFF": True, "PEACE": 0.8, "BRAVE": 1.05, "SAVE": 2600, "FORM": ["hoen", "gyorin"], "LEADERS": ["steadfast", "sapper", "beloved", "steadfast"],
+        "SHARES": [{"front": 0.5, "rear": 0.5}, {"front": 0.5, "wing": 0.15, "rear": 0.35}, {"front": 0.5, "rear": 0.35, "reserve": 0.15}],
+        "BLUFF": True, "PEACE": 0.8, "BRAVE": 1.05, "SAVE": 1200, "CONTENT": 1.3, "RESCUE": 0.7, "FORM": ["hoen", "gyorin"], "LEADERS": ["steadfast", "sapper", "beloved", "steadfast"],
         "HOME_BUILD": ["market", "paddy", "school", "shrine", "barracks"], "FRONT_BUILD": ["yagura", "shijo", "walls", "moat", "keep", "granary"],
     },
     "shimazu": {
