@@ -89,7 +89,26 @@ class Chaos:
             for key, top in (("soldiers", 300), ("count", 5), ("rice", 200), ("gold", 200), ("days", 90)):
                 order[key] = rng.choice([rng.randint(-5, top), rng.randint(1, top), self.junk()])
             orders.append({k: v for k, v in order.items() if k == "type" or rng.random() < 0.95})
-        return orders, None
+        return orders + self.reorganize(state["my_armies"]), None
+
+    def reorganize(self, armies):
+        """在同一座城的部隊之間反覆改編，專門找士兵或大將被複製的情況。"""
+        rng, orders, camps = self.rng, [], {}
+        for army in armies:
+            camps.setdefault(army["city"], []).append(army)
+        camps.pop(None, None)
+        for camp in camps.values():
+            for _ in range(5):
+                one, two = rng.choice(camp), rng.choice(camp)
+                squad = rng.choice(one["squads"])
+                orders.append(rng.choice([
+                    {"type": "merge", "army": one["id"], "to": two["id"]},
+                    {"type": "transfer", "squad": squad["id"], "to": rng.choice([two["id"], "new"]), "soldiers": rng.choice([None, 10])},
+                    {"type": "row", "squad": squad["id"], "row": rng.choice(list(catalog.ROWS))},
+                    {"type": "equip", "squad": squad["id"], "armor": rng.choice(["none", "haraate"]), "gear": "none"},
+                    {"type": "recruit", "army": one["id"], "squad": self.squad()},
+                    {"type": "appoint", "army": one["id"], "leader": rng.choice(list(realm.LEADERS))}]))
+        return orders
 
 
 class RobustnessTest(unittest.TestCase):
@@ -100,7 +119,14 @@ class RobustnessTest(unittest.TestCase):
         for seed in range(16):
             region, homes, days = (("chubu", None, 200), ("west", self.STRAITS, 80))[seed % 2]
             match = Match([Chaos(seed * 100 + i) for i in range(6)], seed, region, homes, max_days=days)
-            base = match.record
+            base, apply = match.record, match.apply_orders
+
+            def order(faction, orders, apply=apply):
+                """下令只能靠徵兵增加士兵。"""
+                before, raised = faction.soldiers, faction.stats["raised"]
+                apply(faction, orders)
+                self.assertLessEqual(faction.soldiers - before, faction.stats["raised"] - raised)
+            match.apply_orders = order
 
             def record(match=match, base=base):
                 owners = {c.owner for c in match.cities.values()}
@@ -113,6 +139,9 @@ class RobustnessTest(unittest.TestCase):
                     for other, pact in faction.pacts.items():
                         self.assertEqual(match.factions[other].pacts[faction.id], pact)
                     self.assertLessEqual(len(faction.armies), RULES["max_armies"])
+                    self.assertLessEqual(len(faction.leaders), faction.leader_limit)
+                    for things in (faction.leaders, [s for a in faction.armies for s in a.squads]):
+                        self.assertEqual(len(things), len(set(map(id, things))))
                     for army in faction.armies:
                         self.assertTrue(1 <= len(army.squads) <= RULES["max_squads"])
                         self.assertNotEqual(army.city is None, army.road is None)
@@ -259,11 +288,39 @@ class SandboxTest(unittest.TestCase):
                      "import dataclasses\ndataclasses.sys.exit()", "getattr((), '__cl' + 'ass__')",
                      "import random\nrandom._os.getcwd()", "from random import _os",
                      "import typing\ntyping.get_type_hints", "print(__builtins__)",
-                     "def g(): yield\ng().gi_frame", "syntax error here"):
+                     "def g(): yield\ng().gi_frame", "syntax error here",
+                     "match len:\n case object(__self__=x): pass", "match 1:\n case int(x): pass", "from functools import __dict__",
+                     "import enum\nenum.Enum._convert_('X', 'os', len)", "import enum\nenum.global_enum",
+                     "import string\nstring.Formatter", "import functools\nfunctools.update_wrapper(len, len, ('__self__',))",
+                     "from dataclasses import dataclass\ndataclass(type('X', (), {'__annotations__': {'a()': int}}))"):
             with self.assertRaises(LoadError, msg=code):
                 self.player(self.BASE + code)
         with self.assertRaises(LoadError):
             self.player("def build(info): return {}")       # 缺少 command
+
+    def test_even_the_real_modules_cannot_touch_anything(self):
+        """假設前幾道檢查都被繞過，玩家行程本身也沒有開檔與操作其他行程的能力。"""
+        with open(sandbox.WORKER, encoding="utf-8") as file:
+            source = file.read()
+        hook = '    safe["__import__"] = guarded_import\n'
+        self.assertEqual(source.count(hook), 1)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        leaky = os.path.join(folder.name, "leaky.py")
+        with open(leaky, "w", encoding="utf-8") as file:
+            file.write(source.replace(hook, hook + '    safe["REAL"] = (os, io)\n'))
+        attempts = ["io.open(path)", "io.FileIO(path)", "os.open(path, 0)", "os.listdir('.')", "os.kill(os.getppid(), 0)", "os.system('exit')"]
+        code = self.BASE + "def engage(state):\n    path, (os, io), found = state['path'], REAL, []\n" + "".join(
+            f"    try:\n        {a}\n        found.append({a!r})\n    except PermissionError: pass\n" for a in attempts) + "    return found\n"
+        sandbox.Nursery.shutdown()
+        self.addCleanup(sandbox.Nursery.shutdown)
+        with unittest.mock.patch.object(sandbox, "WORKER", leaky):
+            self.assertEqual(self.player(code).call("engage", {"path": leaky}), ([], None))
+
+    def test_odd_characters_never_break_the_reports(self):
+        player = self.player(self.BASE + "def engage(s):\n    print('\\ud800')\n    raise ValueError('\\ud800')\n")
+        _, error = player.call("engage", {})
+        (error + "".join(player.printed)).encode("utf-8")
 
     def test_common_python_features_work(self):
         player = self.player(self.BASE + """

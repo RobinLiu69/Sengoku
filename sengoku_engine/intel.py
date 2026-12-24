@@ -9,6 +9,7 @@ from .sight import relation
 
 # 要靠使番送到部隊手上的軍令；對城池與國政的指令當天就生效
 DISPATCHED = ("move", "pace", "siege", "formation", "row", "guise", "transfer", "merge", "recruit", "reinforce", "equip", "appoint")
+TO_SQUAD = ("row", "transfer", "reinforce", "equip")       # 其中以小隊編號指定對象的
 SPY_ACTS = {"scout": "探查", "stay": "潛伏", "recall": "召回"}
 
 
@@ -53,14 +54,15 @@ class Intel:
 
     def addressee(self, faction, order):
         """軍令要送給哪支部隊：（部隊 id, 所在地點）。部隊已經覆沒、消息還沒傳回時，使番仍往最後的所在地去。"""
-        squad = order.get("squad") if order.get("army") is None else None
+        aimed = order["type"] in TO_SQUAD
+        name = order.get("squad" if aimed else "army")
         try:
-            army = faction.squad(squad)[0] if squad is not None else faction.army(order.get("army"))
+            army = faction.squad(name)[0] if aimed else faction.army(name)
             return army.id, (army.road["from"], army.road["to"]) if army.road else (army.city,)
         except RuleError:
             for page in self.diary:
                 for aid, spots in page.places.get(faction.id, {}).items():
-                    if aid == order.get("army") or squad is not None and any(s["id"] == squad for s in page.views[aid]["squads"]):
+                    if any(s["id"] == name for s in page.views[aid]["squads"]) if aimed else aid == name:
                         return aid, spots
             raise
 

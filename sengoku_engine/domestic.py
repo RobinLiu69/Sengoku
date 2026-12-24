@@ -60,14 +60,14 @@ class Domestic:
                 self.event("pact", f"{faction.name}與{partner.name}締結{PACTS[kind]['name']}，至第 {until} 天", [faction.id, other],
                            faction=faction.id, by=other, act="sign", kind=kind, until=until)
 
-    # ---------------------------------------------------------------- 調略
-    def can_persuade(self, faction, city):
-        """勸降的條件：與我方領地相鄰，而且沒有別國的部隊在城內。"""
-        if not any(self.cities[n].owner == faction.id for n in city.neighbors):
-            raise RuleError("只能勸降與我方城池相鄰的城")
-        if any(self.armies_in(city.id, other) for other in self.factions if other not in (faction.id, city.owner)):
-            raise RuleError(f"{city.name}已被其他國家包圍")
+    def gifts_arrive(self):
+        """使者送到的金米；收禮的國家已經滅亡就原封帶回。"""
+        due, self.gifts = [g for g in self.gifts if g[0] <= self.day], [g for g in self.gifts if g[0] > self.day]
+        for _, giver, taker, gold, rice in due:
+            faction = self.factions[taker if self.factions[taker].alive else giver]
+            faction.gold, faction.rice = faction.gold + gold, faction.rice + rice
 
+    # ---------------------------------------------------------------- 調略
     def persuasion(self, faction, city):
         """勸降成功率：看雙方威信、民忠與兵臨城下的程度。居城、有守軍或民忠高的城絕不投降；去勸之前最好先查清楚。"""
         if city.owner and (city.loyalty >= PLOTS["persuade"]["loyalty"] or city.id == self.factions[city.owner].home or self.guards(city)):
@@ -211,7 +211,7 @@ class Domestic:
         self.collect_tolls()
         for faction in self.alive():
             self.uphold(faction)
-            faction.traded = faction.plotted = 0
+            faction.traded, faction.plotted, faction.envoys = 0, 0, {}
             faction.gold += income[faction.id]
             faction.rice += farm[faction.id]
             due = self.upkeep(faction)

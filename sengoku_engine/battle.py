@@ -786,15 +786,20 @@ class Battle:
             f.charged = f.charged or f.do == "charge"
             f.cooldown = max(0, f.cooldown - 1)
             f.disordered, f.stumbled, f.exposed = f.stumbled, False, 1.0
+        cheers = {}
         for f in plans:
             if f.do == "rally" and f.squad.soldiers > 0:
-                mates = [x for x in self.actives[f.side] if x.army is f.army and x.squad.morale > 0]
-                share = min(1.0, 4 * f.squad.soldiers / max(1, sum(x.squad.soldiers for x in mates)))
-                gain = (TACTICS["rally"] + f.kit.fx.get("rally", 0)) * share
-                for mate in mates:
-                    mate.squad.morale = min(mate.squad.max_morale, mate.squad.morale + gain)
-                    mate.disordered = False
-            elif f.row == "reserve" and f.do != "shift" and f.squad.morale > 0:
+                cheers.setdefault(id(f.army), []).append(f)
+        for criers in cheers.values():          # 同一支部隊的鼓舞合併計算，分成幾隊來喊都一樣
+            mates = [x for x in self.actives[criers[0].side] if x.army is criers[0].army and x.squad.morale > 0]
+            men = sum([f.squad.soldiers for f in criers])
+            voice = sum([f.squad.soldiers * (TACTICS["rally"] + f.kit.fx.get("rally", 0)) for f in criers]) / men
+            gain = voice * min(1.0, 4 * men / max(1, sum([x.squad.soldiers for x in mates])))
+            for mate in mates:
+                mate.squad.morale = min(mate.squad.max_morale, mate.squad.morale + gain)
+                mate.disordered = False
+        for f in plans:
+            if f.row == "reserve" and f.do not in ("shift", "rally") and f.squad.morale > 0:
                 f.stamina = min(FULL_STAMINA, f.stamina + TACTICS["reserve_rest"])
                 f.squad.morale = min(f.squad.max_morale, f.squad.morale + TACTICS["reserve_morale"])
         for f in plans:

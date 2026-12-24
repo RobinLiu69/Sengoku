@@ -2,11 +2,13 @@
 
 收：4 位元組長度＋marshal（只有主程式會寫入，內容可信）；送：每行一個 JSON（來自玩家，不可信，所以不用 marshal）。
 
-防護分三層：AST 檢查 → 受限的內建函式與模組 → 獨立行程（逾時即終止、記憶體上限）。
+防護分四層：AST 檢查 → 受限的內建函式與模組 → 交出開檔與操作其他行程的能力 → 獨立行程（逾時即終止、記憶體上限）。
 目的是防止作弊與意外，並非能抵擋惡意攻擊者的安全沙箱。
 """
 import ast
 import builtins
+import dataclasses
+import functools
 import gc
 import importlib
 import io
@@ -17,18 +19,19 @@ import os
 import random
 import sys
 import time
-import traceback
 import types
 
 ALLOWED_MODULES = ("math", "random", "collections", "itertools", "functools", "heapq", "bisect",
                    "statistics", "dataclasses", "enum", "typing", "json", "copy", "string", "re", "__future__")
 HIDDEN = {"typing": {"get_type_hints", "ForwardRef", "evaluate_forward_ref"}, "dataclasses": {"make_dataclass"},
-          "json": {"load", "dump"}, "random": {"SystemRandom"}}
+          "json": {"load", "dump"}, "random": {"SystemRandom"}, "string": {"Formatter"}, "enum": {"global_enum"}}
 FORBIDDEN_NAMES = {"open", "exec", "eval", "compile", "input", "breakpoint", "globals", "locals", "vars",
                    "help", "exit", "quit", "memoryview", "__import__", "__builtins__", "__loader__", "__spec__"}
 FORBIDDEN_ATTRS = {"gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code", "tb_frame", "tb_next",
-                   "f_back", "f_globals", "f_locals", "f_builtins", "f_code", "func_globals", "mro"}
+                   "f_back", "f_globals", "f_locals", "f_builtins", "f_code", "func_globals", "mro", "_convert_"}
 ALLOWED_DUNDER_ATTRS = {"__init__", "__name__", "__post_init__"}
+OFF_LIMITS = {"open", "os", "subprocess", "_posixsubprocess", "socket", "signal", "resource", "ctypes", "mmap", "shutil", "tempfile",
+              "glob", "pathlib", "fcntl", "pty", "syslog", "sqlite3", "winreg", "_winapi", "msvcrt", "webbrowser", "urllib", "http"}
 HOOKS = ("build", "command", "engage", "battle")
 MAX_LOG = 20000
 MAX_REPLY = 1000000
@@ -36,6 +39,11 @@ MAX_REPLY = 1000000
 
 class Forbidden(Exception):
     pass
+
+
+def check_attr(name, line):
+    if name.startswith("__") and name not in ALLOWED_DUNDER_ATTRS or name in FORBIDDEN_ATTRS:
+        raise Forbidden(f"第 {line} 行：不可存取屬性 {name}")
 
 
 def check_source(tree):
@@ -48,12 +56,17 @@ def check_source(tree):
             for name in names:
                 if name not in ALLOWED_MODULES and name != "collections.abc":
                     raise Forbidden(f"第 {line} 行：不可 import {name}。可用模組：{', '.join(ALLOWED_MODULES)}")
+            for alias in node.names if isinstance(node, ast.ImportFrom) else ():
+                check_attr(alias.name, line)
         elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
             raise Forbidden(f"第 {line} 行：不可使用 {node.id}")
         elif isinstance(node, ast.Attribute):
-            dunder = node.attr.startswith("__") and node.attr not in ALLOWED_DUNDER_ATTRS
-            if dunder or node.attr in FORBIDDEN_ATTRS:
-                raise Forbidden(f"第 {line} 行：不可存取屬性 {node.attr}")
+            check_attr(node.attr, line)
+        elif isinstance(node, ast.MatchClass):          # case 類別(屬性=...) 也會讀取屬性
+            if node.patterns:
+                raise Forbidden(f"第 {line} 行：case 的類別樣式不可用位置參數，請改寫成 int() as x 或 類別(屬性=x)")
+            for name in node.kwd_attrs:
+                check_attr(name, line)
 
 
 def is_main_guard(node):
@@ -68,6 +81,32 @@ def safe_attr_name(name):
     return name
 
 
+def wraps(wrapped):
+    """functools.wraps，但不能指定要複製哪些屬性。"""
+    return functools.wraps(wrapped)
+
+
+def update_wrapper(wrapper, wrapped):
+    return functools.update_wrapper(wrapper, wrapped)
+
+
+def dataclass(cls=None, /, **options):
+    """dataclasses.dataclass 會把欄位名稱拼進程式碼執行，所以只接受正常的名稱。"""
+    def build(cls):
+        fields = type.__getattribute__(cls, "__dict__").get("__annotations__")
+        if fields is not None:
+            fields = dict(fields)
+            for name in fields:
+                if type(name) is not str or not name.isidentifier() or name.startswith("__"):
+                    raise TypeError(f"dataclass 的欄位名稱不可以是 {name!r}")
+            type.__setattr__(cls, "__annotations__", fields)
+        return dataclasses.dataclass(cls, **options)
+    return build if cls is None else build(cls)
+
+
+SAFER = {"functools": {"wraps": wraps, "update_wrapper": update_wrapper}, "dataclasses": {"dataclass": dataclass}}
+
+
 def public_module(name):
     """只含公開、非模組成員的模組替身，避免透過 dataclasses.sys 之類的途徑取得系統模組。"""
     real = importlib.import_module(name)
@@ -79,6 +118,8 @@ def public_module(name):
         setattr(proxy, key, value)
     if name == "__future__":
         proxy.annotations = real.annotations
+    for key, value in SAFER.get(name, {}).items():
+        setattr(proxy, key, value)
     return proxy
 
 
@@ -161,19 +202,37 @@ class Atlas:
         return state
 
 
-def limit_resources():
+def disarm():
+    """執行玩家程式之前，限制記憶體，並交出開檔、啟動程式與操作其他行程的能力。
+
+    這樣就算有人繞過前兩層檢查，也碰不到別人的檔案與行程。之後無法再載入新模組，所以先把可用的都載入。
+    """
+    for name in (*ALLOWED_MODULES, "collections.abc"):
+        importlib.import_module(name)
     try:
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
         resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (0, 0))      # 已開啟的管線不受影響
     except Exception:       # Windows 沒有 resource 模組
         pass
+    for name in ("resource", "_posixsubprocess", "_ctypes"):
+        sys.modules.pop(name, None)
+
+    def audit(event, args, banned=frozenset(OFF_LIMITS)):      # 直譯器層級的檢查，裝上之後無法移除
+        if event.partition(".")[0] in banned:
+            raise PermissionError(f"不可使用 {event}")
+    sys.addaudithook(audit)
 
 
 def describe_error(filename):
     """錯誤訊息只保留玩家檔案內的行號。"""
     kind, value, trace = sys.exc_info()
-    lines = [f.lineno for f in traceback.extract_tb(trace) if f.filename == filename]
+    lines = []
+    while trace:
+        if trace.tb_frame.f_code.co_filename == filename:
+            lines.append(trace.tb_lineno)
+        trace = trace.tb_next
     if isinstance(value, SyntaxError):
         lines = [value.lineno]
     where = f"（第 {lines[-1]} 行）" if lines else ""
@@ -211,7 +270,7 @@ def main(path, seed):
         tree = ast.parse(source, filename)
         tree.body = [node for node in tree.body if not is_main_guard(node)]
         check_source(tree)
-        limit_resources()
+        disarm()
         random.seed(seed)
         module.__dict__["__builtins__"] = make_builtins()
         exec(compile(tree, filename, "exec"), module.__dict__)

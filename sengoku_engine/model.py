@@ -327,6 +327,12 @@ class Army:
         self.next_squad += 1
         self.squads.append(squad)
 
+    def dilute(self, soldiers, works=0.0, before=None):
+        """新來的人（soldiers 名，原本的築陣程度為 works）加入：築陣的完成度依人數平均。before：加入前的人數。"""
+        before = self.soldiers if before is None else before
+        if before + soldiers:
+            self.works = (self.works * before + works * soldiers) / (before + soldiers)
+
     @property
     def soldiers(self):
         return sum([s.soldiers for s in self.squads])
@@ -549,6 +555,7 @@ class Faction:
         self.rank = None
         self.traded = 0             # 今天已買賣的米
         self.plotted = 0            # 今天已進行的調略次數
+        self.envoys = {}            # 今天向各國遣使的次數
         self.errors = []            # 上一天被拒絕的指令，會回報給玩家
         self.events = []            # 上一天看得到的事件
         self.stats = dict.fromkeys(("raised", "lost", "killed", "spent", "wins", "losses", "draws", "starved", "frozen", "stormed",

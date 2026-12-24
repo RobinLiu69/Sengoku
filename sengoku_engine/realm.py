@@ -26,6 +26,7 @@ REALM = {
     "sea_speed": 4,                                           # 海上基本速度
     "plots": 1,                                               # 每國每日調略次數
     "envoy_days": 5,                                          # 外交提議的有效天數
+    "envoys": 3,                                              # 每天向同一國遣使的次數上限
     "pact_days": [10, 120],                                   # 盟約天數的範圍
     "break_notice": 5,                                        # 片面毀約後，盟約再維持幾天
     "break_loyalty": 8,                                       # 片面毀約時，自己所有城池損失的民忠

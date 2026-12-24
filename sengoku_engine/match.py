@@ -82,6 +82,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         self.encircled = set()          # 今天被切斷補給的城
         self.ringed = set()             # 昨天就被切斷補給的城：城內的部隊難以脫身
         self.trails = {}                # 今天各部隊走過的路段
+        self.gifts = []                 # 路上的贈禮：（送達日, 贈送者, 收受者, 金, 米）
         self.garrison = {}
         self.issues = {fid: [] for fid in self.factions}      # 給主辦者與玩家看的完整問題清單
         self.day_events, self.day_battles = [], []
@@ -205,6 +206,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
             self.couriers_arrive(faction)
             self.apply_orders(faction, orders.get(faction.id))
         self.diplomacy()
+        self.gifts_arrive()
         # 2. 行軍與路上的遭遇
         self.locate()
         for faction in alive:

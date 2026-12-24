@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
 import os
 import random
@@ -88,16 +89,35 @@ def seats(count, rounds, turn, seed, map_id):
     return [homes[(chair + shift) % count] for chair in chairs]
 
 
+def blend(*parts):
+    """由任意內容得到一個大整數，當作亂數種子。"""
+    return int.from_bytes(hashlib.sha256("\n".join(map(str, parts)).encode()).digest()[:16], "big")
+
+
+def secret(entries, seed):
+    """實際使用的亂數種子：混入所有玩家檔案的內容。
+
+    種子通常是很小的數字，直接使用的話，玩家程式可以逐一試出來並預知之後的天候與成敗。相同種子與名單仍能完全重現。
+    """
+    prints = []
+    for entry in entries:
+        with open(entry["path"], "rb") as file:
+            prints.append(hashlib.sha256(file.read()).hexdigest())
+    return blend(seed, *prints)
+
+
 def play_war(entries, seed=0, map_id="japan", homes=None, max_days=None):
     """進行一場大戰，回傳（回放資料, [每位玩家的 {"issues", "printed"}]）。"""
     players = []
     try:
-        players = load_players([(entry["path"], seed * 1000 + index) for index, entry in enumerate(entries)])
+        core = secret(entries, seed)
+        players = load_players([(entry["path"], blend("player", core, index)) for index, entry in enumerate(entries)])
         for player, entry in zip(players, entries):
             if isinstance(player, Exception):
                 raise player
             player.name, player.author = entry["name"], entry["author"]
-        match = Match(players, seed, map_id, homes, max_days)
+        match = Match(players, core, map_id, homes, max_days)
+        match.seed = seed
         match.play()
         notes = [{"issues": condense(match.issues[fid]), "printed": "".join(match.players[fid].printed)}
                  for fid in match.factions]
@@ -133,7 +153,8 @@ def run_wars(entries, folder, rounds=1, seed=1, map_id="japan", max_days=None, f
     if not 2 <= len(entries) <= limit:
         raise LoadError(f"此地圖需要 2~{limit} 個國家，目前 {len(entries)} 個")
     os.makedirs(folder, exist_ok=True)
-    jobs = [(turn + 1, entries, seed + turn, map_id, seats(len(entries), rounds, turn, seed, map_id), max_days, folder)
+    core = secret(entries, seed)
+    jobs = [(turn + 1, entries, seed + turn, map_id, seats(len(entries), rounds, turn, core, map_id), max_days, folder)
             for turn in range(rounds)]
     progress(f"{len(entries)} 國，共 {rounds} 場")
     wars = []

@@ -228,6 +228,9 @@ class PlayerProcess:
             data = json.loads(line.decode("ascii"))
         except (ValueError, RecursionError) as err:      # 例如巢狀太深的回傳值
             return {"ok": False, "error": f"{type(err).__name__}: 回傳內容無法解析"}
+        for key in ("log", "error"):            # 無法寫進檔案的殘缺字元換成問號
+            if data.get(key):
+                data[key] = str(data[key]).encode("utf-8", "replace").decode("utf-8")
         if data.get("log"):
             self.printed.append(data["log"])
         return data

@@ -125,6 +125,7 @@ class Orders:
         if len(army.squads) >= RULES["max_squads"] and all(s.loadout != key for s in army.squads):
             raise RuleError(f"部隊已有 {RULES['max_squads']} 支小隊")
         for item in self.purchase(faction, city, [spec]):
+            army.dilute(item["soldiers"])
             army.add(item, faction.training(city), faction.pride)
 
     def order_reinforce(self, faction, order):
@@ -145,6 +146,7 @@ class Orders:
         self.pay(faction, total_price(price, amount))
         faction.stats["raised"] += amount
         city.recruit_left -= amount
+        army.dilute(amount)
         squad.absorb(amount, squad.max_morale, faction.training(city))
 
     def order_raise(self, faction, order):
@@ -174,7 +176,9 @@ class Orders:
                 price += tables[slot][item]["cost"] - tables[slot][old]["cost"] * RULES["equip_refund"]
         check_loadout(squad.unit, **new)
         check_unlocked(faction, city, **changed)
-        cost = total_price(max(0.0, price), squad.soldiers)
+        gap = (unit_price(squad.unit, new["weapon"], new["armor"], new["gear"], faction, city)
+               - unit_price(squad.unit, squad.weapon, squad.armor, squad.gear, faction, city))     # 免得先徵有折扣的裝備再換掉
+        cost = total_price(max(0.0, price, gap if changed else 0.0), squad.soldiers)
         if cost > faction.gold:
             raise RuleError("資金不足以換裝")
         self.pay(faction, cost)
@@ -206,7 +210,9 @@ class Orders:
             target = faction.new_army(order.get("name"), source.formation, source.city)
             target.food = source.food
             self.garrison.setdefault(source.city, {}).setdefault(faction.id, []).append(target)
+        before = target.soldiers
         target.take_in(moving)
+        target.dilute(amount, source.works, before)
         target.food = min(target.food, source.food)
         squad.soldiers -= amount
         if not squad.soldiers:
@@ -219,14 +225,16 @@ class Orders:
             raise RuleError("不能併入自己")
         if not source.city or source.city != target.city:
             raise RuleError("兩支部隊必須在同一座城")
-        loadouts = {s.loadout for s in target.squads} | {s.loadout for s in source.squads}
-        if len(loadouts) > RULES["max_squads"]:
+        fresh = {s.loadout for s in source.squads} - {s.loadout for s in target.squads}
+        if len(target.squads) + len(fresh) > RULES["max_squads"]:
             raise RuleError(f"合併後會超過 {RULES['max_squads']} 支小隊")
-        for squad in source.squads:
+        target.dilute(source.soldiers, source.works)
+        squads, source.squads = source.squads, []
+        for squad in squads:
             target.take_in(squad)
         target.food = min(target.food, source.food)
-        target.leader = target.leader or source.leader
-        source.squads = []
+        if not target.leader:
+            target.leader, source.leader = source.leader, None
 
     def appoint(self, faction, army, kind):
         """任命大將；部隊已有大將時換人（原大將離去）。"""
@@ -338,14 +346,16 @@ class Orders:
         city, plot = self.cities[lookup(self.cities, order.get("city"), "城池 city")], PLOTS[act]
         if faction.plotted >= REALM["plots"]:
             raise RuleError(f"每天最多 {REALM['plots']} 次調略")
+        if act == "persuade" and not any(self.cities[n].owner == faction.id for n in city.neighbors):
+            raise RuleError("只能勸降與我方城池相鄰的城")
+        if city.id not in self.vision(faction):         # 要先檢查，免得從其他錯誤訊息看出那座城是誰的
+            raise RuleError("目標城不在視野內")
         if city.owner == faction.id or (city.owner is None and act != "persuade"):
             raise RuleError("只能對他國的城池調略")
-        if act == "persuade":
-            self.can_persuade(faction, city)
+        if act == "persuade" and any(self.armies_in(city.id, other) for other in self.factions if other not in (faction.id, city.owner)):
+            raise RuleError(f"{city.name}已被其他國家包圍")
         if self.friendly(faction.id, city.owner):
             raise RuleError("與對方訂有盟約，不能調略")
-        if city.id not in self.vision(faction):
-            raise RuleError("目標城不在視野內")
         if faction.gold < plot["cost"]:
             raise RuleError("資金不足以調略")
         self.pay(faction, plot["cost"])
@@ -365,8 +375,11 @@ class Orders:
         kind = lookup(PACTS, order.get("kind"), "盟約 kind")
         low, high = REALM["pact_days"]
         days = min(high, max(low, as_int(order.get("days", 60), "天數 days")))
-        arrive = self.day + self.ride(faction, other.home)
-        faction.offers[other.id] = {"kind": kind, "days": days, "arrive": arrive, "until": arrive + REALM["envoy_days"]}
+        arrive, sent = self.day + self.ride(faction, other.home), faction.offers.get(other.id)
+        until = arrive + REALM["envoy_days"]
+        if sent and sent["kind"] == kind:           # 重送同一種提議只是延長期限，先前派出的使者照樣算數
+            arrive = min(arrive, sent["arrive"])
+        faction.offers[other.id] = {"kind": kind, "days": days, "arrive": arrive, "until": until}
 
     def order_break(self, faction, order):
         """片面毀約：預告幾天後失效，並損失民忠。"""
@@ -385,16 +398,20 @@ class Orders:
                    faction=faction.id, by=other.id, act="break", kind=pact["kind"], until=end)
 
     def order_envoy(self, faction, order):
-        """遣使：致贈金錢、米，或傳一句話給對方。"""
+        """遣使：致贈金錢、米，或傳一句話給對方；使者走到對方居城才送達。"""
         other = self.rival(faction, order.get("to"))
         gold = as_int(order.get("gold", 0), "金額 gold")
         rice = as_int(order.get("rice", 0), "數量 rice")
         text = as_text(order.get("text"), "", 60)
         if gold < 0 or rice < 0 or not (gold or rice or text):
             raise RuleError("envoy 需要 gold、rice（不可為負）或 text")
+        if faction.envoys.get(other.id, 0) >= REALM["envoys"]:
+            raise RuleError(f"每天最多向同一國遣使 {REALM['envoys']} 次")
+        faction.envoys[other.id] = faction.envoys.get(other.id, 0) + 1
         gold, rice = min(gold, faction.gold), min(rice, int(faction.rice))
-        faction.gold, other.gold = faction.gold - gold, other.gold + gold
-        faction.rice, other.rice = faction.rice - rice, other.rice + rice
+        faction.gold, faction.rice = faction.gold - gold, faction.rice - rice
+        if gold or rice:
+            self.gifts.append((self.day + self.ride(faction, other.home), faction.id, other.id, gold, rice))
         gift = "、".join([f"{gold} 金"] * bool(gold) + [f"{rice} 米"] * bool(rice))
         self.event("envoy", f"{faction.name}遣使{other.name}" + (f"，致贈 {gift}" if gift else "") + (f"：「{text}」" if text else ""),
                    [faction.id, other.id], faction=faction.id, by=other.id, gold=gold, rice=rice, text_said=text, private=True)

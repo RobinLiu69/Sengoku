@@ -420,6 +420,53 @@ class RealmTest(unittest.TestCase):
         self.assertEqual(army.city, "gifu")
         self.assertEqual(faction.errors, [])
 
+    def test_merging_never_copies_soldiers_or_generals(self):
+        kits = [dict(SPEAR, soldiers=10, armor=a, row=r) for a in ("none", "haraate", "domaru") for r in ("front", "rear", "wing", "reserve")]
+        match = ready({"build": lambda i: {"armies": [
+            {"squads": kits}, {"squads": [dict(kits[2], soldiers=500), dict(SPEAR, weapon="bamboo_spear", soldiers=10)], "leader": "fierce"}]}}, {})
+        one = match.factions["F1"]
+        full, extra = one.armies
+        self.assertEqual(len(full.squads), RULES["max_squads"])
+        full.squads[1].row = full.squads[0].row             # 兩支小隊變成一模一樣，仍然占兩個位置
+        before = one.soldiers
+        match.apply_orders(one, [{"type": "merge", "army": extra.id, "to": full.id}] * 3)
+        self.assertEqual((one.soldiers, len(one.errors)), (before, 3))
+        full.squads.pop()
+        before = one.soldiers
+        match.apply_orders(one, [{"type": "merge", "army": extra.id, "to": full.id},
+                                 {"type": "recruit", "army": extra.id, "squad": dict(SPEAR, soldiers=10)}])
+        self.assertEqual((one.soldiers, len(one.armies)), (before + 10, 2))
+        self.assertEqual([a.leader is None for a in (full, extra)], [False, True])
+
+    def test_newcomers_thin_out_the_field_works(self):
+        match = ready({"build": lambda i: {"armies": [{"squads": [dict(SPEAR, soldiers=n)]} for n in (100, 300, 100)]}}, {})
+        one = match.factions["F1"]
+        dug, fresh, other = one.armies
+        dug.works = other.works = 1.0
+        match.apply_orders(one, [{"type": "merge", "army": fresh.id, "to": dug.id}])
+        self.assertAlmostEqual(dug.works, 0.25)
+        match.apply_orders(one, [{"type": "reinforce", "squad": other.squads[0].id, "soldiers": 100}])
+        self.assertAlmostEqual(other.works, 0.5)
+
+    def test_swapping_gear_is_never_cheaper_than_recruiting(self):
+        """有折扣的裝備徵來再換掉，不能比直接徵募便宜。"""
+        match = ready({}, {})
+        one = match.factions["F1"]
+        city = match.cities[one.home]
+        city.trait, one.bonus["gun_cost"], one.gold = "gunsmith", -0.3, 10 ** 6
+        gun = dict(unit="ashigaru", weapon="tanegashima", armor="domaru", gear="none", soldiers=100)
+        one.techs += ["guns", "nanban"]
+
+        def spent(orders):
+            before, city.recruit_left = one.gold, 999
+            match.apply_orders(one, orders)
+            self.assertEqual(one.errors, [])
+            return before - one.gold
+        direct = spent([{"type": "raise", "squads": [dict(gun, weapon="yari")]}])
+        cheap = spent([{"type": "raise", "squads": [gun]}])
+        swapped = spent([{"type": "equip", "squad": one.armies[-1].squads[0].id, "weapon": "yari"}])
+        self.assertGreaterEqual(cheap + swapped, direct)
+
     def test_training_and_leaders_grow(self):
         match = ready({"build": one_army(SPEAR)}, {})
         faction, city, army = match.factions["F1"], match.cities["gifu"], match.factions["F1"].armies[0]
@@ -501,10 +548,53 @@ class DiplomacyTest(unittest.TestCase):
         match = ready({}, {}, {})
         one, two = match.factions["F1"], match.factions["F2"]
         match.apply_orders(one, [{"type": "envoy", "to": "F2", "gold": 500, "rice": 10 ** 9, "text": "共討濱松"}])
-        self.assertEqual((one.gold, two.gold, one.rice), (RULES["start_gold"] - 500, RULES["start_gold"] + 500, 0))
+        self.assertEqual((one.gold, two.gold, one.rice), (RULES["start_gold"] - 500, RULES["start_gold"], 0))
+        ride = match.ride(one, two.home)
+        self.assertGreater(ride, 0)
+        for later, arrived in ((ride - 1, 0), (ride, 500), (ride, 500)):            # 金米和使者一起到，而且只到一次
+            match.day = later
+            match.gifts_arrive()
+            self.assertEqual(two.gold, RULES["start_gold"] + arrived)
+        match.day = 0
         seen = [event for late, event in match.events_for(two, {})]
         self.assertEqual((seen[0]["text_said"], seen[0]["by"], seen[0]["faction"]), ("共討濱松", "me", "F1"))
         self.assertEqual(match.events_for(match.factions["F3"], dict.fromkeys(match.cities, 3)), [])
+
+    def test_repeating_an_offer_does_not_delay_it(self):
+        def ask(other, every):
+            return {"command": lambda s: [{"type": "pact", "to": other, "kind": "truce"}] if s["day"] % every == 1 % every else []}
+        signed = []
+        for every in (1, 100):
+            match = ready(ask("F2", every), ask("F1", every), {})
+            self.assertGreater(match.ride(match.factions["F1"], match.factions["F2"].home), 0)
+            while not match.factions["F1"].pacts and match.day < 20:
+                match.play_day()
+            signed.append(match.day)
+        self.assertEqual(*signed)
+
+    def test_envoys_cannot_bury_the_news(self):
+        """大量來信不能把當天的重要消息擠掉。"""
+        match = ready({}, {}, {})
+        one, two = match.factions["F1"], match.factions["F2"]
+        for _ in range(100):
+            match.event("envoy", "閒話", [one.id, two.id], faction=one.id, by=two.id, private=True)
+        match.event("captured", "居城失守", [two.id], city=two.home, faction=one.id)
+        match.day = 10
+        two.mail = [(0, view) for _, view in match.events_for(two, {})]
+        match.day_events = []
+        match.deliver_events(two, [two.home])
+        self.assertEqual(two.events[0]["type"], "captured")
+        match.apply_orders(one, [{"type": "envoy", "to": "F2", "text": "喂"}] * 10)
+        self.assertEqual(len(events(match, "envoy")), REALM["envoys"])
+
+    def test_unseen_cities_do_not_reveal_their_owner(self):
+        match = ready({}, {}, {})
+        one = match.factions["F1"]
+        match.play_day()
+        dark = [c for c in match.cities if c not in match.vision(one)]
+        self.assertGreater(len({match.cities[c].owner for c in dark}), 1)
+        match.apply_orders(one, [{"type": "plot", "act": "incite", "city": c} for c in dark])
+        self.assertEqual({e.split("（")[0] for e in one.errors}, {"指令 plot 被拒絕：目標城不在視野內"})
 
     def test_plots_hit_the_target_city(self):
         match = ready({"build": one_army(SPEAR)}, {"build": one_army(SPEAR)}, {})
@@ -733,6 +823,14 @@ class IntelTest(unittest.TestCase):
         for _ in range(3):
             match.play_day()
         self.assertEqual(army.formation, "kakuyoku")
+
+    def test_orders_travel_to_the_squad_they_are_about(self):
+        """順便填上近處部隊的編號，不能讓給遠方小隊的軍令立刻生效。"""
+        match, one, army = self.distant()
+        match.order_raise(one, {"squads": [dict(SPEAR, soldiers=10)]})
+        near = one.armies[-1]
+        match.apply_orders(one, [{"type": "row", "squad": army.squads[0].id, "army": near.id, "row": "rear"}])
+        self.assertEqual((army.squads[0].row, len(one.couriers)), ("front", 1))
 
     def test_reports_from_distant_armies_are_old(self):
         match, one, army = self.distant()
@@ -965,6 +1063,60 @@ class CampaignTest(unittest.TestCase):
             match.play_day()
             self.assertEqual(match.day_battles[0]["surprised"], ["F2"] if hidden else [])
             self.assertEqual(bool(asked), not hidden)                       # 沒發現埋伏的一方不會被詢問
+
+    def test_a_garrison_notices_ambushers_inside_its_walls(self):
+        """埋伏只對剛走進來的敵軍有效，不能一邊圍攻一邊讓守軍視而不見。"""
+        asked = []
+        match = ready({"build": one_army(SPEAR), **HOLD},
+                      {"build": one_army(SPEAR), "engage": lambda s: asked.append(len(s["enemy_armies"])) or "attack"})
+        siege, guard = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        give(match, "F2", "gujo")
+        place(match, siege, "gujo")
+        place(match, guard, "gujo")
+        siege.pace = "ambush"
+        self.assertTrue(match.hidden(siege))
+        match.play_day()
+        self.assertEqual((asked, len(match.day_battles)), ([1], 1))
+        self.assertEqual(match.day_battles[0]["surprised"], [])
+
+    def test_raiders_share_one_days_loot(self):
+        looted = []
+        for parts in (1, 5):
+            match = ready({"build": lambda i, n=parts: {"armies": [{"squads": [dict(SPEAR, soldiers=1000 // n)]} for _ in range(n)]}}, {})
+            for army in match.factions["F1"].armies:
+                place(match, army, "gujo")
+                army.siege_mode = "raid"
+            match.play_day()
+            looted.append(match.factions["F1"].stats["looted"])
+        self.assertGreater(looted[0], 0)
+        self.assertAlmostEqual(*looted, delta=5)
+
+    def test_flooding_is_not_diluted_by_other_armies(self):
+        effects = []
+        for helpers in (0, 3):
+            match = ready({"build": lambda i, n=helpers: {"armies": [{"squads": [dict(SPEAR, soldiers=m)]} for m in [900] + [10] * n]}}, {})
+            one, city = match.factions["F1"], next(c for c in match.cities.values() if c.castle == "water" and not c.owner)
+            for army in one.armies:
+                place(match, army, city.id)
+                army.siege_mode = "raid"
+            one.armies[0].siege_mode = "flood"
+            city.dam = 1.0
+            match.play_day()
+            effects.append(city.defense)
+        self.assertAlmostEqual(*effects)
+
+    def test_beating_a_handful_teaches_little(self):
+        gains = []
+        for foes in (10, 700):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=1000)), **FIGHT}, {"build": one_army(dict(SPEAR, soldiers=foes)), **HOLD})
+            army, prey = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+            before = army.squads[0].training
+            place(match, army, "kiyosu")
+            place(match, prey, "kiyosu")
+            match.play_day()
+            self.assertEqual(match.day_battles[0]["sides"]["F1"]["result"], "win")
+            gains.append(army.squads[0].training - before)
+        self.assertLess(gains[0], 0.1 * gains[1])
 
     def test_hostile_armies_meet_on_the_road(self):
         for choice, fights in ((FIGHT, True), (HOLD, False)):
@@ -1498,6 +1650,24 @@ class BattleTest(unittest.TestCase):
                        lambda s: {"all": "guard"})
             reached[guard] = seen[0][0], "F2-1-2" in seen[0][1]
         self.assertEqual(reached, {False: (True, True), True: (False, False)})
+
+    def test_rallying_in_pieces_gives_no_advantage(self):
+        """鼓舞的效果看總人數，分成幾隊來喊不會疊加。"""
+        spirits = []
+        for gears in (["none"], ["none", "hyoro", "kusuribako"]):
+            squads = [dict(SPEAR, soldiers=600)] + [dict(SPEAR, soldiers=600 // len(gears), row="reserve", gear=g) for g in gears]
+
+            def tire(armies):
+                armies["F1"][0].squads[0].morale = 20
+            seen = []
+
+            def cheer(state):
+                seen.append(next(s["morale"] for s in state["my_squads"] if s["row"] == "front"))
+                return {s["id"]: "rally" if s["row"] == "reserve" else "guard" for s in state["my_squads"]}
+            self.fight(squads, [dict(SPEAR, soldiers=10)], cheer, lambda s: {"all": "guard"}, setup=tire)
+            spirits.append(seen[1] - seen[0])
+        self.assertGreaterEqual(spirits[0], TACTICS["rally"])
+        self.assertAlmostEqual(*spirits, delta=0.1)
 
     def test_reserves_rest_until_called(self):
         guard, seen = dict(SPEAR, unit="samurai", row="reserve"), []

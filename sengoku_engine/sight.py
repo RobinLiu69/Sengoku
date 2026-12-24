@@ -482,7 +482,7 @@ class Vision:
         """把今天發生的事交給使番，並取出明天早上會送到的消息。"""
         levels = self.outlook(faction, owned)[0]
         faction.mail += [(self.day + late, view) for late, view in self.events_for(faction, levels)]
-        faction.events = sorted([view for day, view in faction.mail if day <= self.day], key=lambda e: not e["mine"])[:SEEN_EVENTS]
+        faction.events = sorted([view for day, view in faction.mail if day <= self.day], key=lambda e: (not e["mine"], e["type"] == "envoy"))[:SEEN_EVENTS]
         faction.mail = [row for row in faction.mail if row[0] > self.day]
 
 
