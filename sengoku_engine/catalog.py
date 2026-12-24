@@ -22,6 +22,7 @@ RULES = {
     "battle_rounds": 10,       # 每場會戰的回合數上限
     "screen": 3,               # 前排人數 × 此值 < 後排人數時，前排掩護不了後排
     "wing_screen": 3,          # 側翼人數 × 此值 < 敵方側翼人數時，側翼視同失守
+    "centre": 1.5,             # 側翼人數 > 前排人數 × 此值時，中央空虛
     "aura_share": 0.25,        # 「全部隊」效果要有這個比例的士兵攜帶才有全額，不足則按比例減少
     "upkeep": 0.0025,          # 軍餉：每日支付全軍原價的比例
     "desertion": 0.05,         # 完全付不出軍餉時，每日逃散的兵力比例（只欠一部分則按比例減少）
@@ -89,6 +90,10 @@ EFFECTS = {
     "barricade":      ("flag", "堅守時抵銷敵方突擊加成，並視為持長柄反擊"),
     "ignite":         ("flag", "可以使用火計"),
     "skirmisher":     ("flag", "可以使用游擊"),
+    "lob":            ("mul", "打敵方後排時傷害 ×{v}"),
+    "desperate":      ("mul", "以寡擊眾時傷害 ×{v}"),
+    "digger":         ("mul", "築陣與築堤時一人抵 {v} 人"),
+    "levy":           ("mul", "徵募時只占 {v} 倍的徵兵上限"),
     "army_morale":    ("army_min", "全部隊士氣損失 ×{v}"),
     "army_food":      ("army_max", "全部隊兵糧上限 +{v} 天"),
     "army_scout":     ("army_max", "部隊視野 +{v} 城"),
@@ -104,7 +109,7 @@ KINDS = {"light": "輕步兵", "heavy": "重步兵", "missile": "射手", "horse
 
 UNITS = {
     "peasant":  {"name": "農兵", "kind": "light", "cost": 2, "melee": 5, "ranged": 4, "defense": 5, "morale": 35,
-                 "speed": 3, "siege": 0.8, "max_weight": 1, "weapons": ["polearm", "bow", "thrown"], "effects": {}},
+                 "speed": 3, "siege": 0.8, "max_weight": 1, "weapons": ["polearm", "bow", "thrown"], "effects": {"digger": 2}},
     "ashigaru": {"name": "足輕", "kind": "light", "cost": 4, "melee": 8, "ranged": 8, "defense": 8, "morale": 60,
                  "speed": 3, "siege": 1.0, "max_weight": 2, "weapons": ["polearm", "blade", "bow", "gun", "thrown"],
                  "effects": {}},
@@ -112,15 +117,15 @@ UNITS = {
                  "speed": 3, "siege": 1.0, "max_weight": 1, "weapons": ["polearm", "blunt", "bow", "gun"],
                  "effects": {"fearless": True}, "needs": ["trait:temple", "castle:temple", "doctrine:faith"]},
     "ronin":    {"name": "浪人", "kind": "light", "cost": 5, "melee": 14, "ranged": 7, "defense": 8, "morale": 55,
-                 "speed": 3, "siege": 1.0, "max_weight": 2, "weapons": ["polearm", "blade", "blunt"], "effects": {}},
-    "kabuki":   {"name": "傾奇者", "kind": "light", "cost": 8, "melee": 18, "ranged": 7, "defense": 8, "morale": 80,
+                 "speed": 3, "siege": 1.0, "max_weight": 2, "weapons": ["polearm", "blade", "blunt"], "effects": {"levy": 0.5}},
+    "kabuki":   {"name": "傾奇者", "kind": "light", "cost": 9, "melee": 18, "ranged": 7, "defense": 8, "morale": 80,
                  "speed": 4, "siege": 0.8, "max_weight": 1, "weapons": ["polearm", "blade", "blunt"],
-                 "effects": {"charge": 1.15, "melee_taken": 1.08}, "needs": ["trait:market", "trait:capital", "tech:retainers"]},
+                 "effects": {"charge": 1.15, "desperate": 1.5, "fearless": True}, "needs": ["trait:market", "trait:capital", "tech:retainers"]},
     "samurai":  {"name": "武士", "kind": "heavy", "cost": 11, "melee": 16, "ranged": 12, "defense": 13, "morale": 80,
                  "speed": 3, "siege": 1.0, "max_weight": 3, "weapons": ["polearm", "blade", "blunt", "bow"], "effects": {}},
-    "onna":     {"name": "女武者", "kind": "heavy", "cost": 9, "melee": 14, "ranged": 13, "defense": 12, "morale": 90,
+    "onna":     {"name": "女武者", "kind": "heavy", "cost": 10, "melee": 14, "ranged": 13, "defense": 12, "morale": 80,
                  "speed": 3, "siege": 0.8, "max_weight": 2, "weapons": ["polearm", "bow"],
-                 "effects": {"home": 1.15}},
+                 "effects": {"home": 1.25}},
     "sohei":    {"name": "僧兵", "kind": "heavy", "cost": 8, "melee": 12, "ranged": 9, "defense": 10, "morale": 90,
                  "speed": 3, "siege": 0.8, "max_weight": 2, "weapons": ["polearm", "blunt", "bow"],
                  "effects": {"fearless": True}, "needs": ["trait:temple", "castle:temple", "doctrine:faith"]},
@@ -133,15 +138,15 @@ UNITS = {
                  "effects": {"army_morale": 0.85}, "needs": ["tech:retainers"]},
     "nobushi":  {"name": "野伏", "kind": "light", "cost": 4, "melee": 10, "ranged": 9, "defense": 7, "morale": 50,
                  "speed": 4, "siege": 0.6, "max_weight": 1, "weapons": ["polearm", "blade", "bow", "thrown"],
-                 "effects": {"hunter": 2.0, "rough": 1.15, "pursuit_taken": 0.7}},
+                 "effects": {"hunter": 2.0, "rough": 1.3, "pursuit_taken": 0.7}},
     "archer":   {"name": "弓兵", "kind": "missile", "cost": 6, "melee": 6, "ranged": 15, "defense": 7, "morale": 60,
-                 "speed": 3, "siege": 0.8, "max_weight": 1, "weapons": ["bow", "blade"], "effects": {}},
+                 "speed": 3, "siege": 0.8, "max_weight": 1, "weapons": ["bow", "blade"], "effects": {"lob": 1.6}},
     "ainu":     {"name": "蝦夷弓手", "kind": "missile", "cost": 8, "melee": 9, "ranged": 16, "defense": 8, "morale": 75,
                  "speed": 3, "siege": 0.6, "max_weight": 1, "weapons": ["bow", "blade"],
                  "effects": {"cold_proof": True, "rough": 1.12, "morale_damage": 1.15, "skirmisher": True},
                  "needs": ["region:ezo", "region:mutsu"]},
     "gunner":   {"name": "鐵砲眾", "kind": "missile", "cost": 7, "melee": 6, "ranged": 15, "defense": 7, "morale": 60,
-                 "speed": 3, "siege": 0.8, "max_weight": 1, "weapons": ["gun", "blade"], "effects": {},
+                 "speed": 3, "siege": 0.8, "max_weight": 1, "weapons": ["gun", "blade"], "effects": {"dealt": 1.15},
                  "needs": ["tech:tanegashima", "trait:gunsmith"]},
     "negoro":   {"name": "根來眾", "kind": "missile", "cost": 13, "melee": 10, "ranged": 19, "defense": 9, "morale": 85,
                  "speed": 3, "siege": 0.8, "max_weight": 2, "weapons": ["gun", "polearm"],
@@ -163,7 +168,7 @@ UNITS = {
                  "effects": {"stealth": True, "army_scout": 1, "flank": 1.2},
                  "needs": ["tech:ninjutsu", "trait:shinobi", "doctrine:shadow"]},
     "engineer": {"name": "黑鍬眾", "kind": "support", "cost": 5, "melee": 6, "ranged": 8, "defense": 8, "morale": 55,
-                 "speed": 3, "siege": 4.0, "max_weight": 1, "weapons": ["polearm", "blade", "blunt", "thrown"], "effects": {}},
+                 "speed": 3, "siege": 4.0, "max_weight": 1, "weapons": ["polearm", "blade", "blunt", "thrown"], "effects": {"digger": 3}},
     "suigun":   {"name": "水軍眾", "kind": "light", "cost": 7, "melee": 11, "ranged": 12, "defense": 9, "morale": 70,
                  "speed": 3, "siege": 0.8, "max_weight": 1, "weapons": ["polearm", "blade", "bow", "gun", "thrown"],
                  "effects": {"sea": 1.35, "wet": 1.12}, "needs": ["port"]},
@@ -185,9 +190,9 @@ WEAPONS = {
     "nagae_yari":   {"name": "長柄槍", "class": "polearm", "cost": 4, "attack": 8, "pierce": 0.1, "weight": 1,
                      "rear_power": 0.8, "vs_rear": 0, "reload": 1, "siege": 0, "only": ["foot"],
                      "effects": {"vs_mounted": 1.9}, "needs": ["tech:spear_wall"]},
-    "jumonji":      {"name": "十文字槍", "class": "polearm", "cost": 7, "attack": 10, "pierce": 0.3, "weight": 0,
+    "jumonji":      {"name": "十文字槍", "class": "polearm", "cost": 7, "attack": 12, "pierce": 0.3, "weight": 0,
                      "rear_power": 0, "vs_rear": 0, "reload": 1, "siege": 0,
-                     "effects": {"vs_mounted": 1.55, "vs_heavy": 1.12}, "needs": ["tech:swordsmith"]},
+                     "effects": {"vs_mounted": 1.8, "vs_heavy": 1.12}, "needs": ["tech:swordsmith"]},
     "naginata":     {"name": "薙刀", "class": "polearm", "cost": 5, "attack": 10, "pierce": 0.1, "weight": 1,
                      "rear_power": 0, "vs_rear": 0, "reload": 1, "siege": 0, "only": ["foot"],
                      "effects": {"vs_mounted": 1.2, "vs_foot": 1.05}},
@@ -214,12 +219,12 @@ WEAPONS = {
                      "needs": ["tech:siegecraft"]},
     "hankyu":       {"name": "半弓", "class": "bow", "cost": 3, "attack": 5, "pierce": 0.0, "weight": 0,
                      "rear_power": 1.0, "vs_rear": 0.6, "reload": 1, "siege": 0, "effects": {}},
-    "yumi":         {"name": "和弓", "class": "bow", "cost": 5, "attack": 8, "pierce": 0.1, "weight": 0,
+    "yumi":         {"name": "和弓", "class": "bow", "cost": 5, "attack": 9, "pierce": 0.1, "weight": 0,
                      "rear_power": 1.0, "vs_rear": 0.55, "reload": 1, "siege": 0, "effects": {}},
-    "daikyu":       {"name": "大弓", "class": "bow", "cost": 7, "attack": 12, "pierce": 0.3, "weight": 1,
+    "daikyu":       {"name": "大弓", "class": "bow", "cost": 7, "attack": 15, "pierce": 0.4, "weight": 1,
                      "rear_power": 1.0, "vs_rear": 0.55, "reload": 1, "siege": 0, "only": ["foot"], "effects": {},
                      "needs": ["tech:heavy_bow"]},
-    "oyumi":        {"name": "弩", "class": "bow", "cost": 7, "attack": 38, "pierce": 0.5, "weight": 1,
+    "oyumi":        {"name": "弩", "class": "bow", "cost": 7, "attack": 42, "pierce": 0.5, "weight": 1,
                      "rear_power": 0.8, "vs_rear": 0, "reload": 2, "siege": 0.3, "only": ["foot"], "effects": {"shock": 2},
                      "needs": ["tech:heavy_bow"]},
     "dokuya":       {"name": "毒矢", "class": "bow", "cost": 6, "attack": 7, "pierce": 0.0, "weight": 0,
@@ -235,13 +240,13 @@ WEAPONS = {
                      "rear_power": 0, "vs_rear": 0, "reload": 2, "siege": 0, "only": ["mounted"],
                      "effects": {"shock": 4}, "needs": ["tech:hayago"]},
     "tsubute":      {"name": "印地礫", "class": "thrown", "cost": 1, "attack": 4, "pierce": 0.0, "weight": 0,
-                     "rear_power": 0.5, "vs_rear": 0.5, "reload": 1, "siege": 0, "only": ["foot"], "effects": {}},
+                     "rear_power": 0.5, "vs_rear": 0.5, "reload": 1, "siege": 0, "only": ["foot"], "effects": {"shock": 1.5}},
     "shuriken":     {"name": "手裏劍", "class": "thrown", "cost": 3, "attack": 7, "pierce": 0.0, "weight": 0,
                      "rear_power": 0, "vs_rear": 0.8, "reload": 1, "siege": 0, "effects": {"morale_damage": 1.2}},
     "horoku":       {"name": "焙烙玉", "class": "thrown", "cost": 6, "attack": 44, "pierce": 0.3, "weight": 1,
                      "rear_power": 0, "vs_rear": 0.5, "reload": 2, "siege": 2, "effects": {"shock": 6, "ignite": True, "sea": 1.2},
                      "needs": ["tech:gunpowder"]},
-    "bohiya":       {"name": "棒火矢", "class": "cannon", "cost": 10, "attack": 58, "pierce": 0.4, "weight": 1,
+    "bohiya":       {"name": "棒火矢", "class": "cannon", "cost": 9, "attack": 64, "pierce": 0.4, "weight": 1,
                      "rear_power": 1.0, "vs_rear": 0.7, "reload": 2, "siege": 3, "only": ["foot"],
                      "effects": {"shock": 5, "ignite": True, "sea": 1.2}, "needs": ["tech:ozutsu"]},
     "ozutsu":       {"name": "大筒", "class": "cannon", "cost": 14, "attack": 84, "pierce": 0.75, "weight": 2,
@@ -315,18 +320,18 @@ for _table in (WEAPONS, ARMORS, GEARS):
 FORMATIONS = {
     "gyorin":       {"name": "魚鱗", "effects": {"melee_dealt": 1.12}, "beats": ["kakuyoku", "koyaku"]},
     "kakuyoku":     {"name": "鶴翼", "effects": {"flank_dealt": 1.2, "ranged_dealt": 1.08, "melee_taken": 1.06},
-                     "beats": ["hoshi", "engetsu"]},
+                     "beats": ["hoshi", "engetsu", "haisui"]},
     "hoshi":        {"name": "鋒矢", "effects": {"charge_dealt": 1.25, "melee_taken": 1.08}, "beats": ["ganko", "choda"]},
     "ganko":        {"name": "雁行", "effects": {"ranged_dealt": 1.15, "melee_dealt": 0.92}, "beats": ["hoen", "gyorin"]},
     "hoen":         {"name": "方圓", "effects": {"taken": 0.88, "dealt": 0.92, "flank_taken": 0.7}, "beats": ["kurumagakari", "hoshi"]},
     "choda":        {"name": "長蛇", "effects": {"march": 1, "dealt": 0.88}, "beats": []},
     "engetsu":      {"name": "偃月", "effects": {"melee_dealt": 1.18, "flank_taken": 1.12}, "beats": ["gyorin", "hoen"],
                      "needs": ["tech:eight_formations"]},
-    "koyaku":       {"name": "衡軛", "effects": {"taken": 0.92, "charge_taken": 0.8}, "beats": ["engetsu", "hoshi"],
+    "koyaku":       {"name": "衡軛", "effects": {"taken": 0.92, "charge_taken": 0.8}, "beats": ["engetsu", "hoshi", "haisui"],
                      "needs": ["tech:eight_formations"]},
     "kurumagakari": {"name": "車懸", "effects": {"melee_dealt": 1.1, "tiring": 0.6, "ranged_dealt": 0.9},
                      "beats": ["kakuyoku", "ganko"], "needs": ["tech:eight_formations"]},
-    "haisui":       {"name": "背水", "effects": {"dealt": 1.2, "morale_taken": 0.7, "taken": 1.08, "no_retreat": 1},
+    "haisui":       {"name": "背水", "effects": {"desperate": 1.3, "morale_taken": 0.7, "taken": 1.05, "no_retreat": 1},
                      "beats": [], "needs": ["tech:retainers"]},
     "funazonae":    {"name": "船備", "effects": {"sea_dealt": 1.18, "sea_taken": 0.92, "land_dealt": 0.9}, "beats": [],
                      "needs": ["tech:navy", "doctrine:naval"]},
@@ -338,7 +343,7 @@ FORMATION_EFFECTS = {
     "flank_dealt": "迂迴傷害 ×{v}", "dealt": "所有傷害 ×{v}", "taken": "受到傷害 ×{v}",
     "melee_taken": "受近戰傷害 ×{v}", "charge_taken": "受突擊傷害 ×{v}", "flank_taken": "受迂迴傷害 ×{v}",
     "morale_taken": "士氣損失 ×{v}", "tiring": "體力消耗 ×{v}", "march": "行軍速度 {v:+d}",
-    "no_retreat": "不能撤退，敗北時追擊損失加倍", "sea_dealt": "海戰傷害 ×{v}", "sea_taken": "海戰受到傷害 ×{v}",
+    "desperate": "以寡擊眾時所有傷害 ×{v}", "no_retreat": "不能撤退，敗北時追擊損失加倍", "sea_dealt": "海戰傷害 ×{v}", "sea_taken": "海戰受到傷害 ×{v}",
     "land_dealt": "陸戰傷害 ×{v}",
 }
 
@@ -429,6 +434,8 @@ TACTICS = {
     "exposed_taken": 1.15,          # 換排或鼓舞時受到傷害
     "regroup_taken": 1.12,          # 變陣的回合受到傷害
     "envelop": 1.2,                 # 側翼包抄敵方後排的傷害
+    "cornered": 0.75,               # 開戰時戰力不到敵方的這個比例，就算以寡擊眾
+    "hollow_taken": 1.15,           # 中央空虛的一方受到傷害
     "formation_edge": 1.1,          # 陣形相剋的傷害
     "surprise_taken": 1.25,         # 被奇襲的一方第 1 回合受到傷害
     "surprise_morale": 10,          # 被奇襲的一方開戰時損失士氣

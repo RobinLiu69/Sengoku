@@ -1,4 +1,4 @@
-"""產生 bots/ 內的陪練程式：把共同核心（bot_core.py）與各家性格合併成獨立的單一檔案。
+"""產生 bots/（一般）與 bots/elite/（精銳）的陪練程式：把共同核心（bot_core.py）與各家性格合併成獨立的單一檔案。
 
 執行：python tools/make_bots.py      修改陪練時請改這裡或 bot_core.py，再重新產生。
 """
@@ -10,6 +10,8 @@ BOTS = os.path.join(os.path.dirname(HERE), "bots")
 # 沒有另外指定時採用的性格
 DEFAULT = {
     "PEACE": 0.4,           # 接受盟約的傾向 0~1
+    "TALKS": 7,             # 每隔幾天派使者提議盟約
+    "ENVOYS": 1,            # 每次向幾個鄰國提議（從最強的開始）
     "FLEET": 1,             # 想維持的船數
     "SAVE": 2200,           # 存到這麼多錢才組建新軍
     "BOLD": 0.8,            # 目標守軍戰力在我方的幾倍以內才進攻
@@ -23,12 +25,32 @@ DEFAULT = {
     "STAND": False,         # 敗退時是否留下死守的殿軍
     "BLUFF": False,         # 救援被攻打的城時是否虛張聲勢
     "SNEAK": False,         # 進攻他國時是否偃旗息鼓
+    "THRIFT": 1200,         # 手上至少要有這麼多錢才蓋建築
+    "GROW": 0.16,           # 有餘錢時，每次把部隊擴編幾成
+    "BIG": 1500,            # 一支部隊擴編到多大為止（城越多上限越高）
+    "SPEND": 0.5,           # 每次補員最多花掉幾成的錢
+    "MUSTER": 80,           # 至少湊得出這麼多人才組新軍
+    "LEVIES": 1,            # 一天最多組建幾支新軍
+    "CORPS": 0.5,           # 每座城可以多養幾支部隊
+    "REFIT": 0.4,           # 每支小隊換裝最多花掉幾成的錢
+    "FUSE": 200,            # 戰力低於多少的部隊併入同城較強的部隊
+    "RALLY": 0,             # 估算打不打得過時，把一樣近的友軍算進幾成
+    "SPREAD": 0.8,          # 避免多支部隊擠去同一座中立城的程度
+    "PREDATOR": 1.3,        # 搶別國的城比搶中立城優先多少
+    "WEARY": 0.6, "WORN": 0.55,     # 士氣、兵力剩幾成以下就回城休整
+    "QUIT": 0.4,            # 會戰中戰力剩敵方幾成以下就撤退
+    "TAX": 88,              # 民忠高於多少就加重稅
+    "TRUST": False,         # 會戰中的小隊動作是否全部交給預設戰術
     "LIKES": ["market", "mine", "capital"],
     "FORM": ["gyorin", "gyorin"], "FORMS": ["gyorin", "kakuyoku", "hoshi", "ganko", "hoen"], "MARCH_FORM": "gyorin",
     "HOME_BUILD": ["market", "paddy", "school", "barracks", "office"],
     "FRONT_BUILD": ["yagura", "barracks", "walls", "granary"],
     "ARMY_NAMES": ["一番隊", "二番隊", "三番隊", "四番隊", "五番隊"],
     "LEADERS": ["fierce", "steadfast", "beloved", "sapper", "schemer"],
+}
+# 精銳陪練：家風、裝備與戰法都和一般陪練相同，只是更會用錢。寫在這裡的會蓋過各家的性格
+ELITE = {
+    "SAVE": 800, "SPEND": 0.8, "LEVIES": 3,
 }
 SPEARS = [("ashigaru", "nagae_yari", "okegawa", "nobori"), ("ashigaru", "nagae_yari", "domaru", "nobori"), ("ashigaru", "yari", "domaru", "nobori")]
 BOWS = [("archer", "daikyu", "haraate", "none"), ("archer", "yumi", "none", "none")]
@@ -135,12 +157,13 @@ STYLES = {
 }
 
 
-def render(key):
+def render(key, elite=False):
     """某家陪練的完整程式碼。"""
-    style = dict(STYLES[key])
+    style = {**STYLES[key], **(ELITE if elite else {})}
+    kind = "精銳陪練" if elite else "陪練"
     title, text = style.pop("title"), style.pop("text")
-    lines = [f'"""陪練：{title}。{text}', "", "由 tools/make_bots.py 產生；可以當作範例閱讀，但要修改請改 tools/ 內的原始檔。", '"""', "",
-             f'NAME = "{title}"', 'AUTHOR = "陪練"', "", "# ------------------------------------------------------------------ 性格"]
+    lines = [f'"""{kind}：{title}。{text}', "", "由 tools/make_bots.py 產生；可以當作範例閱讀，但要修改請改 tools/ 內的原始檔。", '"""', "",
+             f'NAME = "{title}"', f'AUTHOR = "{kind}"', "", "# ------------------------------------------------------------------ 性格"]
     for name, value in {**DEFAULT, **style}.items():
         if name == "KITS":
             value = {**value, "scout": SCOUTS}
@@ -159,10 +182,12 @@ def render(key):
 
 
 def main():
-    for key in STYLES:
-        with open(os.path.join(BOTS, key + ".py"), "w", encoding="utf-8", newline="\n") as file:
-            file.write(render(key))
-    print(f"已產生 {len(STYLES)} 個陪練：{'、'.join(STYLES)}")
+    for elite, folder in ((False, BOTS), (True, os.path.join(BOTS, "elite"))):
+        os.makedirs(folder, exist_ok=True)
+        for key in STYLES:
+            with open(os.path.join(folder, key + ".py"), "w", encoding="utf-8", newline="\n") as file:
+                file.write(render(key, elite))
+    print(f"已產生一般與精銳陪練各 {len(STYLES)} 個：{'、'.join(STYLES)}")
 
 
 if __name__ == "__main__":

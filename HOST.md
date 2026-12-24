@@ -32,6 +32,7 @@
 |---|---|
 | `--rounds 5` | 打幾場。每場重新分配居城，單場運氣成分不小，正式排名建議 5 場以上 |
 | `--nations 40` | 總國數，不足由陪練補滿；`--nations 0` 表示不加陪練 |
+| `--bots elite` | 陪練強度：`normal` 一般（預設）、`elite` 精銳、`mixed` 各半。玩家覺得陪練太弱時用；`check` 也能加 |
 | `--map west` | 地圖：`japan` 日本全圖、`west` 西國、`east` 東國、`chubu` 中部。人少時用小地圖比較快接觸 |
 | `--seed 7` | 亂數種子，相同種子與名單可完全重現 |
 | `--days 500` | 縮短天數上限，未統一時依城數排名（一年 120 天） |
@@ -70,7 +71,7 @@
 | `sengoku_engine/replay.py`、`replay_template.html` | 回放與結果頁 |
 | `sengoku_engine/describe.py`、`docs.py` | 把數值寫成中文說明；產生 README 數值表與範例輸入 |
 | `README.md`、`examples/` | 給玩家的全部內容 |
-| `bots/` | 8 個陪練 AI（不發給玩家），由 `tools/make_bots.py` 產生 |
+| `bots/`、`bots/elite/` | 8 個一般陪練與 8 個精銳陪練（不發給玩家），由 `tools/make_bots.py` 產生 |
 | `tools/bot_core.py`、`make_bots.py` | 陪練的共同核心，以及各流派的性格與裝備 |
 | `tools/balance.py` | 各種編成的平衡測試 |
 | `tests/` | `test_rules.py` 檢查規則，`test_system.py` 檢查整場比賽、回放、沙箱與文件 |
@@ -115,7 +116,7 @@ python -m unittest discover tests
 
 ## 調整陪練
 
-不要直接改 `bots/`，請改 `tools/make_bots.py` 的 `STYLES`（性格、家風、研究順序、裝備）或 `tools/bot_core.py`（共同的判斷），再重新產生：
+不要直接改 `bots/`，請改 `tools/make_bots.py` 的 `STYLES`（性格、家風、研究順序、裝備）、`ELITE`（精銳陪練共同的改動）或 `tools/bot_core.py`（共同的判斷），再重新產生：
 
 ```bash
 python tools/make_bots.py

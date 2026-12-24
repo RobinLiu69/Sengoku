@@ -332,6 +332,11 @@ class Army:
         return sum([s.soldiers for s in self.squads])
 
     @property
+    def diggers(self):
+        """築陣、築堤時的人力：黑鍬眾與農兵一人抵數人。"""
+        return sum([s.soldiers * s.fx.get("digger", 1) for s in self.squads])
+
+    @property
     def at_sea(self):
         return bool(self.road) and self.road["kind"] == "sea"
 
@@ -683,6 +688,11 @@ def parse_army(data, faction, city):
     return data.get("name"), formation, specs, leader, warnings
 
 
+def levied(unit, soldiers):
+    """徵募這些人占用多少徵兵上限。"""
+    return math.ceil(soldiers * UNITS[unit]["effects"].get("levy", 1))
+
+
 def afford(faction, city, specs, room=None):
     """依序付款，資金或徵兵上限不夠時減員；減到不足最少人數的小隊剔除。回傳（買到的規格, 警告）。"""
     bought, notes = [], []
@@ -691,8 +701,8 @@ def afford(faction, city, specs, room=None):
         price = unit_price(spec["unit"], spec["weapon"], spec["armor"], spec["gear"], faction, city)
         soldiers = min(spec["soldiers"], int(faction.gold / price + 1e-9))
         why = "資金"
-        if room is not None and room < soldiers:
-            soldiers, why = room, "徵兵上限"
+        if room is not None and room < levied(spec["unit"], soldiers):
+            soldiers, why = int(room / UNITS[spec["unit"]]["effects"].get("levy", 1)), "徵兵上限"
         if soldiers < RULES["squad_min"]:
             notes.append(f"{why}不足，未徵得{name} {spec['soldiers']} 人")
             continue
@@ -703,7 +713,7 @@ def afford(faction, city, specs, room=None):
         faction.stats["spent"] += cost
         faction.stats["raised"] += soldiers
         if room is not None:
-            room -= soldiers
+            room -= levied(spec["unit"], soldiers)
         bought.append(dict(spec, soldiers=soldiers))
     return bought, notes
 

@@ -37,8 +37,9 @@ REALM = {
                  "capital": 0.5,                              # 領有京都，每天增加
                  "loyalty": 0.008, "morale": 0.1, "plot": 0.003, "persuade": 0.006},   # 與 50 每差 1 點：每日民忠、士氣上限、調略與勸降成功率
     "blockade": {"cut": 0.5, "toll": 0.3, "scale": 300},      # 海上封鎖：港口城減少的收入、封鎖方抽得的比例、達到全額所需人數
-    "flood": {"cost": 100, "scale": 4, "base": 400, "most": 0.34, "rain": 1.5, "stores": 3, "defense": 0.06, "morale": 12},   # 水攻：每日花費、堤防進度、淹水後的影響
-    "mine": {"power": 2.0, "collapse": 0.01},                 # 坑道：黑鍬眾的攻城力倍率、每日損失
+    "flood": {"cost": 100, "scale": 4, "base": 400, "most": 0.34, "rain": 1.5, "stores": 3, "defense": 0.06, "morale": 12,
+              "drown": 0.12, "spoil": 0.5},                   # 水攻：每日花費、堤防進度、淹水後每天的影響；潰堤灌城那天淹死的守軍、泡爛的存糧
+    "mine": {"power": 2.0, "collapse": 0.01, "most": 0.4},    # 坑道：黑鍬眾的攻城力倍率、每日損失、每天最多挖垮城防上限的比例
     "intel": {
         "courier": 25,                                        # 使番一天跑的路程：每滿一天的路程，報告與軍令就晚一天
         "max_delay": 6, "siege": 2,                           # 最多晚幾天（被包圍的城也是）；居城被包圍時全部再晚幾天
@@ -222,7 +223,7 @@ TECHS = {
 # ---------------------------------------------------------------- 家風（build() 時選一種，整場不變）
 DOCTRINES = {
     "martial":  {"name": "武勇", "desc": "精兵主義", "effects": {"training": 25, "blade": 0.07, "polearm": 0.07}},
-    "horse":    {"name": "騎馬", "desc": "騎馬兵種便宜而強", "effects": {"horse_cost": -0.2, "horse": 0.08}, "techs": ["horsemanship"]},
+    "horse":    {"name": "騎馬", "desc": "騎馬兵種便宜而強，行軍與傳令迅速", "effects": {"horse_cost": -0.2, "horse": 0.08, "highway": 0.3, "courier": 0.3}, "techs": ["horsemanship"]},
     "firearms": {"name": "鐵砲", "desc": "開局就會鍛造與鐵砲", "effects": {"gun_cost": -0.1}, "techs": ["smithing", "tanegashima"]},
     "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.25, "port_income": 0.2}},
     "agrarian": {"name": "農政", "desc": "糧多兵多", "effects": {"farm": 0.25, "recruit": 0.25, "loyalty": 0.3}},
@@ -286,9 +287,9 @@ SIEGES = {
     "storm":    {"name": "強攻", "desc": "攻城力 ×1.8，但攻城方依城格每日損失兵力", "power": 1.8},
     "encircle": {"name": "包圍", "desc": "攻城力 ×0.3；戰力勝過守軍時斷其補給，城內存糧耗盡後城防每日 -25%、守軍斷糧", "power": 0.3},
     "raid":     {"name": "掠奪", "desc": "不攻城，改為奪取金錢與米、補充 2 天兵糧，並降低民忠", "power": 0.0},
-    "mine":     {"name": "坑道", "desc": "只有黑鍬眾出力，但攻城力加倍、守軍只能擋下一半，不受城格影響；每天坍方損失 1%。水城與濕地不能挖", "power": 0.0,
+    "mine":     {"name": "坑道", "desc": "守軍死守、圍攻毫無進展時的奇招：只有黑鍬眾出力，攻城力加倍，再強的守軍也只能擋下一半，每天最多挖垮城防上限的 40%；每天坍方損失 1%。守方的黑鍬眾會對挖，一人抵銷一人。水城與濕地不能挖", "power": 0.0,
                  "needs": ["siegecraft"]},
-    "flood":    {"name": "水攻", "desc": "築堤引水：進度依人數與城防，雨天加快，每天花 100 金。淹水後城內存糧每天多減 3 天、城防 -6%、守軍士氣 -12，守軍擋不住。限河川、濕地與水城，結冰時停工",
+    "flood":    {"name": "水攻", "desc": "把大軍困死在低地城裡的奇招：花幾天築堤（依人數與城防，雨天加快，每天 100 金），灌城時淹死一成多的守軍、存糧泡爛一半，之後城內的部隊出不了城也打不出來。限河川、濕地與水城，結冰時停工",
                  "power": 0.0, "needs": ["civil"]},
 }
 ENCIRCLE_DECAY = 0.25

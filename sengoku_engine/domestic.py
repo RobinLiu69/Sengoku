@@ -259,7 +259,7 @@ class Domestic:
         if army.moved:
             army.works = 0.0
         elif army.pace == "fortify" and not army.at_sea:
-            diggers = sum(s.soldiers for s in army.squads if s.unit == "engineer") / max(1, army.soldiers)
+            diggers = (army.diggers / max(1, army.soldiers) - 1) / 2
             army.works = min(1.0, army.works + RULES["works"]["daily"] * (1 + faction.bonus.get("works", 0) + diggers))
         home, hungry = self.shelter(army) and army.city not in self.encircled, False
         ration = army.soldiers * RULES["ration"]

@@ -25,6 +25,8 @@ from sengoku_engine.worldmap import MAPS, load_map  # noqa: E402
 
 OUTPUT = os.path.join(ROOT, "output")
 BOTS = os.path.join(ROOT, "bots")
+ELITE = os.path.join(BOTS, "elite")
+LEVELS = {"normal": "一般陪練", "elite": "精銳陪練", "mixed": "一般與精銳各半的陪練"}
 CHECK_MAP, CHECK_ROUNDS = "chubu", 4
 
 
@@ -33,6 +35,15 @@ def pad(text, width, right=False):
     text = str(text)
     space = " " * max(0, width - sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text))
     return space + text if right else text + space
+
+
+def sparring(level):
+    """陪練名單：normal 一般、elite 精銳、mixed 各半（輪流出場）。"""
+    normal, elite = find_players([BOTS]), find_players([ELITE])
+    if level == "mixed":
+        half = len(normal) // 2         # 錯開流派，國數少時也看得到不同的家風
+        return [bot for pair in zip(normal, elite[half:] + elite[:half]) for bot in pair]
+    return elite if level == "elite" else normal
 
 
 def clean(folder):
@@ -93,9 +104,9 @@ def cmd_check(args):
         return 1
     folder = os.path.join(OUTPUT, "check")
     clean(folder)
-    bots = find_players([BOTS])
+    bots = sparring(args.bots)
     entries, _ = enlist([args.player], bots, min(len(bots) + 1, capacity(CHECK_MAP)), args.seed)
-    print(f"\n在{MAPS[CHECK_MAP]['name']}與陪練試打：", end="")
+    print(f"\n在{MAPS[CHECK_MAP]['name']}與{LEVELS[args.bots]}試打：", end="")
     standings, _ = run_wars(entries, folder, CHECK_ROUNDS, args.seed, CHECK_MAP)
     show_standings(standings)
     row = next(r for r in standings if not r["bot"])
@@ -116,7 +127,7 @@ def cmd_war(args):
     if total > limit:
         print(f"{MAPS[args.map]['name']}最多 {limit} 國")
         return 1
-    entries, failed = enlist(paths, find_players([BOTS]), total, args.seed)
+    entries, failed = enlist(paths, sparring(args.bots), total, args.seed)
     clean(folder)
     standings, _ = run_wars(entries, folder, args.rounds, args.seed, args.map, args.days, failed)
     show_standings(standings)
@@ -152,6 +163,7 @@ def main():
     sub = commands.add_parser("check", help="檢查玩家檔案")
     sub.add_argument("player")
     sub.add_argument("--seed", type=int, default=1)
+    sub.add_argument("--bots", choices=LEVELS, default="normal", help="、".join(f"{k}={v}" for k, v in LEVELS.items()))
     sub.set_defaults(run=cmd_check)
     sub = commands.add_parser("war", help="所有玩家同場爭天下")
     sub.add_argument("players", nargs="*")
@@ -160,6 +172,7 @@ def main():
     sub.add_argument("--map", choices=MAPS, default="japan",
                      help="、".join(f"{k}={m['name']}（最多 {capacity(k)} 國）" for k, m in MAPS.items()))
     sub.add_argument("--seed", type=int, default=1, help="亂數種子；相同種子可重現同一場")
+    sub.add_argument("--bots", choices=LEVELS, default="normal", help="、".join(f"{k}={v}" for k, v in LEVELS.items()))
     sub.add_argument("--days", type=positive, help=f"天數上限（預設 {RULES['max_days']}）")
     sub.set_defaults(run=cmd_war)
     commands.add_parser("kit", help="產生玩家包").set_defaults(run=cmd_kit)

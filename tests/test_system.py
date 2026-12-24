@@ -12,6 +12,7 @@ import zlib
 
 from helpers import BOTS, BOW, EXAMPLE, ROOT, SPEAR, give, place, ready
 
+from sengoku import sparring
 from sengoku_engine import catalog, docs, realm, sandbox
 from sengoku_engine.catalog import RULES
 from sengoku_engine.match import Match
@@ -238,7 +239,17 @@ def engage(state): return "attack"
 
     def test_example_and_bots_run_without_program_errors(self):
         _, notes = play_war(self.entries, 3, "chubu")
-        for entry, note in zip(self.entries, notes):
+        self.no_program_errors(self.entries, notes)
+
+    def test_elite_bots_join_the_war(self):
+        self.assertEqual(len(sparring("mixed")), len(sparring("normal")) + len(sparring("elite")))
+        entries, _ = enlist([], sparring("mixed"), 8, 1, progress=lambda *_: None)
+        self.assertEqual({e["author"].partition("・")[0] for e in entries}, {"陪練", "精銳陪練"})
+        _, notes = play_war(entries, 4, "chubu", max_days=90)
+        self.no_program_errors(entries, notes)
+
+    def no_program_errors(self, entries, notes):
+        for entry, note in zip(entries, notes):
             self.assertFalse([n for n in note["issues"] if "執行失敗" in n or "編成" in n or "必須" in n or "不存在" in n], entry["tag"])
 
 

@@ -1,8 +1,8 @@
 """玩家指令：command() 回傳的每一種指令的檢查與執行。"""
 from __future__ import annotations
 
-from .catalog import ARMORS, FORMATIONS, GEARS, ROWS, RULES, WEAPONS
-from .model import (SLOTS, Leader, RuleError, Squad, afford, as_int, as_text, check_loadout, check_unlocked, form_army, lookup,
+from .catalog import ARMORS, FORMATIONS, GEARS, ROWS, RULES, UNITS, WEAPONS
+from .model import (SLOTS, Leader, RuleError, Squad, afford, as_int, as_text, check_loadout, check_unlocked, form_army, levied, lookup,
                     parse_army, parse_queue, parse_squad, short, total_price, unit_price)
 from .intel import DISPATCHED
 from .realm import (BUILDINGS, GIVENS, LEADERS, PACES, PACTS, PLOTS, REALM, SHIPS, SIEGES, SURNAMES, TECHS, TRAITS)
@@ -114,7 +114,7 @@ class Orders:
         bought, notes = afford(faction, city, specs, city.recruit_left)
         if not bought:
             raise RuleError("；".join(notes) or "沒有可徵募的小隊")
-        city.recruit_left -= sum(s["soldiers"] for s in bought)
+        city.recruit_left -= sum(levied(s["unit"], s["soldiers"]) for s in bought)
         return bought
 
     def order_recruit(self, faction, order):
@@ -134,7 +134,7 @@ class Orders:
         amount = as_int(order.get("soldiers"), "人數 soldiers")
         if amount < 1:
             raise RuleError("補員人數必須大於 0")
-        amount = min(amount, city.recruit_left)
+        amount = min(amount, int(city.recruit_left / UNITS[squad.unit]["effects"].get("levy", 1)))
         if amount < 1:
             raise RuleError("該城今日徵兵上限已用完")
         # 小額補員不受最少人數限制
@@ -144,7 +144,7 @@ class Orders:
             raise RuleError("資金不足")
         self.pay(faction, total_price(price, amount))
         faction.stats["raised"] += amount
-        city.recruit_left -= amount
+        city.recruit_left -= levied(squad.unit, amount)
         squad.absorb(amount, squad.max_morale, faction.training(city))
 
     def order_raise(self, faction, order):

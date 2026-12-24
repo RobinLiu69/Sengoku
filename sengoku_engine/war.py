@@ -75,7 +75,8 @@ def enlist(paths, bots=(), total=0, seed=0, progress=print):
     random.Random(seed).shuffle(names)
     for index in range(max(0, total - len(entries)) if bots else 0):
         path = bots[index % len(bots)]
-        add(path, names[index % len(names)], f"陪練・{os.path.splitext(os.path.basename(path))[0]}")
+        rank = "精銳陪練" if os.path.basename(os.path.dirname(path)) == "elite" else "陪練"
+        add(path, names[index % len(names)], f"{rank}・{os.path.splitext(os.path.basename(path))[0]}")
     return entries, failed
 
 

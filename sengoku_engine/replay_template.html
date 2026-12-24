@@ -961,7 +961,7 @@ function drawRanking() {
 /* ---------- 軍記 ---------- */
 const TOPICS = {
   all: ['全部', null], big: ['大事', ['eliminated', 'end', 'harvest', 'leader', 'destroyed']], war: ['會戰', ['battle', 'night', 'duel', 'evaded', 'standoff', 'destroyed', 'leader', 'blockade']],
-  city: ['攻城', ['captured', 'siege', 'breakout', 'raid', 'revolt']], home: ['內政', ['built', 'tech', 'harvest', 'revolt']], talk: ['外交調略', ['pact', 'envoy', 'plot']], intel: ['情報', ['spy', 'intercept', 'exposed', 'home']], sky: ['天災', ['harvest', 'shipwreck']],
+  city: ['攻城', ['captured', 'siege', 'deluge', 'marooned', 'breakout', 'raid', 'revolt']], home: ['內政', ['built', 'tech', 'harvest', 'revolt']], talk: ['外交調略', ['pact', 'envoy', 'plot']], intel: ['情報', ['spy', 'intercept', 'exposed', 'home']], sky: ['天災', ['harvest', 'shipwreck']],
 };
 let topic = 'all';
 $('filters').append(...Object.entries(TOPICS).map(([k, [n]]) => el('button', { type: 'button', 'aria-pressed': k === topic, 'data-k': k, onclick: () => { topic = k; for (const b of $('filters').children) b.setAttribute('aria-pressed', b.dataset.k === k); drawLog(); } }, n)));

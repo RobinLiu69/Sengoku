@@ -44,6 +44,9 @@ class Campaign:
             if army.city:
                 if not army.destination or army.destination == army.city or army.pace in ("ambush", "fortify"):
                     return
+                if self.marooned(army):
+                    self.event("marooned", f"{self.cities[army.city].name}四面是水，「{army.name}」出不了城", [army.side], army=army.id, city=army.city)
+                    return
                 here, nxt = self.cities[army.city], self.paths[army.route][1][army.city][army.destination]
                 road = {"from": here.id, "to": nxt, "done": 0.0, "length": here.neighbors[nxt], "kind": here.roads[nxt]}
                 if road["kind"] == "sea" and not self.embark(army):
@@ -268,6 +271,13 @@ class Campaign:
         stance = {fid: self.stances(fid, answers.get(fid), power, known[fid], bool(city) and city.owner == fid) if fid in asked else {} for fid in sides}
         nightly = {fid: {o for o, s in row.items() if s == "night"} for fid, row in stance.items()}
         stance = {fid: {o: "attack" if s == "night" else s for o, s in row.items()} for fid, row in stance.items()}
+        for fid in sides if city and city.dam >= 1 else ():         # 被水圍住的部隊只能守：出不了城，也避不了戰
+            free = [a for a in present[fid] if not self.marooned(a)]
+            if len(free) < len(present[fid]):
+                if free and "attack" in stance[fid].values() and not any(row.get(fid) == "attack" for row in stance.values()):
+                    present = {**present, fid: free}                # 剛趕到的援軍自己打
+                else:
+                    stance[fid] = dict.fromkeys(stance[fid], "hold")
         where = {"city": city.id} if city else {"road": site.road["ends"]}
         if all(s != "attack" for row in stance.values() for s in row.values()):
             if city and any(rivals.values()):
@@ -602,12 +612,14 @@ class Campaign:
                     effort[fid] = effort.get(fid, 0) + city.max_defense * REALM["flood"]["defense"] / len(armies)
                     continue
                 if mode == "mine":
-                    effort[fid] = effort.get(fid, 0) + self.undermine(army, city, guide, held, time[army.id])
                     continue
                 power = army.siege(city.kind["cannon"]) * guide * SIEGES[mode]["power"] * share
                 if power > 0:
                     effort[fid] = effort.get(fid, 0) + power * (1 - city.fx.get("resist", 0))
                 self.under_fire(army, city, bonus, held, time[army.id])
+            dug = self.undermine([a for a in armies if a.siege_mode == "mine"], city, guide, time)
+            if dug:
+                effort[fid] = effort.get(fid, 0) + dug * (1 - held / 2)
         if cut_off and city.stores <= 0:
             city.defense -= city.max_defense * ENCIRCLE_DECAY * (1 - held)
         for fid in present:
@@ -630,6 +642,12 @@ class Campaign:
         best = max(effort.values())
         self.capture(city, self.rng.choice([f for f, power in effort.items() if power == best]), involved)
 
+    def marooned(self, army):
+        """被水圍在城裡：水攻的堤防完成後，昨天就在城內的守軍與盟軍困在城中，只有水軍眾組成的部隊能乘船進出。"""
+        city = self.cities.get(army.city)
+        return (city is not None and city.dam >= 1 and city.owner is not None and not army.moved
+                and (army.side == city.owner or self.allied(army.side, city.owner)) and any(s.unit != "suigun" for s in army.squads))
+
     @staticmethod
     def floodable(city):
         return city.castle == "water" or city.terrain in ("river", "marsh")
@@ -643,30 +661,39 @@ class Campaign:
             if not crew or not self.floodable(city) or self.climate.temperature[city.region] <= 0 or faction.gold < rule["cost"]:
                 continue
             self.pay(faction, rule["cost"])
-            men = sum(s.soldiers * (3 if s.unit == "engineer" else 1) * time[a.id] for a in crew for s in a.squads)
+            men = sum(a.diggers * time[a.id] for a in crew)
             work += men / (rule["scale"] * (city.max_defense + rule["base"])) * (1 + faction.bonus.get("works", 0))
         if not work:
             city.dam = max(0.0, city.dam - 0.25)
             return False
         wet = self.climate.weather[city.region] in ("rain", "storm")
-        city.dam = min(1.0, city.dam + min(rule["most"], work * (rule["rain"] if wet else 1)))
+        before, city.dam = city.dam, min(1.0, city.dam + min(rule["most"], work * (rule["rain"] if wet else 1)))
         if city.dam < 1:
             return False
+        if before < 1:
+            city.stores *= 1 - rule["spoil"]
+            drowned = 0
+            for army in self.guards(city):
+                lost = sum(s.lose(rule["drown"]) for s in army.squads)
+                self.factions[army.side].stats["lost"] += lost
+                drowned += lost
+            self.event("deluge", f"堤防完成，洪水灌進{city.name}：守軍淹死 {drowned} 人，存糧泡爛一半，城內的部隊動彈不得",
+                       [*present, *([city.owner] if city.owner else [])], city=city.id, lost=drowned)
         city.stores = max(0.0, city.stores - rule["stores"])
         return True
 
-    def undermine(self, army, city, guide, held, time):
-        """坑道：只有黑鍬眾出力，守軍只能擋下一半；每天有人被坍方掩埋。"""
-        if city.castle == "water" or city.terrain == "marsh":
+    def undermine(self, armies, city, guide, time):
+        """坑道：只有黑鍬眾出力，守方的黑鍬眾一人抵銷一人；每天有人被坍方掩埋。回傳守軍不干擾時挖垮的城防。"""
+        crew = [(a, s) for a in armies for s in a.squads if s.unit == "engineer"]
+        if not crew or city.castle == "water" or city.terrain == "marsh":
             return 0.0
-        power, lost, rule = 0.0, 0, REALM["mine"]
-        for squad in army.squads:
-            if squad.unit == "engineer":
-                power += squad.soldiers * squad.kit.siege * rule["power"]
-                lost += squad.lose(rule["collapse"] * time)
-        self.factions[army.side].stats["stormed"] += lost
-        leader = 1 + (army.leader.trait("siege") if army.leader else 0)
-        return power * leader * guide * time * (1 - held / 2)
+        rule, power, men = REALM["mine"], 0.0, 0
+        foes = sum(s.soldiers for a in self.guards(city) for s in a.squads if s.unit == "engineer")
+        for army, squad in crew:
+            men += squad.soldiers
+            power += squad.soldiers * squad.kit.siege * (1 + (army.leader.trait("siege") if army.leader else 0)) * time[army.id]
+            self.factions[army.side].stats["stormed"] += squad.lose(rule["collapse"] * time[army.id])
+        return min(power * rule["power"] * guide * max(0.0, 1 - foes / men), city.max_defense * rule["most"])
 
     def break_out(self, army, city):
         """落城：守軍損失一部分後突圍，往鄰城敗走。"""

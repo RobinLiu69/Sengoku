@@ -1317,6 +1317,72 @@ class CampaignTest(unittest.TestCase):
         match.besiege(match.cities["gujo"])
         self.assertEqual((match.cities["gujo"].dam, hill.dam), (0, 0))
 
+    def flooded(self, unit="ashigaru"):
+        """F2 的部隊在諏訪（水城）被 F1 用水攻圍住，堤防還差一點。"""
+        match = ready({"build": one_army(dict(SIEGE, soldiers=600)), **HOLD}, {"build": one_army(dict(SPEAR, unit=unit, soldiers=300)), **HOLD})
+        faction, city = match.factions["F1"], match.cities["suwa"]
+        give(match, "F2", "suwa")
+        faction.techs += ["masonry", "civil"]
+        faction.recount()
+        faction.gold, city.dam, city.stores = 9999, 0.9, 20
+        faction.armies[0].siege_mode = "flood"
+        for fid in ("F1", "F2"):
+            place(match, match.factions[fid].armies[0], "suwa")
+            match.factions[fid].armies[0].moved = False
+        return match, city, match.factions["F2"].armies[0]
+
+    def test_a_flood_traps_the_garrison(self):
+        match, city, army = self.flooded()
+        self.assertFalse(match.marooned(army))
+        match.besiege(city)
+        self.assertEqual(city.dam, 1)
+        self.assertLess(army.soldiers, 300)                      # 灌城那天淹死一部分
+        self.assertLessEqual(city.stores, 7)                     # 存糧泡爛一半，再加上斷糧
+        self.assertEqual(len(events(match, "deluge")), 1)
+        men = army.soldiers
+        match.besiege(city)
+        self.assertEqual((army.soldiers, len(events(match, "deluge"))), (men, 1))
+        army.destination = "kofu"
+        match.march(army)
+        self.assertEqual(army.city, "suwa")
+        self.assertEqual(len(events(match, "marooned")), 1)
+        fights = []
+        match.fight = lambda *args, **kwargs: fights.append(args)
+        match.ask = lambda name, states: {"F2": "attack", "F1": "hold"}
+        match.encounter(match.city_site(city), match.garrison["suwa"])
+        self.assertEqual(fights, [])                              # 出不了城，也就打不出來
+        army.moved = True                                         # 當天才趕到的援軍可以進攻
+        match.encounter(match.city_site(city), match.garrison["suwa"])
+        self.assertEqual(len(fights), 1)
+
+    def test_boats_leave_a_flooded_castle(self):
+        match, city, army = self.flooded()
+        for squad in army.squads:
+            squad.unit = "suigun"
+        match.besiege(city)
+        self.assertFalse(match.marooned(army))
+
+    def test_countermines_cancel_sappers(self):
+        def dug(foes):
+            match = ready({"build": one_army(dict(SIEGE, soldiers=100, gear="none")), **HOLD},
+                          {"build": one_army(dict(SIEGE, soldiers=max(10, foes), gear="none")), **HOLD}, homes=("gifu", "takato"))
+            city, army = match.cities["takato"], match.factions["F1"].armies[0]
+            if not foes:
+                match.factions["F2"].armies = []
+            place(match, army, "takato")
+            army.siege_mode = "mine"
+            return match.undermine([army], city, 1.0, {army.id: 1.0}) / city.max_defense
+        self.assertLessEqual(dug(0), REALM["mine"]["most"])       # 再多人也不能一天挖垮一座城
+        self.assertGreater(dug(0), dug(80))
+        self.assertEqual(dug(120), 0)
+
+    def test_drifters_fill_only_half_the_levy(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=10)), **HOLD}, {})
+        faction, city = match.factions["F1"], match.cities["gifu"]
+        faction.gold, city.recruit_left = 99999, 100
+        match.apply_orders(faction, [{"type": "raise", "city": "gifu", "squads": [dict(SPEAR, unit="ronin", soldiers=500)]}])
+        self.assertEqual((faction.armies[-1].soldiers, city.recruit_left), (200, 0))
+
     def test_tunnels_ignore_the_walls_but_need_sappers(self):
         def progress(unit, mode, men=0):
             match = ready({"build": one_army(dict(SIEGE, unit=unit, soldiers=300, gear="none")), **HOLD},
@@ -1467,6 +1533,37 @@ class BattleTest(unittest.TestCase):
                        lambda s: {"all": "guard"})
             reached[guard] = seen[0][0], "F2-1-2" in seen[0][1]
         self.assertEqual(reached, {False: (True, True), True: (False, False)})
+
+    def test_piling_everyone_on_the_wings_leaves_the_centre_hollow(self):
+        wing, seen = dict(SPEAR, row="wing"), []
+        hollow = self.losses("F1", [dict(SPEAR, soldiers=30), dict(wing, soldiers=170)], [dict(SPEAR, soldiers=200)],
+                             lambda s: seen.append(s["hollow"]), lambda s: {"all": "attack"})
+        even = self.losses("F1", [SPEAR, wing], [dict(SPEAR, soldiers=200)], lambda s: None, lambda s: {"all": "attack"})
+        self.assertGreater(hollow, even)
+        self.assertTrue(seen[0])
+
+    def test_flankers_do_not_return_behind_the_line(self):
+        rows = []
+        self.fight([dict(SPEAR, soldiers=300), dict(RIDER, row="rear")], [dict(SPEAR, soldiers=300)],
+                   lambda s: rows.append(s["my_squads"][1]["row"]) or {"F1-1-2": "flank"})
+        self.assertEqual(rows[:2], ["rear", "wing"])
+
+    def test_the_desperate_fight_harder_only_when_outnumbered(self):
+        def gain(foes):
+            """背水之陣第一次接戰的殺傷是方圓的幾倍。"""
+            foe, killed = [dict(SPEAR, soldiers=foes)], {}
+            for form in ("hoen", "haisui"):
+                rows = [self.fight([SPEAR], foe, *[lambda s: {"all": "attack"}] * 2, seed=i, forms=(form, "gyorin"))[0]["series"]["F2"] for i in range(20)]
+                killed[form] = sum(row[0] - row[2] for row in rows)
+            return killed["haisui"] / killed["hoen"]
+        self.assertGreater(gain(200), gain(100) * 1.15)
+
+    def test_archers_drop_arrows_on_the_enemy_rear(self):
+        def aim(unit):
+            seen = []
+            self.fight([SPEAR, dict(BOW, unit=unit)], [SPEAR, BOW], lambda s: seen.extend(x["targets"] for x in s["my_squads"][1:] if s["round"] == 1))
+            return seen[0]["F2-1-2"] / seen[0]["F2-1-1"]
+        self.assertAlmostEqual(aim("archer") / aim("ashigaru"), 1.6, delta=0.1)
 
     def test_reserves_rest_until_called(self):
         guard, seen = dict(SPEAR, unit="samurai", row="reserve"), []
