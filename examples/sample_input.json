@@ -14,6 +14,7 @@
    "ration": 0,
    "doctrine": null,
    "tax": "normal",
+   "prestige": 50.0,
    "techs": [],
    "research": [],
    "knowledge": 0.0,
@@ -25,9 +26,9 @@
    "offers": {}
   },
   "factions": {
-   "F2": {"name": "織田流", "alive": true, "cities": 1, "doctrine": null, "techs": []},
-   "F3": {"name": "武田流", "alive": true, "cities": 1, "doctrine": null, "techs": []},
-   "F4": {"name": "北條流", "alive": true, "cities": 1, "doctrine": null, "techs": []}
+   "F2": {"name": "織田流", "alive": true, "cities": 1, "doctrine": null, "techs": [], "prestige": 50},
+   "F3": {"name": "武田流", "alive": true, "cities": 1, "doctrine": null, "techs": [], "prestige": 50},
+   "F4": {"name": "北條流", "alive": true, "cities": 1, "doctrine": null, "techs": [], "prestige": 50}
   },
   "rules": {
    "max_days": 1800,
@@ -56,6 +57,11 @@
    "garrison": {"ratio": 0.45, "shoot": 0.015, "fallen": 0.35},
    "breach": 1.1,
    "trapped": 1.6,
+   "works": {"daily": 0.34, "shield": 0.2, "gap": 0.3},
+   "night": {"base": 0.45, "stealth": 0.2, "fog": 0.1, "cunning": 0.25, "watch": 0.2, "works": 0.15, "min": 0.1, "max": 0.9, "wall": 0.6, "pursuit": 0.5},
+   "duel": {"accept": 0.25, "luck": 6, "death": 0.4, "refuse": 4, "lose": 14, "win": 8, "exp": 10},
+   "snow": {"fall": {"snow": 1.5, "blizzard": 3.0}, "max": 10, "slow": 0.08},
+   "swell": {"rise": {"rain": 1.5, "storm": 4.0}, "max": 6, "fall": 1.0, "slow": 0.12},
    "dug_in": 0.9,
    "equip_refund": 0.5,
    "evade": {"base": 0.5, "speed": 0.15, "stealth": 0.15, "fog": 0.15, "min": 0.1, "max": 0.85, "loss": 0.04, "morale": 10},
@@ -87,7 +93,27 @@
    "break_notice": 5,
    "break_loyalty": 8,
    "max_pacts": {"truce": 3, "alliance": 1},
-   "hegemon": 0.4
+   "hegemon": 0.4,
+   "prestige": {
+    "start": 50,
+    "drift": 0.3,
+    "win": 3,
+    "lose": -4,
+    "evade": -1,
+    "take": 1,
+    "fallen": -2,
+    "home": -10,
+    "break": -15,
+    "turned": -3,
+    "capital": 0.5,
+    "loyalty": 0.008,
+    "morale": 0.1,
+    "plot": 0.003,
+    "persuade": 0.006
+   },
+   "blockade": {"cut": 0.5, "toll": 0.3, "scale": 300},
+   "flood": {"cost": 100, "scale": 4, "base": 400, "most": 0.34, "rain": 1.5, "stores": 3, "defense": 0.06, "morale": 12},
+   "mine": {"power": 2.0, "collapse": 0.01}
   },
   "catalog": {
    "units": {
@@ -250,6 +276,22 @@
      "effects": {"army_morale": 0.85},
      "needs": ["tech:retainers"],
      "tags": ["foot"]
+    },
+    "nobushi": {
+     "name": "野伏",
+     "kind": "light",
+     "cost": 4,
+     "melee": 10,
+     "ranged": 9,
+     "defense": 7,
+     "morale": 50,
+     "speed": 4,
+     "siege": 0.6,
+     "max_weight": 1,
+     "weapons": ["polearm", "blade", "bow", "thrown"],
+     "effects": {"hunter": 2.0, "rough": 1.15, "pursuit_taken": 0.7},
+     "tags": ["foot"],
+     "needs": []
     },
     "archer": {
      "name": "弓兵",
@@ -988,6 +1030,7 @@
      "pursuit": 0.8
     }
    },
+   "night": {"bow": 0.65, "gun": 0.6, "thrown": 0.85, "cannon": 0.5, "horse": 0.85, "charge": 0.9, "flank": 1.2},
    "tactics": {
     "kill_rate": 0.07,
     "morale_rate": 130,
@@ -1036,6 +1079,11 @@
     "pursuit_cap": 0.8,
     "pursuit_head": 0.4,
     "rearguard": 0.2,
+    "stand": 1.1,
+    "stand_taken": 0.85,
+    "stand_share": 0.35,
+    "stand_cover": 2,
+    "stand_doom": 0.9,
     "rout_morale": 0.15,
     "victory_morale": 10
    },
@@ -1059,6 +1107,7 @@
     "fire": 5,
     "rally": 0,
     "shift": 4,
+    "stand": 5,
     "retreat": 4,
     "wait": 0,
     "reload": 1
@@ -1127,6 +1176,7 @@
     "shrine": {"name": "寺社", "cost": 450, "days": 8, "effects": {"loyalty": 1.0, "rest": 25}},
     "office": {"name": "奉行所", "cost": 500, "days": 10, "effects": {"loyalty": 0.5, "guard": 0.35}},
     "beacon": {"name": "烽火台", "cost": 200, "days": 5, "effects": {"vision": 1}},
+    "shijo": {"name": "支城", "cost": 700, "days": 12, "effects": {"militia": 150}, "needs": ["masonry"]},
     "yagura": {"name": "櫓", "cost": 500, "days": 10, "effects": {"wall": 0.06, "shoot": 0.012}},
     "moat": {"name": "水堀", "cost": 600, "days": 12, "effects": {"resist": 0.2, "storm": 0.5}},
     "walls": {"name": "石垣", "cost": 900, "days": 14, "effects": {"defense": 0.5, "wall": 0.04}, "needs": ["masonry"]},
@@ -1158,11 +1208,14 @@
     "drill": {"name": "調練", "branch": "tactics", "cost": 100, "needs": [], "effects": {"training": 12}},
     "retainers": {"name": "旗本", "branch": "tactics", "cost": 220, "needs": ["drill"], "effects": {"morale": 5}},
     "eight_formations": {"name": "八陣圖", "branch": "tactics", "cost": 260, "needs": ["drill"], "effects": {}},
-    "ninjutsu": {"name": "忍術", "branch": "tactics", "cost": 180, "needs": [], "effects": {"plot": 0.1}},
+    "kuribiki": {"name": "繰引", "branch": "tactics", "cost": 240, "needs": ["drill"], "effects": {"retreat": -0.25}},
+    "ninjutsu": {"name": "忍術", "branch": "tactics", "cost": 180, "needs": [], "effects": {"plot": 0.1, "night": 0.05}},
+    "envoys": {"name": "取次", "branch": "tactics", "cost": 260, "needs": ["ninjutsu"], "effects": {"persuade": 0.1, "truces": 1}},
     "intrigue": {"name": "調略", "branch": "tactics", "cost": 340, "needs": ["ninjutsu"], "effects": {"plot": 0.2, "loyalty": 0.3}},
     "council": {"name": "軍評定", "branch": "tactics", "cost": 420, "needs": ["retainers", "eight_formations"], "effects": {"leaders": 3, "taken": -0.03}},
     "masonry": {"name": "穴太眾", "branch": "fort", "cost": 120, "needs": [], "effects": {"defense": 0.1}},
     "siegecraft": {"name": "攻城術", "branch": "fort", "cost": 220, "needs": ["masonry"], "effects": {"siege": 0.25, "storm": -0.2}},
+    "civil": {"name": "土木普請", "branch": "fort", "cost": 200, "needs": ["masonry"], "effects": {"works": 0.5, "build_cost": -0.1}},
     "sogamae": {"name": "總構", "branch": "fort", "cost": 340, "needs": ["masonry"], "effects": {"defense": 0.25, "stores": 6}},
     "tenshu": {"name": "天守閣", "branch": "fort", "cost": 520, "needs": ["sogamae"], "effects": {"loyalty": 0.4}},
     "navy": {"name": "水軍法", "branch": "naval", "cost": 120, "needs": [], "effects": {"sea": 0.05}},
@@ -1172,12 +1225,12 @@
    },
    "doctrines": {
     "martial": {"name": "武勇", "desc": "精兵主義", "effects": {"training": 25, "blade": 0.05, "polearm": 0.05}},
-    "horse": {"name": "騎馬", "desc": "騎馬兵種便宜而強", "effects": {"horse_cost": -0.2, "horse": 0.08}},
+    "horse": {"name": "騎馬", "desc": "騎馬兵種便宜而強", "effects": {"horse_cost": -0.2, "horse": 0.08}, "techs": ["horsemanship"]},
     "firearms": {"name": "鐵砲", "desc": "開局就會鍛造與鐵砲", "effects": {"gun_cost": -0.1}, "techs": ["smithing", "tanegashima"]},
-    "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.2, "port_income": 0.15}},
+    "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.25, "port_income": 0.2}},
     "agrarian": {"name": "農政", "desc": "糧多兵多", "effects": {"farm": 0.25, "recruit": 0.25, "loyalty": 0.3}},
     "faith": {"name": "宗門", "desc": "任何城都能徵募僧兵與一揆眾", "effects": {"loyalty": 0.8, "morale": 10}},
-    "shadow": {"name": "諜報", "desc": "任何城都能徵募忍者，擅長調略", "effects": {"plot": 0.2}},
+    "shadow": {"name": "諜報", "desc": "任何城都能徵募忍者，擅長調略與夜襲", "effects": {"plot": 0.2, "night": 0.05}},
     "naval": {
      "name": "水軍",
      "desc": "開局擁有船隊",
@@ -1186,17 +1239,21 @@
      "ships": {"sekibune": 4}
     },
     "builder": {"name": "築城", "desc": "建築便宜、城堅固", "effects": {"build_cost": -0.2, "defense": 0.15, "siege": 0.05}},
-    "scholar": {"name": "學問", "desc": "研究較快", "effects": {"research": 0.35}}
+    "scholar": {"name": "學問", "desc": "研究較快", "effects": {"research": 0.35}},
+    "court": {"name": "名門", "desc": "家格高，擅長勸降與外交", "effects": {"prestige": 10, "persuade": 0.05, "truces": 1, "leaders": 1}}
    },
    "leaders": {
-    "fierce": {"name": "猛將", "desc": "近戰傷害 ×1.08、突擊傷害 ×1.1", "battle": {"melee_dealt": 1.08, "charge_dealt": 1.1}},
-    "steadfast": {"name": "守將", "desc": "受到傷害 ×0.93", "battle": {"taken": 0.93}},
-    "rider": {"name": "騎將", "desc": "騎馬兵種傷害 ×1.1、全騎馬部隊速度 +1", "battle": {"horse_dealt": 1.1}, "ride": 1},
-    "marksman": {"name": "砲術家", "desc": "遠程傷害 ×1.09", "battle": {"ranged_dealt": 1.09}},
-    "schemer": {"name": "智將", "desc": "不會被奇襲或佯退所騙；火計成功率 ×1.4；埋伏更難識破", "battle": {}, "cunning": true},
-    "admiral": {"name": "水將", "desc": "海戰傷害 ×1.2、海上速度 +1", "battle": {"sea_dealt": 1.2}, "sail": 1},
-    "sapper": {"name": "築城名手", "desc": "攻城力 +30%、強攻損失 -30%", "battle": {}, "siege": 0.3, "storm": -0.3},
-    "beloved": {"name": "仁將", "desc": "士氣損失 ×0.85、傷兵歸隊 +10%", "battle": {"morale_taken": 0.85}, "wounded": 0.1}
+    "fierce": {"name": "猛將", "valor": 5, "desc": "近戰傷害 ×1.08、突擊傷害 ×1.1", "battle": {"melee_dealt": 1.08, "charge_dealt": 1.1}},
+    "steadfast": {"name": "守將", "valor": 3, "desc": "受到傷害 ×0.93", "battle": {"taken": 0.93}},
+    "rider": {"name": "騎將", "valor": 4, "desc": "騎馬兵種傷害 ×1.1、全騎馬部隊速度 +1", "battle": {"horse_dealt": 1.1}, "ride": 1},
+    "marksman": {"name": "砲術家", "valor": 2, "desc": "遠程傷害 ×1.09", "battle": {"ranged_dealt": 1.09}},
+    "schemer": {"name": "智將", "valor": 1, "desc": "不會被奇襲或佯退所騙；火計成功率 ×1.4；埋伏更難識破", "battle": {}, "cunning": true},
+    "admiral": {"name": "水將", "valor": 3, "desc": "海戰傷害 ×1.2、海上速度 +1", "battle": {"sea_dealt": 1.2}, "sail": 1},
+    "sapper": {"name": "築城名手", "valor": 1, "desc": "攻城力 +30%、強攻損失 -30%", "battle": {}, "siege": 0.3, "storm": -0.3},
+    "beloved": {"name": "仁將", "valor": 2, "desc": "士氣損失 ×0.85、傷兵歸隊 +10%", "battle": {"morale_taken": 0.85}, "wounded": 0.1},
+    "rearguard": {"name": "殿將", "valor": 3, "desc": "我軍敗退時，被追擊的損失 -40%", "battle": {}, "cover": 0.4},
+    "raider": {"name": "夜討名手", "valor": 4, "desc": "夜襲成功率 +15%；迂迴傷害 ×1.1", "battle": {"flank_dealt": 1.1}, "night": 0.15},
+    "envoy": {"name": "外交僧", "valor": 0, "desc": "全國勸降成功率 +12%、調略成功率 +10%（同類大將不疊加）", "battle": {}, "persuade": 0.12, "plot": 0.1}
    },
    "ships": {
     "kobaya": {"name": "小早", "cost": 150, "crew": 40, "speed": 2, "attack": 1.0, "defense": 0.9, "needs": []},
@@ -1207,20 +1264,33 @@
    "paces": {
     "normal": {"name": "常行", "desc": "一般行軍"},
     "forced": {"name": "強行軍", "desc": "速度 ×1.5，但每天士氣 -6，會戰開始時體力只有 60", "speed": 1.5, "morale": 6, "stamina": 60},
+    "fortify": {"name": "築陣", "desc": "原地挖壕立柵（在路上、敵城下都可以），三天完成。被攻擊時少受 20% 傷害，圍攻效率降低三成；移動後作廢，主動攻擊時無效", "speed": 0},
+    "patrol": {"name": "巡航", "desc": "在海路中途下錨封鎖兩端的港口：敵方港口收入最多減半，並抽取帆別錢。要全隊搭乘自己的船"},
     "ambush": {"name": "埋伏", "desc": "原地不動（在路上也可以）。地形掩蔽 0.3 以上時敵軍看不見，且主動攻擊時為奇襲", "speed": 0}
    },
    "sieges": {
     "siege": {"name": "圍攻", "desc": "一般攻城", "power": 1.0},
     "storm": {"name": "強攻", "desc": "攻城力 ×1.8，但攻城方依城格每日損失兵力", "power": 1.8},
     "encircle": {"name": "包圍", "desc": "攻城力 ×0.3；戰力勝過守軍時斷其補給，城內存糧耗盡後城防每日 -25%、守軍斷糧", "power": 0.3},
-    "raid": {"name": "掠奪", "desc": "不攻城，改為奪取金錢與米、補充 2 天兵糧，並降低民忠", "power": 0.0}
+    "raid": {"name": "掠奪", "desc": "不攻城，改為奪取金錢與米、補充 2 天兵糧，並降低民忠", "power": 0.0},
+    "mine": {"name": "坑道", "desc": "只有黑鍬眾出力，但攻城力加倍、守軍只能擋下一半，不受城格影響；每天坍方損失 1%。水城與濕地不能挖", "power": 0.0, "needs": ["siegecraft"]},
+    "flood": {"name": "水攻", "desc": "築堤引水：進度依人數與城防，雨天加快，每天花 100 金。淹水後城內存糧每天多減 3 天、城防 -6%、守軍士氣 -12，守軍擋不住。限河川、濕地與水城，結冰時停工", "power": 0.0, "needs": ["civil"]}
    },
    "pacts": {"truce": {"name": "停戰", "desc": "雙方不能互相攻擊，也不能攻對方的城"}, "alliance": {"name": "同盟", "desc": "停戰，再加上共享視野、可在對方城池補給與休息"}},
    "plots": {
     "incite": {"name": "煽動", "cost": 200, "chance": 0.55, "desc": "目標城民忠 -18", "loyalty": 18},
     "arson": {"name": "燒糧", "cost": 250, "chance": 0.5, "desc": "目標國損失 15% 存米（最多 1500），目標城存糧減半", "rice": 0.15, "limit": 1500},
     "traitor": {"name": "內應", "cost": 400, "chance": 0.4, "desc": "目標城城防 -30%", "defense": 0.3},
-    "rumor": {"name": "流言", "cost": 200, "chance": 0.55, "desc": "目標城內該國部隊士氣 -20", "morale": 20}
+    "rumor": {"name": "流言", "cost": 200, "chance": 0.55, "desc": "目標城內該國部隊士氣 -20", "morale": 20},
+    "persuade": {
+     "name": "勸降",
+     "cost": 800,
+     "chance": 0.1,
+     "siege": 0.2,
+     "hungry": 0.2,
+     "desc": "勸相鄰的中立城，或民忠低於 45、沒有駐軍的他國城池直接歸順，城防與建築都保留。威信越高越容易；居城不會投降",
+     "loyalty": 45
+    }
    }
   },
   "day": 0,
@@ -1232,6 +1302,8 @@
   "forecast": {"tokai": "clear", "koshin": "clear"},
   "temperature": {"tokai": 10, "koshin": 4},
   "crops": {"tokai": "normal", "koshin": "normal"},
+  "snow": {"tokai": 0.0, "koshin": 0.0},
+  "swell": {"tokai": 0.0, "koshin": 0.0},
   "cities": {
    "gujo": {
     "id": "gujo",
@@ -1257,6 +1329,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "gifu": {
@@ -1283,6 +1356,7 @@
     "stores": 20.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "matsukura": {
@@ -1309,6 +1383,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "kiyosu": {
@@ -1335,6 +1410,7 @@
     "stores": 12.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "iwamura": {
@@ -1361,6 +1437,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "nagashima": {
@@ -1387,6 +1464,7 @@
     "stores": 14.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "kiso": {
@@ -1413,6 +1491,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "okazaki": {
@@ -1439,6 +1518,7 @@
     "stores": 14.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "yoshida": {
@@ -1465,6 +1545,7 @@
     "stores": 15.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "toba": {
@@ -1491,6 +1572,7 @@
     "stores": 18.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "iida": {
@@ -1517,6 +1599,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "takato": {
@@ -1543,6 +1626,7 @@
     "stores": 20.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "fukashi": {
@@ -1569,6 +1653,7 @@
     "stores": 12.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "hamamatsu": {
@@ -1595,6 +1680,7 @@
     "stores": 14.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "kakegawa": {
@@ -1621,6 +1707,7 @@
     "stores": 8.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "ogawachi": {
@@ -1647,6 +1734,7 @@
     "stores": 12.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "suwa": {
@@ -1673,6 +1761,7 @@
     "stores": 18.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "ueda": {
@@ -1699,6 +1788,7 @@
     "stores": 20.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "kaizu": {
@@ -1725,6 +1815,7 @@
     "stores": 12.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "kofu": {
@@ -1751,6 +1842,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "komoro": {
@@ -1777,6 +1869,7 @@
     "stores": 8.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "sunpu": {
@@ -1803,6 +1896,7 @@
     "stores": 14.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "iiyama": {
@@ -1829,6 +1923,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "kokokuji": {
@@ -1855,6 +1950,7 @@
     "stores": 8.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    }
   },
@@ -2486,32 +2582,35 @@
   }
  },
  "command": {
-  "day": 17,
+  "day": 14,
   "max_days": 100,
   "year": 1,
   "season": "spring",
-  "season_day": 17,
+  "season_day": 14,
   "weather": {"tokai": "clear", "koshin": "clear"},
   "forecast": {"tokai": "cloudy", "koshin": "clear"},
-  "temperature": {"tokai": 14, "koshin": 9},
+  "temperature": {"tokai": 15, "koshin": 9},
   "crops": {"tokai": "normal", "koshin": "normal"},
+  "snow": {"tokai": 0.0, "koshin": 0.0},
+  "swell": {"tokai": 0.0, "koshin": 0.0},
   "me": {
    "id": "F1",
    "name": "範例家",
    "home": "gujo",
    "cities": 3,
-   "soldiers": 465,
-   "gold": 262,
-   "income": 58,
-   "upkeep": 13,
-   "rice": 1917,
-   "harvest": 27,
-   "ration": 46,
+   "soldiers": 433,
+   "gold": 533,
+   "income": 57,
+   "upkeep": 12,
+   "rice": 1897,
+   "harvest": 26,
+   "ration": 43,
    "doctrine": "agrarian",
    "tax": "normal",
+   "prestige": 40.4,
    "techs": ["irrigation"],
    "research": ["rakuichi", "drill", "spear_wall", "kenchi", "retainers", "heino", "masonry", "siegecraft"],
-   "knowledge": 28.0,
+   "knowledge": 4.0,
    "study": 8,
    "ships": {},
    "leaders": 1,
@@ -2520,9 +2619,9 @@
    "offers": {}
   },
   "factions": {
-   "F2": {"name": "織田流", "alive": true, "cities": 4, "doctrine": "firearms", "techs": ["smithing", "tanegashima", "rakuichi"]},
-   "F3": {"name": "武田流", "alive": true, "cities": 5, "doctrine": "horse", "techs": ["spear_wall"]},
-   "F4": {"name": "北條流", "alive": true, "cities": 2, "doctrine": "builder", "techs": ["masonry"]}
+   "F2": {"name": "織田流", "alive": true, "cities": 4, "doctrine": "firearms", "techs": ["smithing", "tanegashima"], "prestige": 50},
+   "F3": {"name": "武田流", "alive": true, "cities": 5, "doctrine": "horse", "techs": ["horsemanship", "spear_wall"], "prestige": 50},
+   "F4": {"name": "北條流", "alive": true, "cities": 2, "doctrine": "builder", "techs": [], "prestige": 51}
   },
   "cities": {
    "gujo": {
@@ -2539,7 +2638,7 @@
     "neighbors": {"gifu": 6, "matsukura": 7, "iwamura": 9, "kiso": 11},
     "roads": {"gifu": "road", "matsukura": "forest", "iwamura": "forest", "kiso": "pass"},
     "owner": "me",
-    "defense": 344.9,
+    "defense": 675.1,
     "max_defense": 900,
     "recruit_left": 375,
     "recruit": 375,
@@ -2549,6 +2648,7 @@
     "stores": 10.0,
     "buildings": ["paddy"],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "gifu": {
@@ -2565,16 +2665,17 @@
     "neighbors": {"gujo": 6, "kiyosu": 2},
     "roads": {"gujo": "road", "kiyosu": "highway"},
     "owner": "F3",
-    "defense": 345.8,
+    "defense": 291.2,
     "max_defense": 364,
     "recruit_left": 220,
     "recruit": 220,
-    "loyalty": 67,
-    "income": 65,
+    "loyalty": 65,
+    "income": 64,
     "farm": 24,
     "stores": 20.0,
     "buildings": [],
-    "project": ["market", 5],
+    "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "matsukura": {
@@ -2591,16 +2692,17 @@
     "neighbors": {"gujo": 7, "kiso": 8, "fukashi": 10},
     "roads": {"gujo": "forest", "kiso": "pass", "fukashi": "pass"},
     "owner": "me",
-    "defense": 96.0,
+    "defense": 81.6,
     "max_defense": 96,
     "recruit_left": 125,
     "recruit": 125,
-    "loyalty": 71,
-    "income": 30,
-    "farm": 25,
+    "loyalty": 67,
+    "income": 29,
+    "farm": 24,
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "kiyosu": {
@@ -2617,16 +2719,17 @@
     "neighbors": {"gifu": 2, "iwamura": 7, "nagashima": 2, "okazaki": 4},
     "roads": {"gifu": "highway", "iwamura": "river", "nagashima": "highway", "okazaki": "highway"},
     "owner": "F3",
-    "defense": 115.4,
+    "defense": 136.8,
     "max_defense": 144,
     "recruit_left": 220,
     "recruit": 220,
-    "loyalty": 69,
-    "income": 131,
-    "farm": 81,
+    "loyalty": 67,
+    "income": 129,
+    "farm": 80,
     "stores": 12.0,
     "buildings": [],
-    "project": ["yagura", 3],
+    "project": ["yagura", 7],
+    "dam": 0.0,
     "visible": true
    },
    "iwamura": {
@@ -2643,16 +2746,17 @@
     "neighbors": {"gujo": 9, "kiyosu": 7, "okazaki": 7, "iida": 7},
     "roads": {"gujo": "forest", "kiyosu": "river", "okazaki": "road", "iida": "pass"},
     "owner": "me",
-    "defense": 67.2,
+    "defense": 52.8,
     "max_defense": 96,
     "recruit_left": 125,
     "recruit": 125,
-    "loyalty": 64,
+    "loyalty": 61,
     "income": 28,
-    "farm": 20,
+    "farm": 19,
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "nagashima": {
@@ -2673,13 +2777,14 @@
     "max_defense": 120,
     "recruit_left": 150,
     "recruit": 150,
-    "loyalty": 75,
-    "income": 54,
-    "farm": 49,
+    "loyalty": 72,
+    "income": 52,
+    "farm": 47,
     "stores": 14.0,
     "buildings": [],
-    "project": ["yagura", 8],
-    "visible": true
+    "project": null,
+    "dam": 0.0,
+    "visible": false
    },
    "kiso": {
     "id": "kiso",
@@ -2695,16 +2800,17 @@
     "neighbors": {"gujo": 11, "matsukura": 8, "iida": 6, "takato": 5, "fukashi": 7},
     "roads": {"gujo": "pass", "matsukura": "pass", "iida": "forest", "takato": "forest", "fukashi": "forest"},
     "owner": "F4",
-    "defense": 120.0,
-    "max_defense": 120,
+    "defense": 110.0,
+    "max_defense": 110,
     "recruit_left": 100,
     "recruit": 100,
-    "loyalty": 68,
+    "loyalty": 66,
     "income": 29,
     "farm": 17,
     "stores": 10.0,
     "buildings": ["yagura"],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "okazaki": {
@@ -2731,6 +2837,7 @@
     "stores": 14.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "yoshida": {
@@ -2757,6 +2864,7 @@
     "stores": 15.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "toba": {
@@ -2777,12 +2885,13 @@
     "max_defense": 88,
     "recruit_left": 100,
     "recruit": 100,
-    "loyalty": 67,
-    "income": 44,
-    "farm": 32,
+    "loyalty": 65,
+    "income": 43,
+    "farm": 31,
     "stores": 18.0,
     "buildings": [],
-    "project": ["market", 9],
+    "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "iida": {
@@ -2799,8 +2908,8 @@
     "neighbors": {"iwamura": 7, "kiso": 6, "takato": 7, "kakegawa": 12, "sunpu": 11},
     "roads": {"iwamura": "pass", "kiso": "forest", "takato": "pass", "kakegawa": "pass", "sunpu": "pass"},
     "owner": "F4",
-    "defense": 1125.0,
-    "max_defense": 1125,
+    "defense": 1035.0,
+    "max_defense": 1035,
     "recruit_left": 300,
     "recruit": 300,
     "loyalty": 84,
@@ -2809,6 +2918,7 @@
     "stores": 10.0,
     "buildings": ["market"],
     "project": null,
+    "dam": 0.0,
     "visible": true
    },
    "takato": {
@@ -2835,6 +2945,7 @@
     "stores": 20.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "fukashi": {
@@ -2855,12 +2966,13 @@
     "max_defense": 108,
     "recruit_left": 150,
     "recruit": 150,
-    "loyalty": 69,
-    "income": 63,
-    "farm": 62,
+    "loyalty": 66,
+    "income": 55,
+    "farm": 61,
     "stores": 12.0,
     "buildings": [],
-    "project": ["yagura", 1],
+    "project": ["yagura", 4],
+    "dam": 0.0,
     "visible": true
    },
    "hamamatsu": {
@@ -2887,6 +2999,7 @@
     "stores": 14.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "kakegawa": {
@@ -2913,6 +3026,7 @@
     "stores": 8.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "ogawachi": {
@@ -2934,11 +3048,12 @@
     "recruit_left": 300,
     "recruit": 300,
     "loyalty": 84,
-    "income": 141,
+    "income": 109,
     "farm": 99,
     "stores": 12.0,
-    "buildings": ["market"],
-    "project": ["stable", 9],
+    "buildings": [],
+    "project": ["market", 8],
+    "dam": 0.0,
     "visible": false
    },
    "suwa": {
@@ -2955,16 +3070,17 @@
     "neighbors": {"takato": 3, "fukashi": 2, "kofu": 7, "komoro": 7},
     "roads": {"takato": "road", "fukashi": "highway", "kofu": "river", "komoro": "pass"},
     "owner": "F2",
-    "defense": 88.0,
+    "defense": 83.6,
     "max_defense": 88,
     "recruit_left": 100,
     "recruit": 100,
-    "loyalty": 70,
-    "income": 40,
-    "farm": 45,
+    "loyalty": 67,
+    "income": 35,
+    "farm": 44,
     "stores": 18.0,
     "buildings": [],
-    "project": ["yagura", 5],
+    "project": ["market", 8],
+    "dam": 0.0,
     "visible": false
    },
    "ueda": {
@@ -2986,11 +3102,12 @@
     "recruit_left": 300,
     "recruit": 300,
     "loyalty": 84,
-    "income": 154,
+    "income": 108,
     "farm": 99,
     "stores": 20.0,
-    "buildings": ["market"],
-    "project": ["gunworks", 12],
+    "buildings": [],
+    "project": ["market", 1],
+    "dam": 0.0,
     "visible": false
    },
    "kaizu": {
@@ -3011,12 +3128,13 @@
     "max_defense": 108,
     "recruit_left": 150,
     "recruit": 150,
-    "loyalty": 67,
-    "income": 62,
-    "farm": 66,
+    "loyalty": 64,
+    "income": 54,
+    "farm": 65,
     "stores": 12.0,
     "buildings": [],
-    "project": ["market", 3],
+    "project": ["market", 6],
+    "dam": 0.0,
     "visible": false
    },
    "kofu": {
@@ -3043,6 +3161,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "komoro": {
@@ -3069,6 +3188,7 @@
     "stores": 8.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "sunpu": {
@@ -3095,6 +3215,7 @@
     "stores": 14.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "iiyama": {
@@ -3121,6 +3242,7 @@
     "stores": 10.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    },
    "kokokuji": {
@@ -3147,6 +3269,7 @@
     "stores": 8.0,
     "buildings": [],
     "project": null,
+    "dam": 0.0,
     "visible": false
    }
   },
@@ -3154,7 +3277,7 @@
    {
     "id": "F1-1",
     "name": "本隊",
-    "city": "kiyosu",
+    "city": "iwamura",
     "road": null,
     "destination": null,
     "route": "any",
@@ -3162,15 +3285,16 @@
     "formation": "gyorin",
     "pace": "normal",
     "siege_mode": "siege",
-    "leader": {"kind": "fierce", "name": "榊原定滿", "level": 1, "exp": 8.8},
+    "works": 0.0,
+    "leader": {"kind": "fierce", "name": "榊原定滿", "level": 1, "exp": 9.4, "valor": 5},
     "at_sea": false,
     "ships": {},
     "hired": 0,
     "speed": 3,
-    "soldiers": 309,
-    "power": 438.6,
-    "siege": 28.6,
-    "food": 7,
+    "soldiers": 275,
+    "power": 387.0,
+    "siege": 25.6,
+    "food": 10,
     "max_food": 10,
     "squads": [
      {
@@ -3179,17 +3303,17 @@
       "weapon": "yari",
       "armor": "domaru",
       "gear": "nobori",
-      "soldiers": 192,
+      "soldiers": 181,
       "row": "front",
-      "morale": 75.0,
-      "max_morale": 75,
-      "training": 33.0,
+      "morale": 71.3,
+      "max_morale": 74,
+      "training": 33.6,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 280.3
+      "power": 259.7
      },
      {
       "id": "F1-1-2",
@@ -3197,17 +3321,17 @@
       "weapon": "yumi",
       "armor": "none",
       "gear": "none",
-      "soldiers": 117,
+      "soldiers": 94,
       "row": "rear",
-      "morale": 60.0,
-      "max_morale": 60,
-      "training": 33.3,
+      "morale": 59.0,
+      "max_morale": 59,
+      "training": 33.6,
       "kind": "missile",
       "mounted": false,
       "ranged": true,
       "weapon_class": "bow",
       "price": 11.0,
-      "power": 158.3
+      "power": 127.3
      }
     ]
    },
@@ -3215,22 +3339,23 @@
     "id": "F1-2",
     "name": "先遣一",
     "city": null,
-    "road": {"from": "gujo", "to": "matsukura", "done": 0.0, "length": 7, "kind": "forest"},
+    "road": {"from": "kiso", "to": "matsukura", "done": 0.0, "length": 8, "kind": "pass"},
     "destination": "matsukura",
     "route": "any",
     "retreating": true,
     "formation": "gyorin",
     "pace": "normal",
     "siege_mode": "siege",
+    "works": 0.0,
     "leader": null,
     "at_sea": false,
     "ships": {},
     "hired": 0,
     "speed": 3,
-    "soldiers": 100,
-    "power": 66.6,
-    "siege": 25.0,
-    "food": 0,
+    "soldiers": 105,
+    "power": 75.7,
+    "siege": 26.2,
+    "food": 1,
     "max_food": 10,
     "squads": [
      {
@@ -3239,17 +3364,17 @@
       "weapon": "yari",
       "armor": "haraate",
       "gear": "hashigo",
-      "soldiers": 100,
+      "soldiers": 105,
       "row": "front",
-      "morale": 1.0,
-      "max_morale": 60,
+      "morale": 6.0,
+      "max_morale": 59,
       "training": 34.5,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 66.6
+      "power": 75.7
      }
     ]
    },
@@ -3257,22 +3382,23 @@
     "id": "F1-3",
     "name": "先遣二",
     "city": null,
-    "road": {"from": "matsukura", "to": "fukashi", "done": 4.58, "length": 10, "kind": "pass"},
-    "destination": "fukashi",
+    "road": {"from": "gujo", "to": "matsukura", "done": 5.71, "length": 7, "kind": "forest"},
+    "destination": "matsukura",
     "route": "any",
-    "retreating": false,
+    "retreating": true,
     "formation": "gyorin",
     "pace": "normal",
     "siege_mode": "siege",
+    "works": 0.0,
     "leader": null,
     "at_sea": false,
     "ships": {},
     "hired": 0,
     "speed": 3,
-    "soldiers": 56,
-    "power": 52.5,
-    "siege": 14.0,
-    "food": 8,
+    "soldiers": 53,
+    "power": 35.3,
+    "siege": 13.2,
+    "food": 0,
     "max_food": 10,
     "squads": [
      {
@@ -3281,17 +3407,17 @@
       "weapon": "yari",
       "armor": "haraate",
       "gear": "hashigo",
-      "soldiers": 56,
+      "soldiers": 53,
       "row": "front",
-      "morale": 26.0,
-      "max_morale": 60,
+      "morale": 1.0,
+      "max_morale": 59,
       "training": 34.5,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 52.5
+      "power": 35.3
      }
     ]
    }
@@ -3305,18 +3431,19 @@
     "destination": null,
     "route": "any",
     "retreating": false,
-    "formation": "ganko",
+    "formation": "gyorin",
     "pace": "normal",
     "siege_mode": "siege",
-    "leader": {"kind": "rider", "name": "原田景家", "level": 1, "exp": 20.8},
+    "works": 0.0,
+    "leader": {"kind": "rider", "name": "原田景家", "level": 1, "exp": 14.5, "valor": 4},
     "at_sea": false,
     "ships": {},
     "hired": 0,
     "speed": 3,
-    "soldiers": 648,
-    "power": 999.5,
-    "siege": 95.4,
-    "food": 6,
+    "soldiers": 649,
+    "power": 1068.2,
+    "siege": 91.9,
+    "food": 7,
     "max_food": 10,
     "squads": [
      {
@@ -3325,53 +3452,53 @@
       "weapon": "yari",
       "armor": "domaru",
       "gear": "nobori",
-      "soldiers": 186,
+      "soldiers": 177,
       "row": "front",
       "morale": 75.0,
       "max_morale": 75,
-      "training": 50.1,
+      "training": 44.0,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 280.2
+      "power": 263.7
      },
      {
       "id": "F3-1-2",
       "unit": "cavalry",
       "weapon": "bajo_yari",
       "armor": "domaru",
-      "gear": "none",
-      "soldiers": 101,
+      "gear": "umayoroi",
+      "soldiers": 105,
       "row": "wing",
       "morale": 80.0,
       "max_morale": 80,
-      "training": 50.2,
+      "training": 44.0,
       "kind": "horse",
       "mounted": true,
       "ranged": false,
       "weapon_class": "polearm",
-      "price": 22.0,
-      "power": 227.8
+      "price": 25.0,
+      "power": 234.1
      },
      {
       "id": "F3-1-3",
-      "unit": "archer",
+      "unit": "yabusame",
       "weapon": "yumi",
-      "armor": "none",
-      "gear": "none",
-      "soldiers": 103,
+      "armor": "haraate",
+      "gear": "horo",
+      "soldiers": 99,
       "row": "rear",
-      "morale": 60.0,
-      "max_morale": 60,
-      "training": 50.1,
-      "kind": "missile",
-      "mounted": false,
+      "morale": 80.0,
+      "max_morale": 80,
+      "training": 44.0,
+      "kind": "horse",
+      "mounted": true,
       "ranged": true,
       "weapon_class": "bow",
-      "price": 11.0,
-      "power": 143.8
+      "price": 21.0,
+      "power": 213.3
      },
      {
       "id": "F3-1-4",
@@ -3379,17 +3506,17 @@
       "weapon": "yari",
       "armor": "haraate",
       "gear": "hashigo",
-      "soldiers": 258,
+      "soldiers": 268,
       "row": "front",
       "morale": 60.0,
       "max_morale": 60,
-      "training": 50.1,
+      "training": 44.0,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 347.7
+      "power": 357.1
      }
     ],
     "faction": "F3"
@@ -3397,23 +3524,24 @@
    {
     "id": "F4-1",
     "name": "五色備",
-    "city": null,
-    "road": {"from": "kiso", "to": "matsukura", "done": 7.19, "length": 8, "kind": "pass"},
-    "destination": "matsukura",
-    "route": "land",
+    "city": "kiso",
+    "road": null,
+    "destination": null,
+    "route": "any",
     "retreating": false,
-    "formation": "gyorin",
+    "formation": "ganko",
     "pace": "normal",
     "siege_mode": "siege",
-    "leader": {"kind": "steadfast", "name": "新納氏鄉", "level": 1, "exp": 0.0},
+    "works": 0.0,
+    "leader": {"kind": "steadfast", "name": "新納氏鄉", "level": 1, "exp": 5.6, "valor": 3},
     "at_sea": false,
     "ships": {},
     "hired": 0,
     "speed": 3,
     "soldiers": 630,
-    "power": 862.1,
+    "power": 874.3,
     "siege": 94.3,
-    "food": 7,
+    "food": 10,
     "max_food": 10,
     "squads": [
      {
@@ -3426,13 +3554,13 @@
       "row": "front",
       "morale": 75.0,
       "max_morale": 75,
-      "training": 30.0,
+      "training": 37.5,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 348.4
+      "power": 353.3
      },
      {
       "id": "F4-1-2",
@@ -3444,13 +3572,13 @@
       "row": "rear",
       "morale": 60.0,
       "max_morale": 60,
-      "training": 30.0,
+      "training": 37.5,
       "kind": "missile",
       "mounted": false,
       "ranged": true,
       "weapon_class": "bow",
       "price": 11.0,
-      "power": 215.2
+      "power": 218.2
      },
      {
       "id": "F4-1-3",
@@ -3462,13 +3590,13 @@
       "row": "front",
       "morale": 60.0,
       "max_morale": 60,
-      "training": 30.0,
+      "training": 37.5,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 298.6
+      "power": 302.8
      }
     ],
     "faction": "F4"
@@ -3477,22 +3605,23 @@
     "id": "F4-4",
     "name": "一番隊",
     "city": null,
-    "road": {"from": "matsukura", "to": "kiso", "done": 7.59, "length": 8, "kind": "pass"},
+    "road": {"from": "iida", "to": "kiso", "done": 4.29, "length": 6, "kind": "forest"},
     "destination": "kiso",
-    "route": "any",
+    "route": "land",
     "retreating": false,
     "formation": "gyorin",
     "pace": "normal",
     "siege_mode": "siege",
+    "works": 0.0,
     "leader": null,
     "at_sea": false,
     "ships": {},
     "hired": 0,
     "speed": 3,
     "soldiers": 204,
-    "power": 280.3,
+    "power": 278.1,
     "siege": 28.3,
-    "food": 4,
+    "food": 7,
     "max_food": 10,
     "squads": [
      {
@@ -3503,7 +3632,7 @@
       "gear": "nobori",
       "soldiers": 82,
       "row": "front",
-      "morale": 75.0,
+      "morale": 74.0,
       "max_morale": 75,
       "training": 30.0,
       "kind": "light",
@@ -3511,7 +3640,7 @@
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 119.0
+      "power": 118.2
      },
      {
       "id": "F4-4-2",
@@ -3521,7 +3650,7 @@
       "gear": "none",
       "soldiers": 61,
       "row": "rear",
-      "morale": 60.0,
+      "morale": 59.0,
       "max_morale": 60,
       "training": 30.0,
       "kind": "missile",
@@ -3529,7 +3658,7 @@
       "ranged": true,
       "weapon_class": "bow",
       "price": 11.0,
-      "power": 82.0
+      "power": 81.4
      },
      {
       "id": "F4-4-3",
@@ -3539,7 +3668,7 @@
       "gear": "hashigo",
       "soldiers": 61,
       "row": "front",
-      "morale": 60.0,
+      "morale": 59.0,
       "max_morale": 60,
       "training": 30.0,
       "kind": "light",
@@ -3547,27 +3676,30 @@
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 79.2
+      "power": 78.5
      }
     ],
     "faction": "F4"
    }
   ],
   "events": [
+   {"type": "caught", "text": "範例家「先遣一」在木曾福島避戰失敗", "faction": "me", "army": "F1-2", "city": "kiso", "mine": true},
    {
     "type": "battle",
-    "text": "郡上八幡之戰：武田流擊敗範例家（範例家 215→109，武田流 648→648）",
-    "winners": ["F3"],
+    "text": "木曾福島之戰：北條流擊敗範例家（範例家 215→105，北條流 630→630）",
+    "winners": ["F4"],
     "kind": "city",
-    "place": "郡上八幡",
+    "place": "木曾福島",
     "surprised": [],
-    "sides": {"me": {"before": 215, "after": 109, "result": "lose"}, "F3": {"before": 648, "after": 648, "result": "win"}},
-    "city": "gujo",
+    "sides": {"me": {"before": 215, "after": 105, "result": "lose"}, "F4": {"before": 630, "after": 630, "result": "win"}},
+    "city": "kiso",
     "mine": true
    },
-   {"type": "siege", "text": "武田流圍攻郡上八幡，城防剩 345", "city": "gujo", "faction": "F3", "mine": true},
-   {"type": "siege", "text": "範例家圍攻清洲，城防剩 115", "city": "kiyosu", "faction": "me", "mine": true},
-   {"type": "starving", "text": "範例家「先遣一」斷糧", "faction": "me", "army": "F1-2", "mine": true}
+   {"type": "captured", "text": "範例家攻下岩村", "city": "iwamura", "faction": "me", "mine": true},
+   {"type": "siege", "text": "武田流圍攻郡上八幡，城防剩 675", "city": "gujo", "faction": "F3", "mine": true},
+   {"type": "starving", "text": "範例家「先遣二」斷糧", "faction": "me", "army": "F1-3", "mine": true},
+   {"type": "tech", "text": "範例家研究完成「灌溉」", "faction": "me", "tech": "irrigation", "mine": true},
+   {"type": "built", "text": "北條流在木曾福島建成櫓", "city": "kiso", "faction": "F4", "building": "yagura", "mine": false}
   ],
   "errors": [],
   "distance": {
@@ -4204,16 +4336,18 @@
   "season": "spring",
   "season_day": 11,
   "weather": {"tokai": "clear", "koshin": "clear"},
-  "forecast": {"tokai": "clear", "koshin": "rain"},
-  "temperature": {"tokai": 12, "koshin": 12},
+  "forecast": {"tokai": "wind", "koshin": "wind"},
+  "temperature": {"tokai": 14, "koshin": 8},
   "crops": {"tokai": "normal", "koshin": "normal"},
+  "snow": {"tokai": 0.0, "koshin": 0.0},
+  "swell": {"tokai": 0.0, "koshin": 0.0},
   "place": "郡上八幡",
   "terrain": "forest",
   "local_weather": "clear",
   "city_id": "gujo",
   "road": null,
   "defending": true,
-  "wall": 0.5,
+  "wall": 0.449,
   "city": {
    "id": "gujo",
    "name": "郡上八幡",
@@ -4228,16 +4362,17 @@
    "neighbors": {"gifu": 6, "matsukura": 7, "iwamura": 9, "kiso": 11},
    "roads": {"gifu": "road", "matsukura": "forest", "iwamura": "forest", "kiso": "pass"},
    "owner": "me",
-   "defense": 900.0,
+   "defense": 808.1,
    "max_defense": 900,
    "recruit_left": 375,
    "recruit": 375,
-   "loyalty": 93,
+   "loyalty": 92,
    "income": 115,
-   "farm": 169,
+   "farm": 131,
    "stores": 10.0,
-   "buildings": ["paddy"],
-   "project": null,
+   "buildings": [],
+   "project": ["paddy", 1],
+   "dam": 0.0,
    "visible": true
   },
   "my_armies": [
@@ -4252,6 +4387,7 @@
     "formation": "gyorin",
     "pace": "normal",
     "siege_mode": "siege",
+    "works": 0.0,
     "leader": null,
     "at_sea": false,
     "ships": {},
@@ -4291,19 +4427,20 @@
     "city": "gujo",
     "road": null,
     "destination": null,
-    "route": "land",
+    "route": "any",
     "retreating": false,
     "formation": "gyorin",
-    "pace": "normal",
+    "pace": "fortify",
     "siege_mode": "siege",
-    "leader": {"kind": "rider", "name": "原田景家", "level": 1, "exp": 9.6},
+    "works": 0.0,
+    "leader": {"kind": "rider", "name": "原田景家", "level": 1, "exp": 8.9, "valor": 4},
     "at_sea": false,
     "ships": {},
     "hired": 0,
-    "speed": 3,
-    "soldiers": 648,
-    "power": 975.3,
-    "siege": 95.4,
+    "speed": 0,
+    "soldiers": 649,
+    "power": 1054.7,
+    "siege": 91.9,
     "food": 8,
     "max_food": 10,
     "squads": [
@@ -4313,53 +4450,53 @@
       "weapon": "yari",
       "armor": "domaru",
       "gear": "nobori",
-      "soldiers": 186,
+      "soldiers": 177,
       "row": "front",
       "morale": 75.0,
       "max_morale": 75,
-      "training": 36.9,
+      "training": 37.1,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 273.5
+      "power": 260.4
      },
      {
       "id": "F3-1-2",
       "unit": "cavalry",
       "weapon": "bajo_yari",
       "armor": "domaru",
-      "gear": "none",
-      "soldiers": 101,
+      "gear": "umayoroi",
+      "soldiers": 105,
       "row": "wing",
       "morale": 80.0,
       "max_morale": 80,
-      "training": 36.9,
+      "training": 37.1,
       "kind": "horse",
       "mounted": true,
       "ranged": false,
       "weapon_class": "polearm",
-      "price": 22.0,
-      "power": 222.3
+      "price": 25.0,
+      "power": 231.2
      },
      {
       "id": "F3-1-3",
-      "unit": "archer",
+      "unit": "yabusame",
       "weapon": "yumi",
-      "armor": "none",
-      "gear": "none",
-      "soldiers": 103,
+      "armor": "haraate",
+      "gear": "horo",
+      "soldiers": 99,
       "row": "rear",
-      "morale": 60.0,
-      "max_morale": 60,
-      "training": 36.8,
-      "kind": "missile",
-      "mounted": false,
+      "morale": 80.0,
+      "max_morale": 80,
+      "training": 37.1,
+      "kind": "horse",
+      "mounted": true,
       "ranged": true,
       "weapon_class": "bow",
-      "price": 11.0,
-      "power": 140.3
+      "price": 21.0,
+      "power": 210.6
      },
      {
       "id": "F3-1-4",
@@ -4367,26 +4504,27 @@
       "weapon": "yari",
       "armor": "haraate",
       "gear": "hashigo",
-      "soldiers": 258,
+      "soldiers": 268,
       "row": "front",
       "morale": 60.0,
       "max_morale": 60,
-      "training": 36.9,
+      "training": 37.1,
       "kind": "light",
       "mounted": false,
       "ranged": false,
       "weapon_class": "polearm",
       "price": 11.0,
-      "power": 339.3
+      "power": 352.6
      }
     ],
     "faction": "F3"
    }
   ],
   "trapped": false,
+  "night_chance": {"F3": 0.45},
   "my_power": 164.2,
-  "enemy_power": 975.3,
-  "powers": {"F3": 975.3}
+  "enemy_power": 1054.7,
+  "powers": {"F3": 1054.7}
  },
  "battle": {
   "round": 2,
@@ -4399,13 +4537,16 @@
   "temperature": 9,
   "defending": false,
   "wall": 0.287,
+  "night": false,
+  "my_leaders": [{"kind": "fierce", "name": "榊原定滿", "level": 1, "exp": 0.0, "valor": 5, "army": "F1-1", "faction": "F1", "dueled": false}],
+  "enemy_leaders": [{"kind": "rider", "name": "原田景家", "level": 1, "exp": 0.0, "valor": 4, "army": "F3-1", "faction": "F3", "dueled": false}],
   "surprised": false,
   "fire_chance": 0.03,
-  "retreat_loss": 0.26,
+  "retreat_loss": 0.28,
   "outflanked": true,
   "enemy_outflanked": false,
-  "my_power": 497.9,
-  "enemy_power": 917.3,
+  "my_power": 491.1,
+  "enemy_power": 984.3,
   "my_squads": [
    {
     "id": "F1-1-1",
@@ -4413,9 +4554,9 @@
     "weapon": "yari",
     "armor": "domaru",
     "gear": "nobori",
-    "soldiers": 290,
+    "soldiers": 289,
     "row": "front",
-    "morale": 74.6,
+    "morale": 74.5,
     "max_morale": 75,
     "training": 30.0,
     "kind": "light",
@@ -4423,17 +4564,18 @@
     "ranged": false,
     "weapon_class": "polearm",
     "price": 11.0,
-    "power": 419.8,
+    "power": 418.0,
     "army": "F1-1",
     "formation": "gyorin",
     "start_soldiers": 294,
     "last_order": "guard",
+    "vowed": false,
     "stamina": 98,
     "disordered": false,
     "burning": false,
     "reload_left": 0,
     "charged": false,
-    "targets": {"F3-1-1": 23.8, "F3-1-2": 23.8, "F3-1-4": 34.9}
+    "targets": {"F3-1-1": 23.8, "F3-1-2": 14.6, "F3-1-4": 35.7}
    },
    {
     "id": "F1-1-2",
@@ -4441,9 +4583,9 @@
     "weapon": "yumi",
     "armor": "none",
     "gear": "none",
-    "soldiers": 109,
+    "soldiers": 106,
     "row": "rear",
-    "morale": 4.0,
+    "morale": 1.5,
     "max_morale": 60,
     "training": 30.0,
     "kind": "missile",
@@ -4451,17 +4593,18 @@
     "ranged": true,
     "weapon_class": "bow",
     "price": 11.0,
-    "power": 78.2,
+    "power": 73.1,
     "army": "F1-1",
     "formation": "gyorin",
     "start_soldiers": 177,
     "last_order": "attack",
+    "vowed": false,
     "stamina": 95,
     "disordered": false,
     "burning": false,
     "reload_left": 0,
     "charged": false,
-    "targets": {"F3-1-1": 11.8, "F3-1-2": 8.2, "F3-1-3": 12.3, "F3-1-4": 17.1}
+    "targets": {"F3-1-1": 11.5, "F3-1-2": 7.9, "F3-1-3": 4.3, "F3-1-4": 16.6}
    }
   ],
   "enemy_squads": [
@@ -4486,6 +4629,7 @@
     "formation": "ganko",
     "start_soldiers": 170,
     "last_order": "guard",
+    "vowed": false,
     "stamina": 98,
     "disordered": false,
     "burning": false,
@@ -4496,22 +4640,23 @@
     "unit": "cavalry",
     "weapon": "bajo_yari",
     "armor": "domaru",
-    "gear": "none",
-    "soldiers": 113,
+    "gear": "umayoroi",
+    "soldiers": 102,
     "row": "wing",
-    "morale": 80.0,
+    "morale": 67.3,
     "max_morale": 80,
     "training": 30.0,
     "kind": "horse",
     "mounted": true,
     "ranged": false,
     "weapon_class": "polearm",
-    "price": 22.0,
-    "power": 245.5,
+    "price": 25.0,
+    "power": 204.0,
     "army": "F3-1",
     "formation": "ganko",
     "start_soldiers": 113,
     "last_order": "charge",
+    "vowed": false,
     "stamina": 88,
     "disordered": false,
     "burning": false,
@@ -4519,25 +4664,26 @@
    },
    {
     "id": "F3-1-3",
-    "unit": "archer",
+    "unit": "yabusame",
     "weapon": "yumi",
-    "armor": "none",
-    "gear": "none",
+    "armor": "haraate",
+    "gear": "horo",
     "soldiers": 94,
     "row": "rear",
-    "morale": 60.0,
-    "max_morale": 60,
+    "morale": 80.0,
+    "max_morale": 80,
     "training": 30.0,
-    "kind": "missile",
-    "mounted": false,
+    "kind": "horse",
+    "mounted": true,
     "ranged": true,
     "weapon_class": "bow",
-    "price": 11.0,
-    "power": 126.4,
+    "price": 21.0,
+    "power": 197.3,
     "army": "F3-1",
     "formation": "ganko",
     "start_soldiers": 94,
     "last_order": "volley",
+    "vowed": false,
     "stamina": 95,
     "disordered": false,
     "burning": false,
@@ -4549,9 +4695,9 @@
     "weapon": "yari",
     "armor": "haraate",
     "gear": "hashigo",
-    "soldiers": 248,
+    "soldiers": 263,
     "row": "front",
-    "morale": 51.3,
+    "morale": 58.2,
     "max_morale": 60,
     "training": 30.0,
     "kind": "light",
@@ -4559,11 +4705,12 @@
     "ranged": false,
     "weapon_class": "polearm",
     "price": 11.0,
-    "power": 298.6,
+    "power": 336.2,
     "army": "F3-1",
     "formation": "ganko",
     "start_soldiers": 271,
     "last_order": "guard",
+    "vowed": false,
     "stamina": 98,
     "disordered": false,
     "burning": false,

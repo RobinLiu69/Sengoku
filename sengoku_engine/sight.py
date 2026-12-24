@@ -139,7 +139,7 @@ class Vision:
     def nations(self, owned):
         """各國的公開資料；玩家收到的 factions 不含自己。"""
         return {f.id: {"name": f.name, "alive": f.alive, "cities": len(owned[f.id]), "doctrine": f.doctrine,
-                       "techs": list(f.techs)} for f in self.factions.values()}
+                       "techs": list(f.techs), "prestige": round(f.prestige)} for f in self.factions.values()}
 
     def me(self, faction, cities, income, farm):
         """自己的完整資料。"""
@@ -148,7 +148,7 @@ class Vision:
             "id": fid, "name": faction.name, "home": faction.home, "cities": cities, "soldiers": faction.soldiers,
             "gold": faction.gold, "income": income, "upkeep": self.upkeep(faction),
             "rice": round(faction.rice), "harvest": farm, "ration": round(faction.soldiers * RULES["ration"]),
-            "doctrine": faction.doctrine, "tax": faction.tax, "techs": list(faction.techs), "research": list(faction.queue),
+            "doctrine": faction.doctrine, "tax": faction.tax, "prestige": round(faction.prestige, 1), "techs": list(faction.techs), "research": list(faction.queue),
             "knowledge": round(faction.knowledge, 1), "study": round(self.study(faction), 1),
             "ships": dict(faction.ships), "leaders": len(faction.leaders), "max_leaders": faction.leader_limit,
             "pacts": {o: dict(p) for o, p in faction.pacts.items()},
@@ -161,13 +161,14 @@ class Vision:
         climate = self.climate
         return {"day": self.day, "max_days": self.max_days, "year": year, "season": season, "season_day": index,
                 "weather": dict(climate.weather), "forecast": dict(climate.forecast), "temperature": dict(climate.temperature),
-                "crops": dict(climate.harvest)}
+                "crops": dict(climate.harvest),
+                "snow": {r: round(d, 1) for r, d in climate.snow.items()}, "swell": {r: round(d, 1) for r, d in climate.swell.items()}}
 
     def build_state(self, fid):
         owned, income, farm = self.domains()
         self.survey = self.survey or Survey(self.cities)
         tables = {name: getattr(source, name.upper()) for source, names in (
-            (catalog, ("units", "weapons", "armors", "gears", "formations", "weather", "terrain", "tactics", "vs_armor", "stamina")),
+            (catalog, ("units", "weapons", "armors", "gears", "formations", "weather", "terrain", "night", "tactics", "vs_armor", "stamina")),
             (realm, ("seasons", "climates", "routes", "castles", "traits", "buildings", "techs", "doctrines", "leaders", "ships",
                      "paces", "sieges", "pacts", "plots"))) for name in names}
         return {

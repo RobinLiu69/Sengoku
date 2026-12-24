@@ -63,8 +63,9 @@ def steps(values):
     return [b - a for a, b in zip([0, *values], values)]
 
 
-CITY_FIELDS = ("defense", "max_defense", "loyalty", "income", "farm", "recruit", "stores", "buildings", "project")
-ARMY_FIELDS = ("name", "formation", "pace", "siege_mode", "leader", "max_food", "goal", "ships", "hired", "siege", "speed", "record")
+CITY_FIELDS = ("defense", "max_defense", "loyalty", "income", "farm", "recruit", "stores", "buildings", "project", "dam")
+ARMY_FIELDS = ("name", "formation", "pace", "siege_mode", "leader", "max_food", "goal", "ships", "hired", "siege", "speed", "record",
+               "works")
 SKIPPED = ("caught",)                   # 避戰失敗之後就是會戰，不必重複記
 
 
@@ -108,12 +109,14 @@ class Packer:
         sides = []
         for fid, s in b["sides"].items():
             sides.append({"f": self.who[fid], "result": s["result"], "power": s["power"], "kills": s["kills"], "after": s["after"],
+                          "hunted": s["hunted"], "prestige": s.get("prestige", 0),
                           "men": b["series"][fid],
                           "squads": [[self.army.get(r[0].rpartition("-")[0], -1), self.kit(*r[1:5]), *r[5:]] for r in s["roster"]]})
         return {"d": day, "city": self.city[b["city"]],
                 "road": b["road"] and [*[self.city[c] for c in b["road"]["ends"]], round(b["road"]["at"] / b["road"]["length"], 2)],
                 "place": b["place"], "kind": b["kind"], "terrain": b["terrain"], "weather": b["weather"], "temp": b["temperature"],
                 "owner": self.who[b["owner"]], "wall": b["wall"], "defense": b["defense"], "text": b["text"], "rounds": b["rounds"],
+                "night": b["night"], "duels": [[turn, self.army.get(a, -1), self.army.get(o, -1), *rest] for turn, a, o, *rest in b["duels"]],
                 "surprised": [self.who[f] for f in b["surprised"]], "hostile": [[self.who[x], self.who[y]] for x, y in b["hostile"]],
                 "armies": [[self.army.get(a[0], -1), *a[1:], b["formations"][a[0]]] for a in b["armies"]], "sides": sides}
 
@@ -137,7 +140,7 @@ class Packer:
                     learned[e["by"]][e["tech"]] = day
                 if e["type"] in SKIPPED:
                     continue
-                if e["type"] in ("siege", "standoff"):      # 連日圍攻或對峙只記第一天
+                if e["type"] in ("siege", "standoff", "blockade"):      # 連日圍攻、對峙或封鎖只記第一天
                     key = e["type"], e["city"], e["by"]
                     fresh, sieges[key] = sieges.get(key, -9) < day - 3, day
                     if not fresh:
@@ -160,7 +163,7 @@ class Packer:
             "nations": nations, "result": dict(replay["result"], winner=self.who[replay["result"]["winner"]]), "seed": replay["seed"],
             "last": len(frames) - 1, "season_days": RULES["season_days"],
             "seasons": [[key, s["name"]] for key, s in SEASONS.items()],
-            "weather": {r: self.series(frames, r) for r in regions},
+            **{key: {r: self.series(frames, key, r) for r in regions} for key in ("weather", "snow", "swell")},
             "temperature": {r: steps([f["temperature"][r] for f in frames]) for r in regions}, "cities": cities, "armies": self.armies,
             "events": events, "battles": battles, "kits": [list(k) for k in self.kits],
             "book": glossary(), "region": REGIONS, "actions": {CODES[a]: name for a, name in ACTIONS.items()},
@@ -169,10 +172,10 @@ class Packer:
         }
 
     @staticmethod
-    def series(frames, region):
+    def series(frames, key, region):
         track = Track()
         for day, frame in enumerate(frames):
-            track.put(day, frame["weather"][region])
+            track.put(day, frame[key][region])
         return track
 
 

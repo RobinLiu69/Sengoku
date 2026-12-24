@@ -31,6 +31,14 @@ REALM = {
     "break_loyalty": 8,                                       # 片面毀約時，自己所有城池損失的民忠
     "max_pacts": {"truce": 3, "alliance": 1},                 # 每國同時擁有的盟約數上限
     "hegemon": 0.4,                                           # 擁有全國這個比例的城池後，成為天下公敵，所有盟約失效
+    "prestige": {"start": 50, "drift": 0.3,                   # 威信 0~100，每日往基準值回復 drift
+                 "win": 3, "lose": -4, "evade": -1,           # 會戰勝敗與避戰（依敵我規模調整）
+                 "take": 1, "fallen": -2, "home": -10, "break": -15, "turned": -3,     # 攻下敵城、失城、失去居城、毀約、城池被勸降
+                 "capital": 0.5,                              # 領有京都，每天增加
+                 "loyalty": 0.008, "morale": 0.1, "plot": 0.003, "persuade": 0.006},   # 與 50 每差 1 點：每日民忠、士氣上限、調略與勸降成功率
+    "blockade": {"cut": 0.5, "toll": 0.3, "scale": 300},      # 海上封鎖：港口城減少的收入、封鎖方抽得的比例、達到全額所需人數
+    "flood": {"cost": 100, "scale": 4, "base": 400, "most": 0.34, "rain": 1.5, "stores": 3, "defense": 0.06, "morale": 12},   # 水攻：每日花費、堤防進度、淹水後的影響
+    "mine": {"power": 2.0, "collapse": 0.01},                 # 坑道：黑鍬眾的攻城力倍率、每日損失
 }
 
 # 國家加成的說明；{v} 為百分比，{n} 為數值
@@ -43,6 +51,8 @@ BONUSES = {
     "mine_income": "金銀山收入 {v}", "morale": "士氣上限 {n}", "stores": "城的存糧 {n} 天", "storm": "強攻損失 {v}",
     "polearm": "長柄傷害 {v}", "blade": "刀劍傷害 {v}", "blunt": "打擊傷害 {v}", "bow": "弓傷害 {v}", "gun": "鐵砲傷害 {v}",
     "cannon": "砲傷害 {v}", "horse": "騎馬兵種傷害 {v}", "taken": "受到傷害 {v}",
+    "persuade": "勸降成功率 {v}", "works": "築陣與堤防進度 {v}", "retreat": "敗退時被追擊損失 {v}", "prestige": "威信基準 {n}",
+    "night": "夜襲成功率 {v}", "truces": "停戰國數上限 {n}",
 }
 
 # ---------------------------------------------------------------- 四季與各地氣候
@@ -127,6 +137,7 @@ BUILDINGS = {
     "shrine":    {"name": "寺社", "cost": 450, "days": 8, "effects": {"loyalty": 1.0, "rest": 25}},
     "office":    {"name": "奉行所", "cost": 500, "days": 10, "effects": {"loyalty": 0.5, "guard": 0.35}},
     "beacon":    {"name": "烽火台", "cost": 200, "days": 5, "effects": {"vision": 1}},
+    "shijo":     {"name": "支城", "cost": 700, "days": 12, "effects": {"militia": 150}, "needs": ["masonry"]},
     "yagura":    {"name": "櫓", "cost": 500, "days": 10, "effects": {"wall": 0.06, "shoot": 0.012}},
     "moat":      {"name": "水堀", "cost": 600, "days": 12, "effects": {"resist": 0.2, "storm": 0.5}},
     "walls":     {"name": "石垣", "cost": 900, "days": 14, "effects": {"defense": 0.5, "wall": 0.04}, "needs": ["masonry"]},
@@ -139,7 +150,7 @@ BUILDING_EFFECTS = {
     "training": "此城新兵練度 {n}，駐軍每日練度 +1", "horse_cost": "在此徵募騎馬兵種 {v}",
     "kit_cost": "在此徵募所有兵種 {v}", "gun_cost": "在此徵募鐵砲與砲的小隊 {v}", "research": "每日研究點 {n}",
     "loyalty": "每日民忠 {n}", "rest": "駐軍每日士氣恢復 {n}", "guard": "敵方調略成功率 -{p}", "vision": "視野 {n} 城",
-    "wall": "守城方少受傷害 {v}", "shoot": "攻城的敵軍每日損失 {p}", "resist": "受到的攻城力 -{p}",
+    "wall": "守城方少受傷害 {v}", "militia": "地侍守城，相當於戰力 {n} 的守軍（依民忠）", "shoot": "攻城的敵軍每日損失 {p}", "resist": "受到的攻城力 -{p}",
     "storm": "強攻的敵軍損失 {v}", "defense": "城防上限 {v}", "ship_cost": "造船費用 {v}",
 }
 
@@ -175,12 +186,15 @@ TECHS = {
     "drill":       {"name": "調練", "branch": "tactics", "cost": 100, "needs": [], "effects": {"training": 12}},
     "retainers":   {"name": "旗本", "branch": "tactics", "cost": 220, "needs": ["drill"], "effects": {"morale": 5}},
     "eight_formations": {"name": "八陣圖", "branch": "tactics", "cost": 260, "needs": ["drill"], "effects": {}},
-    "ninjutsu":    {"name": "忍術", "branch": "tactics", "cost": 180, "needs": [], "effects": {"plot": 0.1}},
+    "kuribiki":    {"name": "繰引", "branch": "tactics", "cost": 240, "needs": ["drill"], "effects": {"retreat": -0.25}},
+    "ninjutsu":    {"name": "忍術", "branch": "tactics", "cost": 180, "needs": [], "effects": {"plot": 0.1, "night": 0.05}},
+    "envoys":      {"name": "取次", "branch": "tactics", "cost": 260, "needs": ["ninjutsu"], "effects": {"persuade": 0.1, "truces": 1}},
     "intrigue":    {"name": "調略", "branch": "tactics", "cost": 340, "needs": ["ninjutsu"], "effects": {"plot": 0.2, "loyalty": 0.3}},
     "council":     {"name": "軍評定", "branch": "tactics", "cost": 420, "needs": ["retainers", "eight_formations"], "effects": {"leaders": 3, "taken": -0.03}},
 
     "masonry":     {"name": "穴太眾", "branch": "fort", "cost": 120, "needs": [], "effects": {"defense": 0.1}},
     "siegecraft":  {"name": "攻城術", "branch": "fort", "cost": 220, "needs": ["masonry"], "effects": {"siege": 0.25, "storm": -0.2}},
+    "civil":       {"name": "土木普請", "branch": "fort", "cost": 200, "needs": ["masonry"], "effects": {"works": 0.5, "build_cost": -0.1}},
     "sogamae":     {"name": "總構", "branch": "fort", "cost": 340, "needs": ["masonry"], "effects": {"defense": 0.25, "stores": 6}},
     "tenshu":      {"name": "天守閣", "branch": "fort", "cost": 520, "needs": ["sogamae"], "effects": {"loyalty": 0.4}},
 
@@ -193,29 +207,33 @@ TECHS = {
 # ---------------------------------------------------------------- 家風（build() 時選一種，整場不變）
 DOCTRINES = {
     "martial":  {"name": "武勇", "desc": "精兵主義", "effects": {"training": 25, "blade": 0.05, "polearm": 0.05}},
-    "horse":    {"name": "騎馬", "desc": "騎馬兵種便宜而強", "effects": {"horse_cost": -0.2, "horse": 0.08}},
+    "horse":    {"name": "騎馬", "desc": "騎馬兵種便宜而強", "effects": {"horse_cost": -0.2, "horse": 0.08}, "techs": ["horsemanship"]},
     "firearms": {"name": "鐵砲", "desc": "開局就會鍛造與鐵砲", "effects": {"gun_cost": -0.1}, "techs": ["smithing", "tanegashima"]},
-    "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.2, "port_income": 0.15}},
+    "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.25, "port_income": 0.2}},
     "agrarian": {"name": "農政", "desc": "糧多兵多", "effects": {"farm": 0.25, "recruit": 0.25, "loyalty": 0.3}},
     "faith":    {"name": "宗門", "desc": "任何城都能徵募僧兵與一揆眾", "effects": {"loyalty": 0.8, "morale": 10}},
-    "shadow":   {"name": "諜報", "desc": "任何城都能徵募忍者，擅長調略", "effects": {"plot": 0.2}},
+    "shadow":   {"name": "諜報", "desc": "任何城都能徵募忍者，擅長調略與夜襲", "effects": {"plot": 0.2, "night": 0.05}},
     "naval":    {"name": "水軍", "desc": "開局擁有船隊", "effects": {"ship_cost": -0.25, "sea": 0.12, "sail": 1, "port_income": 0.15},
                  "techs": ["navy"], "ships": {"sekibune": 4}},
     "builder":  {"name": "築城", "desc": "建築便宜、城堅固", "effects": {"build_cost": -0.2, "defense": 0.15, "siege": 0.05}},
     "scholar":  {"name": "學問", "desc": "研究較快", "effects": {"research": 0.35}},
+    "court":    {"name": "名門", "desc": "家格高，擅長勸降與外交", "effects": {"prestige": 10, "persuade": 0.05, "truces": 1, "leaders": 1}},
 }
 
 # ---------------------------------------------------------------- 大將（每支部隊一位，等級會隨會戰提升）
 # battle：會戰中的效果（鍵同 catalog.EFFECTS 與 FORMATION_EFFECTS）；其餘鍵由各規則使用
 LEADERS = {
-    "fierce":   {"name": "猛將", "desc": "近戰傷害 ×1.08、突擊傷害 ×1.1", "battle": {"melee_dealt": 1.08, "charge_dealt": 1.1}},
-    "steadfast": {"name": "守將", "desc": "受到傷害 ×0.93", "battle": {"taken": 0.93}},
-    "rider":    {"name": "騎將", "desc": "騎馬兵種傷害 ×1.1、全騎馬部隊速度 +1", "battle": {"horse_dealt": 1.1}, "ride": 1},
-    "marksman": {"name": "砲術家", "desc": "遠程傷害 ×1.09", "battle": {"ranged_dealt": 1.09}},
-    "schemer":  {"name": "智將", "desc": "不會被奇襲或佯退所騙；火計成功率 ×1.4；埋伏更難識破", "battle": {}, "cunning": True},
-    "admiral":  {"name": "水將", "desc": "海戰傷害 ×1.2、海上速度 +1", "battle": {"sea_dealt": 1.2}, "sail": 1},
-    "sapper":   {"name": "築城名手", "desc": "攻城力 +30%、強攻損失 -30%", "battle": {}, "siege": 0.3, "storm": -0.3},
-    "beloved":  {"name": "仁將", "desc": "士氣損失 ×0.85、傷兵歸隊 +10%", "battle": {"morale_taken": 0.85}, "wounded": 0.1},
+    "fierce":   {"name": "猛將", "valor": 5, "desc": "近戰傷害 ×1.08、突擊傷害 ×1.1", "battle": {"melee_dealt": 1.08, "charge_dealt": 1.1}},
+    "steadfast": {"name": "守將", "valor": 3, "desc": "受到傷害 ×0.93", "battle": {"taken": 0.93}},
+    "rider":    {"name": "騎將", "valor": 4, "desc": "騎馬兵種傷害 ×1.1、全騎馬部隊速度 +1", "battle": {"horse_dealt": 1.1}, "ride": 1},
+    "marksman": {"name": "砲術家", "valor": 2, "desc": "遠程傷害 ×1.09", "battle": {"ranged_dealt": 1.09}},
+    "schemer":  {"name": "智將", "valor": 1, "desc": "不會被奇襲或佯退所騙；火計成功率 ×1.4；埋伏更難識破", "battle": {}, "cunning": True},
+    "admiral":  {"name": "水將", "valor": 3, "desc": "海戰傷害 ×1.2、海上速度 +1", "battle": {"sea_dealt": 1.2}, "sail": 1},
+    "sapper":   {"name": "築城名手", "valor": 1, "desc": "攻城力 +30%、強攻損失 -30%", "battle": {}, "siege": 0.3, "storm": -0.3},
+    "beloved":  {"name": "仁將", "valor": 2, "desc": "士氣損失 ×0.85、傷兵歸隊 +10%", "battle": {"morale_taken": 0.85}, "wounded": 0.1},
+    "rearguard": {"name": "殿將", "valor": 3, "desc": "我軍敗退時，被追擊的損失 -40%", "battle": {}, "cover": 0.4},
+    "raider":   {"name": "夜討名手", "valor": 4, "desc": "夜襲成功率 +15%；迂迴傷害 ×1.1", "battle": {"flank_dealt": 1.1}, "night": 0.15},
+    "envoy":    {"name": "外交僧", "valor": 0, "desc": "全國勸降成功率 +12%、調略成功率 +10%（同類大將不疊加）", "battle": {}, "persuade": 0.12, "plot": 0.1},
 }
 SURNAMES = ("佐久", "真山", "鬼庭", "柿崎", "山縣", "馬淵", "內藤", "高阪", "原田", "鳥居", "本多", "榊原", "井上", "酒井", "蜂須", "前野",
             "黑川", "竹中", "藤堂", "加賀", "片倉", "留守", "直江", "甘粕", "宇佐", "島崎", "長曾", "吉弘", "高橋", "立花", "小早", "吉良",
@@ -237,6 +255,9 @@ HIRED = {"name": "雇船", "speed": 0, "attack": 0.8, "defense": 0.75}
 PACES = {
     "normal": {"name": "常行", "desc": "一般行軍"},
     "forced": {"name": "強行軍", "desc": "速度 ×1.5，但每天士氣 -6，會戰開始時體力只有 60", "speed": 1.5, "morale": 6, "stamina": 60},
+    "fortify": {"name": "築陣", "desc": "原地挖壕立柵（在路上、敵城下都可以），三天完成。被攻擊時少受 20% 傷害，圍攻效率降低三成；移動後作廢，主動攻擊時無效",
+                "speed": 0},
+    "patrol": {"name": "巡航", "desc": "在海路中途下錨封鎖兩端的港口：敵方港口收入最多減半，並抽取帆別錢。要全隊搭乘自己的船"},
     "ambush": {"name": "埋伏", "desc": "原地不動（在路上也可以）。地形掩蔽 0.3 以上時敵軍看不見，且主動攻擊時為奇襲", "speed": 0},
 }
 SIEGES = {
@@ -244,6 +265,10 @@ SIEGES = {
     "storm":    {"name": "強攻", "desc": "攻城力 ×1.8，但攻城方依城格每日損失兵力", "power": 1.8},
     "encircle": {"name": "包圍", "desc": "攻城力 ×0.3；戰力勝過守軍時斷其補給，城內存糧耗盡後城防每日 -25%、守軍斷糧", "power": 0.3},
     "raid":     {"name": "掠奪", "desc": "不攻城，改為奪取金錢與米、補充 2 天兵糧，並降低民忠", "power": 0.0},
+    "mine":     {"name": "坑道", "desc": "只有黑鍬眾出力，但攻城力加倍、守軍只能擋下一半，不受城格影響；每天坍方損失 1%。水城與濕地不能挖", "power": 0.0,
+                 "needs": ["siegecraft"]},
+    "flood":    {"name": "水攻", "desc": "築堤引水：進度依人數與城防，雨天加快，每天花 100 金。淹水後城內存糧每天多減 3 天、城防 -6%、守軍士氣 -12，守軍擋不住。限河川、濕地與水城，結冰時停工",
+                 "power": 0.0, "needs": ["civil"]},
 }
 ENCIRCLE_DECAY = 0.25
 RAID = {"gold": 1.0, "rice": 1.0, "loyalty": 6, "food": 2, "scale": 200}      # 人數達 scale 時掠奪量為該城一日所得的全額
@@ -258,4 +283,6 @@ PLOTS = {
     "arson":    {"name": "燒糧", "cost": 250, "chance": 0.5, "desc": "目標國損失 15% 存米（最多 1500），目標城存糧減半", "rice": 0.15, "limit": 1500},
     "traitor":  {"name": "內應", "cost": 400, "chance": 0.4, "desc": "目標城城防 -30%", "defense": 0.3},
     "rumor":    {"name": "流言", "cost": 200, "chance": 0.55, "desc": "目標城內該國部隊士氣 -20", "morale": 20},
+    "persuade": {"name": "勸降", "cost": 800, "chance": 0.1, "siege": 0.2, "hungry": 0.2, "desc": "勸相鄰的中立城，或民忠低於 45、沒有駐軍的他國城池直接歸順，城防與建築都保留。威信越高越容易；居城不會投降",
+                 "loyalty": 45},
 }

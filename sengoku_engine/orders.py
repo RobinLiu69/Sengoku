@@ -73,7 +73,11 @@ class Orders:
 
     def order_siege(self, faction, order):
         army = faction.army(order.get("army"))
-        army.siege_mode = lookup(SIEGES, order.get("mode"), "攻城方式 mode")
+        mode = lookup(SIEGES, order.get("mode"), "攻城方式 mode")
+        for tech in SIEGES[mode].get("needs", ()):
+            if tech not in faction.techs:
+                raise RuleError(f"{SIEGES[mode]['name']}需要研究「{TECHS[tech]['name']}」({tech})")
+        army.siege_mode = mode
 
     def order_formation(self, faction, order):
         army = faction.army(order.get("army"))
@@ -115,7 +119,7 @@ class Orders:
         if len(army.squads) >= RULES["max_squads"] and all(s.loadout != key for s in army.squads):
             raise RuleError(f"部隊已有 {RULES['max_squads']} 支小隊")
         for item in self.purchase(faction, city, [spec]):
-            army.add(item, faction.training(city), faction.bonus.get("morale", 0))
+            army.add(item, faction.training(city), faction.pride)
 
     def order_reinforce(self, faction, order):
         army, squad = faction.squad(order.get("squad"))
@@ -328,8 +332,10 @@ class Orders:
         city, plot = self.cities[lookup(self.cities, order.get("city"), "城池 city")], PLOTS[act]
         if faction.plotted >= REALM["plots"]:
             raise RuleError(f"每天最多 {REALM['plots']} 次調略")
-        if city.owner in (None, faction.id):
+        if city.owner == faction.id or (city.owner is None and act != "persuade"):
             raise RuleError("只能對他國的城池調略")
+        if act == "persuade":
+            self.can_persuade(faction, city)
         if self.friendly(faction.id, city.owner):
             raise RuleError("與對方訂有盟約，不能調略")
         if city.id not in self.vision(faction):
@@ -367,6 +373,7 @@ class Orders:
         pact["until"] = other.pacts[faction.id]["until"] = end
         for city in self.owned(faction.id):
             city.loyalty = max(0.0, city.loyalty - REALM["break_loyalty"])
+        faction.esteem(REALM["prestige"]["break"])
         self.event("pact", f"{faction.name}背棄與{other.name}的{PACTS[pact['kind']]['name']}", [faction.id, other.id],
                    faction=faction.id, by=other.id, act="break", kind=pact["kind"], until=end)
 

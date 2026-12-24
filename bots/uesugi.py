@@ -1,4 +1,4 @@
-"""陪練：上杉流。少而精的武士與車懸之陣，以預備隊輪番接戰。
+"""陪練：上杉流。家格高，威信與勸降並用；少而精的武士與車懸之陣，以預備隊輪番接戰。
 
 由 tools/make_bots.py 產生；可以當作範例閱讀，但要修改請改 tools/ 內的原始檔。
 """
@@ -18,6 +18,10 @@ AMBUSH = False
 VOLLEY = True
 FEINT = False
 PLOT = []
+PERSUADE = 0.25
+NIGHT = 0.75
+PATROL = False
+STAND = False
 LIKES = ['market', 'mine', 'capital']
 FORM = ['kurumagakari', 'gyorin']
 FORMS = ['gyorin', 'kakuyoku', 'koyaku', 'engetsu']
@@ -25,13 +29,15 @@ MARCH_FORM = 'gyorin'
 HOME_BUILD = ['market', 'dojo', 'paddy', 'barracks', 'school']
 FRONT_BUILD = ['yagura', 'barracks', 'walls', 'granary']
 ARMY_NAMES = ['一番隊', '二番隊', '三番隊', '四番隊', '五番隊']
-LEADERS = ['fierce', 'steadfast', 'fierce', 'rider']
-DOCTRINE = 'martial'
+LEADERS = ['envoy', 'steadfast', 'fierce', 'rider']
+DOCTRINE = 'court'
 RESEARCH = ['rakuichi', 'drill', 'irrigation', 'smithing', 'eight_formations', 'retainers', 'swordsmith', 'kenchi', 'tosei', 'council', 'horsemanship', 'masonry', 'siegecraft', 'heino']
 KITS = {              # 每個角色想要的裝備，由好到差；取得不到就用下一套
-    "front": [("samurai", "jumonji", "tosei", "nobori"),
-              ("samurai", "naginata", "domaru", "nobori")],
-    "wing": [("cavalry", "katana", "domaru", "none")],
+    "front": [("ashigaru", "nagae_yari", "okegawa", "nobori"),
+              ("ashigaru", "nagae_yari", "domaru", "nobori"),
+              ("ashigaru", "yari", "domaru", "nobori")],
+    "wing": [("samurai", "jumonji", "tosei", "nobori"),
+             ("samurai", "naginata", "domaru", "nobori")],
     "rear": [("archer", "daikyu", "haraate", "none"),
              ("archer", "yumi", "none", "none")],
     "siege": [("engineer", "kakeya", "haraate", "hashigo"),
@@ -40,12 +46,12 @@ KITS = {              # 每個角色想要的裝備，由好到差；取得不�
                 ("samurai", "katana", "domaru", "none")],
 }
 OPENING = [
-    ('毘沙門', 'fierce', {'front': 0.6, 'rear': 0.4}, 360),
+    ('毘沙門', 'fierce', {'front': 0.4, 'wing': 0.25, 'rear': 0.35}, 390),
     ('先手一', None, {'siege': 1}, 140),
     ('先手二', None, {'siege': 1}, 130),
 ]
 SHARES = [
-    {'front': 0.45, 'reserve': 0.25, 'rear': 0.3},
+    {'front': 0.35, 'wing': 0.25, 'reserve': 0.1, 'rear': 0.3},
     {'front': 0.4, 'rear': 0.3, 'siege': 0.3},
 ]
 
@@ -117,6 +123,25 @@ def upgrade(squad, me, city):
             cost = sum(i["cost"] - o["cost"] * RULES["equip_refund"] for i, o in zip(items, old) if i is not o)
             return dict(zip(("weapon", "armor", "gear"), option[1:])), max(0, cost)
     return None
+
+
+def persuasion(state, c, armies):
+    """估計勸降這座城的成功率；條件不合時為 0。"""
+    me, city, rule = state["me"], state["cities"][c], CATALOG["plots"]["persuade"]
+    mine = [a for a in armies if a["city"] == c]
+    others = [a for a in state["enemy_armies"] if a["city"] == c]
+    if not any(state["cities"][n]["owner"] == "me" for n in city["neighbors"]) or not city["visible"] or others:
+        return 0
+    chance = rule["chance"] + rule["siege"] * bool(mine) + rule["hungry"] * (city["stores"] <= 0) + (me["prestige"] - 50) * REALM["prestige"]["persuade"]
+    chance += sum(CATALOG["techs"][t]["effects"].get("persuade", 0) for t in me["techs"])
+    chance += CATALOG["doctrines"][me["doctrine"]]["effects"].get("persuade", 0) if me["doctrine"] else 0
+    chance += CATALOG["leaders"]["envoy"]["persuade"] * any(a["leader"] and a["leader"]["kind"] == "envoy" for a in armies)
+    if city["owner"] != "neutral":
+        if city["loyalty"] >= rule["loyalty"]:
+            return 0
+        rival = state["factions"][city["owner"]]["prestige"]
+        chance += (rule["loyalty"] - city["loyalty"]) * 0.01 - (rival - 50) * REALM["prestige"]["persuade"]
+    return chance
 
 
 def spot(army):
@@ -271,6 +296,8 @@ def command(state):
                 if 2.2 * lead[c] / speed > a["max_food"] - 2:       # 離開領地後來回都要吃飯
                     continue
                 worth = cities[c]["income"] + 0.4 * cities[c]["farm"] + 25 * (cities[c]["trait"] in LIKES or cities[c]["castle"] in LIKES)
+                if state["snow"][cities[c]["region"]] > 5:          # 深雪中行軍太慢，先打別的
+                    worth *= 0.6
                 score = worth / days / (1 + 0.8 * (helpers > 0 and not guard)) * (1.3 if cities[c]["owner"] != "neutral" else 1)
                 if best is None or score > best[0] or (score == best[0] and c < best[1]):
                     best = (score, c)
@@ -281,6 +308,16 @@ def command(state):
             goal = here
             if home and AMBUSH and any(n in danger for n in cities[here]["neighbors"]):
                 pace = "ambush"
+            elif here in border and risk(here) > 0.3 * power:                               # 圍城時築陣，防備援軍
+                pace = "fortify"
+            elif home and PATROL and cities[here]["port"] and a["food"] >= a["max_food"] - 1:       # 出海封鎖敵港
+                room = sum(CATALOG["ships"][s]["crew"] * n for s, n in me["ships"].items())
+                lanes = [n for n, kind in cities[here]["roads"].items() if kind == "sea" and cities[n]["owner"] not in ("me", "neutral", *friends)]
+                if lanes and room >= a["soldiers"] >= 150 and not danger.get(here):
+                    goal, pace = max(lanes, key=lambda n: (cities[n]["income"], n)), "patrol"
+                    me["ships"] = {}
+        if a["at_sea"] and a["pace"] == "patrol" and not a["hired"] and a["food"] > 4:
+            goal, pace = a["destination"] or goal, "patrol"
         claimed[goal] = claimed.get(goal, 0) + power
         stuck = goal != here and LAST.get(a["id"]) == (here, goal)      # 昨天就想去卻還在原地：多半是渡海的錢不夠，改走陸路
         LAST[a["id"]] = (here, goal)
@@ -294,6 +331,13 @@ def command(state):
             held = inside.get(goal, 0) / max(1, claimed[goal])      # 守軍太多時攻不動，改為斷糧
             mode = "encircle" if held > 0.25 or (city["defense"] > a["siege"] * 14 and a["food"] > city["stores"] + 6) else (
                 "storm" if a["siege"] < city["defense"] <= force * STORM and CATALOG["castles"][city["castle"]]["storm"] <= 0.06 else RAID if city["owner"] != "neutral" and city["defense"] > a["siege"] * 9 else "siege")
+            sappers = sum(s["soldiers"] for s in a["squads"] if s["unit"] == "engineer")
+            if held > 0.25 and city["defense"] > 300:                # 守軍多的堅城：水攻或挖坑道
+                if "civil" in me["techs"] and (city["castle"] == "water" or city["terrain"] in ("river", "marsh")) \
+                        and state["temperature"][city["region"]] > 0 and gold > 500:
+                    mode = "flood"
+                elif "siegecraft" in me["techs"] and sappers * 8 > a["siege"] and city["castle"] != "water" and city["terrain"] != "marsh":
+                    mode = "mine"
             if mode != a["siege_mode"]:
                 orders.append({"type": "siege", "army": a["id"], "mode": mode})
         best_form = MARCH_FORM if a["at_sea"] is False else a["formation"]
@@ -301,7 +345,11 @@ def command(state):
             orders.append({"type": "formation", "army": a["id"], "formation": best_form})
 
     # ---- 調略
-    if PLOT and gold > 1800:
+    asked = max(border, key=lambda c: (persuasion(state, c, armies), c), default=None)
+    if gold > 2000 and asked and persuasion(state, asked, armies) >= PERSUADE:
+        orders.append({"type": "plot", "city": asked, "act": "persuade"})
+        gold -= CATALOG["plots"]["persuade"]["cost"]
+    elif PLOT and gold > 1800:
         marks = [c for c in border if cities[c]["visible"] and cities[c]["owner"] != "neutral"]
         if marks:
             c = max(marks, key=lambda c: (claimed.get(c, 0) > 0, cities[c]["defense"], c))
@@ -337,6 +385,9 @@ def engage(state):
             answer[f] = "attack" if ratio * (1 - state["wall"]) ** 1.3 >= BRAVE else "hold" if ratio > 0.8 else "avoid"
         else:
             answer[f] = "attack" if ratio >= BRAVE else "hold" if ratio > 0.75 else "avoid"
+        # 夜襲：把握大的時候，兵力稍少也敢打
+        if state["night_chance"].get(f, 0) >= NIGHT and state["terrain"] != "sea" and ratio * (1 - 0.6 * state["wall"]) ** 1.3 >= BRAVE - 0.25:
+            answer[f] = "night"
     return answer
 
 
@@ -348,6 +399,9 @@ def battle(state):
     orders, turn = {}, state["round"]
     if turn >= 2 and state["my_power"] < 0.4 * state["enemy_power"] and not state["defending"]:
         # 沒有勝算：前排先留下來殿後，讓其他人離開，下一回合再跟著撤
+        guards = sorted((s for s in mine if s["row"] == "front"), key=lambda s: (s["soldiers"], s["id"]))
+        if STAND and guards and guards[0]["start_soldiers"] <= 0.3 * sum(s["start_soldiers"] for s in mine) and turn <= 7:
+            return {"all": "retreat", guards[0]["id"]: "stand"}
         others = [s for s in mine if s["row"] != "front"]
         if not others or turn >= 7:
             return {"all": "retreat"}
@@ -363,6 +417,11 @@ def battle(state):
         wanted = [f for f in wanted if f in table and (not table[f]["needs"] or f in KNOWN)]
         if wanted:
             orders["formation"] = wanted[-1]
+        # 一騎討：挑武藝比我方差的敵將叫陣
+        champion = max(state["my_leaders"], key=lambda g: (g["valor"], g["army"]), default=None)
+        prey = [g for g in state["enemy_leaders"] if champion and g["valor"] < champion["valor"]]
+        if prey:
+            orders["duel"] = max(prey, key=lambda g: (g["level"], g["army"]))["army"]
     riders = sum(e["power"] for e in foes if e["mounted"] and e["row"] != "reserve") > 0.25 * state["enemy_power"]
     chargers = any(e["last_order"] == "charge" for e in foes)
     for s in mine:

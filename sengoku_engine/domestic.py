@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .catalog import RULES
 from .climate import date
+from .model import RuleError
 from .realm import BUILDINGS, HARVESTS, PACES, PACTS, PLOTS, REALM, SEASONS, TECHS
 
 
@@ -48,10 +49,10 @@ class Domestic:
                     continue
                 kind, limit = offer["kind"], REALM["max_pacts"][offer["kind"]]
                 del faction.offers[other], partner.offers[faction.id]
-                if any(sum(p["kind"] == kind for o, p in f.pacts.items() if o not in (faction.id, other)) >= limit
-                       for f in (faction, partner)):
+                if any(sum(p["kind"] == kind for o, p in f.pacts.items() if o not in (faction.id, other))
+                       >= limit + (f.bonus.get("truces", 0) if kind == "truce" else 0) for f in (faction, partner)):
                     for f in (faction, partner):
-                        self.problem(f.id, f"{PACTS[kind]['name']}未成立：有一方的{PACTS[kind]['name']}已達上限 {limit}")
+                        self.problem(f.id, f"{PACTS[kind]['name']}未成立：有一方的{PACTS[kind]['name']}已達上限")
                     continue
                 until = self.day + min(offer["days"], back["days"])
                 faction.pacts[other] = {"kind": kind, "until": until}
@@ -60,9 +61,54 @@ class Domestic:
                            faction=faction.id, by=other, act="sign", kind=kind, until=until)
 
     # ---------------------------------------------------------------- 調略
+    def can_persuade(self, faction, city):
+        """勸降的條件：與我方領地相鄰；他國的城還要民忠低、沒有駐軍，而且不是居城。"""
+        if not any(self.cities[n].owner == faction.id for n in city.neighbors):
+            raise RuleError("只能勸降與我方城池相鄰的城")
+        if city.owner:
+            if city.loyalty >= PLOTS["persuade"]["loyalty"]:
+                raise RuleError(f"{city.name}民忠太高，不會投降")
+            if city.id == self.factions[city.owner].home:
+                raise RuleError("居城不會投降")
+            if self.guards(city):
+                raise RuleError(f"{city.name}有守軍，不會投降")
+        if any(self.armies_in(city.id, other) for other in self.factions if other not in (faction.id, city.owner)):
+            raise RuleError(f"{city.name}已被其他國家包圍")
+
+    def persuasion(self, faction, city):
+        """勸降成功率：看雙方威信、民忠與兵臨城下的程度。"""
+        chance = PLOTS["persuade"]["chance"] + faction.bonus.get("persuade", 0) - city.fx.get("guard", 0)
+        chance += max([a.leader.trait("persuade") for a in faction.armies if a.leader], default=0)
+        chance += faction.standing * REALM["prestige"]["persuade"]
+        chance += PLOTS["persuade"]["siege"] * bool(self.armies_in(city.id, faction.id)) + PLOTS["persuade"]["hungry"] * (city.stores <= 0)
+        if city.owner:
+            chance += (PLOTS["persuade"]["loyalty"] - city.loyalty) * 0.01
+            chance -= self.factions[city.owner].standing * REALM["prestige"]["persuade"]
+        return min(0.9, max(0.02, chance))
+
+    def persuade(self, faction, city):
+        """勸降：成功時城池直接歸順，城防、建築都保留。"""
+        victim, done = self.factions.get(city.owner), self.rng.random() < self.persuasion(faction, city)
+        if done:
+            defense, stores = city.defense, city.stores
+            if victim:
+                victim.stats["fallen"] += 1
+                victim.fallen_by = faction.id
+                victim.esteem(REALM["prestige"]["turned"])
+            self.hand_over(city, faction.id, max(50.0, city.loyalty))
+            city.defense, city.stores = min(defense, float(city.max_defense)), min(stores, city.max_stores)
+            faction.stats["persuaded"] += 1
+        self.event("plot", f"{faction.name}勸降{city.name}" + (f"（{victim.name}）" if victim else "") + f"，{'開城歸順' if done else '遭到拒絕'}",
+                   [faction.id, *([victim.id] if victim else [])], city=city.id, faction=faction.id, act="persuade", success=done,
+                   **({"by": victim.id} if victim else {}))
+
     def scheme(self, faction, city, act):
+        if act == "persuade":
+            self.persuade(faction, city)
+            return
         plot, victim = PLOTS[act], self.factions[city.owner]
-        chance = plot["chance"] + faction.bonus.get("plot", 0) - city.fx.get("guard", 0)
+        chance = plot["chance"] + faction.bonus.get("plot", 0) - city.fx.get("guard", 0) + faction.standing * REALM["prestige"]["plot"]
+        chance += max([a.leader.trait("plot") for a in faction.armies if a.leader], default=0)
         chance -= 0.2 if any(a.stealth for a in self.armies_in(city.id, victim.id)) else 0
         chance += 0.15 if any(a.stealth for a in self.armies_in(city.id, faction.id)) else 0
         done = self.rng.random() < min(0.95, max(0.05, chance))
@@ -90,14 +136,37 @@ class Domestic:
         income, farm = dict.fromkeys(self.factions, 0), dict.fromkeys(self.factions, 0.0)
         season, climate = SEASONS[date(self.day)[1]]["farm"], self.climate
         crop = {region: season * HARVESTS[kind]["farm"] for region, kind in climate.harvest.items()}
+        blockades = self.blockades()
         for city in self.cities.values():
             owner = city.owner
             if owner:
                 owned[owner].append(city.id)
                 if not self.strangers(city.id, owner):
                     income[owner] += city.income
+                    if city.id in blockades:
+                        rule = REALM["blockade"]
+                        for fid, share in blockades[city.id].items():
+                            income[owner] -= round(city.income * rule["cut"] * share)
+                            income[fid] += round(city.base_income * rule["toll"] * share)
                     farm[owner] += city.farm * crop[city.region]
         return owned, income, {fid: round(rice) for fid, rice in farm.items()}
+
+    def blockades(self):
+        """海上封鎖：{港口城: {封鎖的國家: 程度 0~1}}。巡航的部隊要全隊搭自己的船；多國封鎖同一港時依人數分配。"""
+        found = {}
+        for faction in self.factions.values():
+            for army in faction.armies:
+                if army.pace != "patrol" or not army.at_sea or army.hired:
+                    continue
+                for cid in (army.road["from"], army.road["to"]):
+                    owner = self.cities[cid].owner
+                    if owner and owner != faction.id and not self.friendly(owner, faction.id):
+                        row = found.setdefault(cid, {})
+                        row[faction.id] = row.get(faction.id, 0) + army.soldiers / REALM["blockade"]["scale"]
+        for cid, row in found.items():
+            total = max(1.0, sum(row.values()))
+            found[cid] = {fid: share / total for fid, share in row.items()}
+        return found
 
     @staticmethod
     def tax_rate(faction):
@@ -139,7 +208,9 @@ class Domestic:
     def end_of_day(self):
         _, income, farm = self.domains()
         unrest = {}
+        self.collect_tolls()
         for faction in self.alive():
+            self.uphold(faction)
             faction.traded = faction.plotted = 0
             faction.gold += income[faction.id]
             faction.rice += farm[faction.id]
@@ -159,9 +230,37 @@ class Domestic:
         for city in self.cities.values():
             self.tend(city, unrest.get(city.owner, 0))
 
+    def collect_tolls(self):
+        """記錄海上封鎖抽得的帆別錢；金額已計入 domains() 的收入。"""
+        for cid, row in self.blockades().items():
+            city, rule = self.cities[cid], REALM["blockade"]
+            if self.strangers(cid, city.owner):
+                continue
+            for fid, share in row.items():
+                toll = round(city.base_income * rule["toll"] * share)
+                self.factions[fid].stats["tolls"] += toll
+                self.event("blockade", f"{self.name(fid)}封鎖{city.name}的港口，抽得帆別錢 {toll} 金", [fid, city.owner],
+                           city=cid, faction=fid, by=city.owner, gold=toll)
+
+    def uphold(self, faction):
+        """威信每日往基準值回復；領有京都時持續上升。影響士氣上限的整數部分改變時，重新計算全軍。"""
+        rule = REALM["prestige"]
+        goal = rule["start"] + faction.bonus.get("prestige", 0)
+        gap = goal - faction.prestige
+        faction.esteem(min(rule["drift"], max(-rule["drift"], gap)))
+        if any(c.trait == "capital" and c.owner == faction.id for c in self.cities.values()):
+            faction.esteem(rule["capital"])
+        if round(faction.standing * rule["morale"]) != faction.uplift:
+            faction.recount()
+
     def provision(self, faction, army, unpaid):
         """一支部隊過一天：吃飯、休息、欠餉逃兵、寒暑、駐地訓練。回傳國庫是否缺糧。"""
         army.stock(faction.bonus.get("food", 0))
+        if army.moved:
+            army.works = 0.0
+        elif army.pace == "fortify" and not army.at_sea:
+            diggers = sum(s.soldiers for s in army.squads if s.unit == "engineer") / max(1, army.soldiers)
+            army.works = min(1.0, army.works + RULES["works"]["daily"] * (1 + faction.bonus.get("works", 0) + diggers))
         home, hungry = self.shelter(army) and army.city not in self.encircled, False
         ration = army.soldiers * RULES["ration"]
         army.food = min(army.food, army.max_food)
@@ -215,6 +314,7 @@ class Domestic:
             change = rule["recover"] if city.loyalty < rule["goal"] else 0.0
             change += REALM["tax"][faction.tax]["loyalty"] + unrest - 0.5 * besieged
             change += city.fx.get("loyalty", 0) + city.kind.get("loyalty", 0) + faction.bonus.get("loyalty", 0)
+            change += faction.standing * REALM["prestige"]["loyalty"]
             city.loyalty = min(100.0, max(0.0, city.loyalty + change))
             if city.loyalty < rule["revolt"] and self.rng.random() < rule["chance"]:
                 self.revolt(city, faction)
@@ -222,6 +322,7 @@ class Domestic:
         bonus = faction.bonus if faction else {}
         city.recruit_left = city.recruit
         if not besieged:
+            city.dam = 0.0
             city.defense = min(float(city.max_defense), city.defense + city.max_defense * REALM["repair"])
             city.stores = min(city.max_stores, city.stores + 2)
             if city.project:

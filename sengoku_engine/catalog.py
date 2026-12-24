@@ -37,6 +37,12 @@ RULES = {
     "garrison": {"ratio": 0.45, "shoot": 0.015, "fallen": 0.35},   # 守軍戰力達攻方的 ratio ×（1 − 城牆）時完全守住；射擊損失；落城損失
     "breach": 1.1,             # 強襲有城牆的守軍時，第 2、3 倍人力的效率再 ×（1 − 此值 × 城牆）
     "trapped": 1.6,            # 前一天就被包圍的城，守軍敗走時追擊損失的倍率
+    "works": {"daily": 0.34, "shield": 0.2, "gap": 0.3},   # 築陣：每天完成的比例；完成時少受的傷害、圍攻效率的折減
+    "night": {"base": 0.45, "stealth": 0.2, "fog": 0.1, "cunning": 0.25, "watch": 0.2, "works": 0.15, "min": 0.1, "max": 0.9,
+              "wall": 0.6, "pursuit": 0.5},     # 夜襲成功率的各項加減；成功時城牆只剩幾成效果；夜間追擊的倍率
+    "duel": {"accept": 0.25, "luck": 6, "death": 0.4, "refuse": 4, "lose": 14, "win": 8, "exp": 10},   # 一騎討
+    "snow": {"fall": {"snow": 1.5, "blizzard": 3.0}, "max": 10, "slow": 0.08},     # 積雪深度：每天增加、上限、每層拖慢行軍的程度
+    "swell": {"rise": {"rain": 1.5, "storm": 4.0}, "max": 6, "fall": 1.0, "slow": 0.12},   # 河川增水：同上，只影響渡河道
     "dug_in": 0.9,             # 當天沒有移動的部隊，受到傷害的倍率
     "equip_refund": 0.5,       # 換裝時舊裝備的折抵比例
     "evade": {"base": 0.5, "speed": 0.15, "stealth": 0.15, "fog": 0.15, "min": 0.1, "max": 0.85,   # 避戰成功率
@@ -69,6 +75,7 @@ EFFECTS = {
     "polearm_taken":  ("mul", "受長柄傷害 ×{v}"),
     "flank_taken":    ("mul", "受迂迴傷害 ×{v}"),
     "pursuit_taken":  ("mul", "敗退時被追擊損失 ×{v}"),
+    "hunter":         ("mul", "追擊敗軍時一人抵 {v} 人"),
     "siege_mult":     ("mul", "攻城力 ×{v}"),
     "tiring":         ("mul", "體力消耗 ×{v}"),
     "morale":         ("add", "士氣上限 {v:+d}"),
@@ -124,6 +131,9 @@ UNITS = {
     "hatamoto": {"name": "旗本", "kind": "heavy", "cost": 17, "melee": 21, "ranged": 14, "defense": 17, "morale": 100,
                  "speed": 3, "siege": 1.0, "max_weight": 3, "weapons": ["polearm", "blade", "blunt", "bow"],
                  "effects": {"army_morale": 0.85}, "needs": ["tech:retainers"]},
+    "nobushi":  {"name": "野伏", "kind": "light", "cost": 4, "melee": 10, "ranged": 9, "defense": 7, "morale": 50,
+                 "speed": 4, "siege": 0.6, "max_weight": 1, "weapons": ["polearm", "blade", "bow", "thrown"],
+                 "effects": {"hunter": 2.0, "rough": 1.15, "pursuit_taken": 0.7}},
     "archer":   {"name": "弓兵", "kind": "missile", "cost": 6, "melee": 6, "ranged": 15, "defense": 7, "morale": 60,
                  "speed": 3, "siege": 0.8, "max_weight": 1, "weapons": ["bow", "blade"], "effects": {}},
     "ainu":     {"name": "蝦夷弓手", "kind": "missile", "cost": 8, "melee": 9, "ranged": 16, "defense": 8, "morale": 75,
@@ -348,6 +358,8 @@ WEATHER = {
     "blizzard": {"name": "大雪", "mods": {"horse": 0.7, "charge": 0.7, "bow": 0.5, "gun": 0.4, "thrown": 0.6, "cannon": 0.4},
                  "fire": 0.0, "march": 1.8, "sea": 0.06, "pursuit": 0.55},
 }
+# 夜戰：看不清楚，遠程武器與騎馬都不利，繞後的人不容易被發現
+NIGHT = {"bow": 0.65, "gun": 0.6, "thrown": 0.85, "cannon": 0.5, "horse": 0.85, "charge": 0.9, "flank": 1.2}
 # width：戰場正面。攻擊者達到目標人數的第 1、2、3… 倍時的效率；越窄，人多的優勢越小
 # cover：適合埋伏的程度；fire：火計成功率倍率；farm：農地倍率；pursuit：敗軍被追擊的損失倍率
 TERRAIN = {
@@ -384,6 +396,7 @@ ACTIONS = {
     "fire":     "火計",
     "rally":    "鼓舞",
     "shift":    "換排",
+    "stand":    "死守",
     "retreat":  "撤退",
 }
 TACTICS = {
@@ -434,9 +447,14 @@ TACTICS = {
     "pursuit_cap": 0.8,             # 追擊損失的上限
     "pursuit_head": 0.4,            # 殿軍每多撐一回合，先離開的小隊被追擊的損失再乘上此值
     "rearguard": 0.2,               # 殿軍人數達到敵軍的這個比例才有全額掩護，不足則按比例減少
+    "stand": 1.1,                   # 死守造成傷害
+    "stand_taken": 0.85,            # 死守時受到傷害
+    "stand_share": 0.35,            # 死守的人數不能超過我軍開戰人數的這個比例
+    "stand_cover": 2,               # 死守的小隊當殿軍時，一人抵幾人
+    "stand_doom": 0.9,              # 會戰打輸時，死守的小隊損失的比例
     "rout_morale": 0.15,            # 潰逃小隊戰後的最低士氣比例
     "victory_morale": 10,           # 勝方小隊戰後恢復士氣
 }
 # 每個動作每回合消耗的體力
 STAMINA = {"attack": 5, "charge": 12, "flank": 10, "guard": 2, "volley": 5, "skirmish": 8, "feint": 7, "fire": 5,
-           "rally": 0, "shift": 4, "retreat": 4, "wait": 0, "reload": 1}
+           "rally": 0, "shift": 4, "stand": 5, "retreat": 4, "wait": 0, "reload": 1}

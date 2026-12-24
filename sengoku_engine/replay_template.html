@@ -253,9 +253,9 @@ for (const group of [A, C]) for (const [i, x] of group.entries()) {
 for (const n of N) { n.history = n.history.map(sums); n.realm = track(n.realm); n.armies = []; }
 A.forEach((a, i) => { a.i = i; a.first = a.spot.d[0]; a.battles = []; N[a.f].armies.push(i); });
 const REGIONS = Object.keys(D.weather);
-const sky = {}, warmth = {};
-for (const r of REGIONS) { sky[r] = track(D.weather[r]); warmth[r] = sums(D.temperature[r]); }
-const H = { cities: 0, men: 1, gold: 2, income: 3, value: 4, rice: 5, farm: 6, study: 7, techs: 8, power: 9, ships: 10 };
+const sky = {}, warmth = {}, snow = {}, swell = {};
+for (const r of REGIONS) { sky[r] = track(D.weather[r]); snow[r] = track(D.snow[r]); swell[r] = track(D.swell[r]); warmth[r] = sums(D.temperature[r]); }
+const H = { cities: 0, men: 1, gold: 2, income: 3, value: 4, rice: 5, farm: 6, study: 7, techs: 8, power: 9, ships: 10, prestige: 11 };
 const stat = (f, day, k) => N[f].history[H[k]][day] ?? 0;
 const alive = (f, day) => stat(f, day, 'cities') > 0;
 const present = (a, day) => a.first <= day && day <= a.last;
@@ -386,7 +386,7 @@ const richest = Math.max(...C.map(c => Math.max(...c.income.v)));
 const MODES = {
   power: { name: '勢力', fill: (i, o) => o < 0 ? ['#39435c', .55] : [N[o].color, focus >= 0 && o !== focus ? .22 : .82] },
   terrain: { name: '地形', fill: i => [SOIL[C[i].terrain], .85], glyph: c => GROUND[c.terrain], legend: () => Object.keys(SOIL).map(k => [SOIL[k], `${GROUND[k]} ${word('terrain', k)}`]) },
-  weather: { name: '天候', fill: i => [heat(warmth[C[i].region][at]), .85], legend: () => [[heat(-12), '−12°C'], [heat(1), '1°C'], [heat(14), '14°C'], [heat(33), '33°C']] },
+  weather: { name: '天候', fill: i => [heat(warmth[C[i].region][at]), .85], glyph: c => val(snow[c.region], at) >= 3 ? '雪' : val(swell[c.region], at) >= 3 ? '漲' : '', legend: () => [[heat(-12), '−12°C'], [heat(1), '1°C'], [heat(14), '14°C'], [heat(33), '33°C']] },
   loyalty: { name: '民忠', fill: i => [gilt(val(C[i].loyalty, at) / 100), .9], legend: () => [0, 25, 50, 75, 100].map(v => [gilt(v / 100), v]) },
   income: { name: '收入', fill: i => [gilt((val(C[i].income, at) / richest) ** .7), .9], legend: () => [0, .25, .5, 1].map(v => [gilt(v ** .7), Math.round(v * richest)]) },
 };
@@ -434,7 +434,7 @@ function drawLand() {
   skies.forEach(s => {
     s.g.setAttribute('visibility', mode === 'weather' ? 'visible' : 'hidden');
     s.g.setAttribute('transform', `translate(${s.x} ${s.y}) scale(${k})`);
-    s.a.textContent = `${D.region[s.r]}　${word('weather', val(sky[s.r], at))}`; s.b.textContent = `${warmth[s.r][at]}°C`;
+    s.a.textContent = `${D.region[s.r]}　${word('weather', val(sky[s.r], at))}`; s.b.textContent = `${warmth[s.r][at]}°C${val(snow[s.r], at) ? `　積雪 ${val(snow[s.r], at)}` : ''}${val(swell[s.r], at) >= 2 ? '　河水上漲' : ''}`;
   });
   towns.forEach((t, i) => {
     const show = close || mode === 'terrain';
@@ -477,10 +477,10 @@ function drawArmies() {
       const g = sv('g', { class: 'army', 'data-pick': `army:${a.i}` }), s = sv('g');
       const pole = sv('path', { d: 'M-8 -23V3', stroke: '#fff', 'stroke-width': 1.6 }), flag = sv('path', { fill: N[a.f].color, stroke: '#fff', 'stroke-width': 1.3, 'stroke-linejoin': 'round' });
       const glyph = sv('text', { class: 'glyph', 'font-size': 12.5, fill: ink(N[a.f].color), x: 1, y: -14.5 }), star = sv('circle', { cx: -8, cy: -24.5, r: 3, fill: '#ffd97a', stroke: '#0b1120', 'stroke-width': .8 });
-      const hull = sv('path', { d: 'M-14 1H14L9 8H-9Z', fill: '#4a3420', stroke: '#fff', 'stroke-width': 1.2 }), count = sv('text', { class: 'tag', style: 'text-anchor:start' });
-      s.append(sv('rect', { x: -13, y: -27, width: 27, height: 33, fill: 'transparent' }), pole, flag, glyph, star, hull);
+      const hull = sv('path', { d: 'M-14 1H14L9 8H-9Z', fill: '#4a3420', stroke: '#fff', 'stroke-width': 1.2 }), fence = sv('path', { d: 'M-13 8V-1L-10 -4L-7 -1V8M-4 8V-1L-1 -4L2 -1V8M5 8V-1L8 -4L11 -1V8M-15 3H13', fill: 'none', stroke: '#e6bd66', 'stroke-width': 1.7 }), count = sv('text', { class: 'tag', style: 'text-anchor:start' });
+      s.append(sv('rect', { x: -13, y: -27, width: 27, height: 33, fill: 'transparent' }), pole, flag, glyph, star, hull, fence);
       g.append(s, count); armyLayer.append(g);
-      flags.set(a.i, m = { g, s, flag, glyph, star, hull, count });
+      flags.set(a.i, m = { g, s, flag, glyph, star, hull, fence, count });
     }
     const [x0, y0] = place(a, at), squads = val(a.squads, at), n = men(a, at), state = val(a.state, at), spot = val(a.spot, at);
         const size = Math.max(.72, Math.min(1.75, .55 + Math.sqrt(n) / 48)) * scale * (close ? 1 : .82);
@@ -494,6 +494,7 @@ function drawArmies() {
     m.glyph.textContent = pixels(12.5 * size) > 7.5 ? mainArm(squads) : '';
     m.star.setAttribute('visibility', val(a.leader, at) ? 'visible' : 'hidden');
     m.hull.setAttribute('visibility', state & 2 ? 'visible' : 'hidden');
+    m.fence.setAttribute('visibility', val(a.works, at) >= .3 ? 'visible' : 'hidden');
     m.count.textContent = [close || a.f === focus || a.i === chosen ? big(n) : '', more ? `＋${more} 隊` : ''].filter(Boolean).join(' ');
     m.count.setAttribute('font-size', 12 * scale); m.count.setAttribute('x', 15 * size); m.count.setAttribute('y', -10 * size);
   }
@@ -539,7 +540,7 @@ function drawFights(moving) {
   fightLayer.replaceChildren(...battlesOn[at].filter(b => focus < 0 || b.sides.some(s => s.f === focus)).flatMap(b => {
     const [x, y] = fightSpot(b), g = sv('g', { 'data-pick': `battle:${b.i}`, transform: `translate(${x} ${y}) scale(${k})` });
     g.append(sv('circle', { class: 'wave', r: 13 }));
-    if (!moving) g.append(sv('circle', { cy: 13, r: 10, fill: '#a5281f', stroke: '#fff', 'stroke-width': 1.5 }), sv('text', { class: 'glyph', y: 13.5, 'font-size': 12, fill: '#fff' }, b.kind === 'sea' ? '海' : '戰'));
+    if (!moving) g.append(sv('circle', { cy: 13, r: 10, fill: '#a5281f', stroke: '#fff', 'stroke-width': 1.5 }), sv('text', { class: 'glyph', y: 13.5, 'font-size': 12, fill: '#fff' }, b.kind === 'sea' ? '海' : b.night ? '夜' : '戰'));
     return g;
   }));
 }
@@ -653,7 +654,7 @@ const cityLink = c => link(C[c].name, () => open('city', c));
 const armyRow = a => el('button', { type: 'button', onclick: () => open('army', a.i) }, chip(a.f), `${N[a.f].name}「${val(a.name, at)}」`, el('span', { class: 'end num' }, `${big(men(a, at))} 人・戰力 ${big(val(a.power, at))}`));
 const battleRow = (b, f) => { const s = b.sides.find(x => x.f === f); return el('button', { type: 'button', onclick: () => open('battle', b.i, b.d) }, el('span', { class: 'when num' }, dayName(b.d)), `${b.place}　對 ${b.sides.filter(x => x.f !== f).map(x => N[x.f].name).join('、')}`, el('span', { class: `end ${{ win: 'good', lose: 'bad' }[s?.result] || ''}` }, RESULT[s?.result] ?? '')); };
 const eventRow = e => el('button', { type: 'button', class: e.day === at ? 'now' : '', onclick: () => { stop(); at = e.day; refresh(); if (e.city >= 0 && view.w < box.w) lookAt(C[e.city].x, C[e.city].y); } }, el('span', { class: 'when num' }, dayName(e.day)), el('span', { class: `e-${e.type}` }, e.text));
-const weatherLine = r => [term('weather', val(sky[r], at)), ` ${warmth[r][at]}°C`];
+const weatherLine = r => [term('weather', val(sky[r], at)), ` ${warmth[r][at]}°C`, val(snow[r], at) ? `・積雪 ${val(snow[r], at)}` : '', val(swell[r], at) ? `・增水 ${val(swell[r], at)}` : ''];
 const gearText = k => [K[k][1], K[k][2], K[k][3]].map((id, j) => id === 'none' ? null : term(['weapon', 'armor', 'gear'][j], id)).filter(Boolean).flatMap((t, j) => j ? ['・', t] : [t]);
 
 function formationMap(squads, color, id) {     // 布陣圖：寬度依人數比例
@@ -680,7 +681,7 @@ const CARDS = {
       el('p', {}, parked ? ['駐於 ', cityLink(spot)] : [cityLink(spot[0]), ' → ', cityLink(spot[1]), ` 途中 ${Math.round(spot[2] * 100)}%，${lane ? lane[4] || word('route', lane[3]) : ''}`], goal >= 0 && goal !== spot ? ['　目標 ', cityLink(goal)] : null),
       gone ? el('p', { class: 'bad' }, at < a.first ? `這支部隊在第 ${a.first} 天才成軍` : `這支部隊在第 ${a.last} 天之後消失（覆滅或併入他隊），以下是最後的狀態`) : null,
       el('div', { class: 'tags' }, link(N[a.f].name, () => open('nation', a.f)), el('span', {}, term('pace', get('pace'))), el('span', {}, '攻城：', term('siege', get('siege_mode'))),
-        state & 1 ? el('span', { class: 'warn' }, '敗退中') : null, state & 2 ? el('span', {}, '海上') : null, state & 4 ? el('span', {}, '敵軍看不見') : null, el('span', {}, weatherLine(c.region))),
+        get('works') ? el('span', { 'data-tip': '陣地\n受到傷害最多 -20%、圍攻效率最多 -30%，移動後作廢' }, `陣地完成 ${Math.round(get('works') * 100)}%`) : null, state & 1 ? el('span', { class: 'warn' }, '敗退中') : null, state & 2 ? el('span', {}, '海上') : null, state & 4 ? el('span', {}, '敵軍看不見') : null, el('span', {}, weatherLine(c.region))),
       el('div', { class: 'tiles' }, tile('兵力', big(n)), tile('戰力', big(get('power'))), tile('攻城力/日', big(get('siege'))), tile('速度', get('speed'))),
       meter('兵糧', food, get('max_food'), `${food} / ${get('max_food')} 天`), meter('士氣', avg(3), top, `${Math.round(avg(3))} / ${Math.round(top)}`), meter('練度', avg(5), 100, Math.round(avg(5)), 0),
       h3('大將'), boss ? el('p', {}, `${boss[1]}　`, term('leader', boss[0]), `　Lv.${boss[2]}`) : el('p', { class: 'mute' }, '沒有大將'),
@@ -708,6 +709,7 @@ const CARDS = {
       el('div', { class: 'tags' }, el('span', {}, term('castle', c.castle)), el('span', {}, term('terrain', c.terrain)), c.trait === 'none' ? null : el('span', {}, term('trait', c.trait)), c.port ? el('span', {}, '港口') : null, el('span', {}, weatherLine(c.region))),
       el('div', { class: 'tiles' }, tile('日收入', get('income')), tile('農產（平季）', get('farm')), tile('每日徵兵上限', get('recruit'))),
       meter('城防', get('defense'), get('max_defense'), `${big(get('defense'))} / ${big(get('max_defense'))}`), meter('民忠', get('loyalty'), 100, get('loyalty')), meter('存糧', get('stores'), 20, `可撐 ${get('stores')} 天`),
+      get('dam') ? meter('堤防', get('dam'), 1, get('dam') >= 1 ? '城已淹水' : `水攻完成 ${Math.round(get('dam') * 100)}%`, 0) : null,
       h3('建築'), el('div', { class: 'slots' }, built.map(b => el('span', {}, term('building', b))), project ? el('span', { class: 'mute' }, term('building', project[0]), ` 興建中，剩 ${project[1]} 天`) : null,
         Array.from({ length: Math.max(0, c.slots - built.length - (project ? 1 : 0)) }, () => el('span', { class: 'void' }, '空地'))),
       h3(`城內部隊（${here.length}）`), here.length ? el('div', { class: 'list' }, here.map(armyRow)) : el('p', { class: 'mute' }, '沒有部隊駐守'),
@@ -726,16 +728,16 @@ const CARDS = {
       heading(n.name, flagOf(f)),
       el('p', {}, n.author ? `玩家：${n.author}　` : '', '居城 ', cityLink(n.home), n.fallen_day && at >= n.fallen_day ? el('span', { class: 'bad' }, `　第 ${n.fallen_day} 天滅亡${n.fallen_by >= 0 ? `，亡於${N[n.fallen_by].name}` : ''}`) : ''),
       el('div', { class: 'tags' }, el('span', {}, '家風：', term('doctrine', n.doctrine)), el('span', {}, D.taxes[tax]), at === last ? el('span', {}, `最終第 ${n.rank} 名`) : null),
-      el('div', { class: 'tiles' }, tile('城池', get('cities')), tile('兵力', big(get('men'))), tile('戰力', big(get('power'))), tile('庫存金', big(get('gold'))), tile('日收入', big(get('income'))), tile('存米', big(get('rice'))), tile('今日農產', big(get('farm'))), tile('日研究點', get('study'))),
-      h3('消長'), el('div', { class: 'multi' }, spark('城池', 'cities'), spark('兵力', 'men'), spark('庫存金', 'gold'), spark('存米', 'rice')),
+      el('div', { class: 'tiles' }, tile('城池', get('cities')), tile('兵力', big(get('men'))), tile('戰力', big(get('power'))), tile('庫存金', big(get('gold'))), tile('日收入', big(get('income'))), tile('存米', big(get('rice'))), tile('今日農產', big(get('farm'))), tile('日研究點', get('study')), tile('威信', get('prestige'))),
+      h3('消長'), el('div', { class: 'multi' }, spark('城池', 'cities'), spark('兵力', 'men'), spark('庫存金', 'gold'), spark('存米', 'rice'), spark('日收入', 'income'), spark('威信', 'prestige')),
       h3('盟約'), pacts.length ? el('p', {}, pacts.flatMap(([o, kind, until], j) => [j ? '、' : '', link(N[o].name, () => open('nation', o)), `（${word('pact', kind)}至第 ${until} 天）`])) : el('p', { class: 'mute' }, '沒有盟約'),
       h3('研究'), el('p', {}, `已完成 ${known.length} 項。`, queue.length ? ['正在研究 ', term('tech', queue[0]), queue.length > 1 ? ['，接著 ', queue.slice(1).flatMap((t, j) => [j ? '、' : '', term('tech', t)])] : ''] : '沒有排定研究。', '　', link('看文明樹', () => $('tree').scrollIntoView({ behavior: 'smooth', block: 'center' }))),
       Object.values(ships).some(Boolean) ? [h3('港內的船'), el('p', {}, Object.entries(ships).filter(x => x[1]).flatMap(([k, c], j) => [j ? '、' : '', term('ship', k), ` ${c} 艘`]))] : null,
       h3(`部隊（${mine.length}）`), mine.length ? el('div', { class: 'list' }, mine.map(a => { const p = val(a.spot, at), boss = val(a.leader, at); return el('button', { type: 'button', onclick: () => open('army', a.i) }, `「${val(a.name, at)}」`, el('span', { class: 'mute' }, `${typeof p === 'number' ? C[p].name : `往${C[p[1]].name}`}${boss ? `・${boss[1]}` : ''}`), el('span', { class: 'end num' }, `${big(men(a, at))} 人`)); })) : el('p', { class: 'mute' }, '沒有部隊'),
       h3(`城池（${towns.length}）`), el('div', { class: 'slots' }, towns.map(c => link(C[c].name, () => open('city', c)))),
       h3('整場累計'), el('p', { class: 'num' }, `會戰 勝 ${s.wins}、敗 ${s.losses}、平 ${s.draws}；攻下 ${s.taken} 城、失去 ${s.fallen} 城。`),
-      el('p', { class: 'num' }, `徵兵 ${big(s.raised)}，會戰損失 ${big(s.lost)}、殺傷 ${big(s.killed)}；攻城折損 ${big(s.stormed)}、斷糧 ${big(s.starved)}、受凍 ${big(s.frozen)}、海難 ${big(s.drowned)}、逃兵 ${big(s.deserted)}。`),
-      el('p', { class: 'num' }, `建築 ${s.built} 座，調略得手 ${s.plots} 次，奇襲 ${s.ambushes} 次，海戰 ${s.sea_battles} 場，掠得 ${big(s.looted)} 金。`),
+      el('p', { class: 'num' }, `徵兵 ${big(s.raised)}，會戰損失 ${big(s.lost)}（其中被追擊 ${big(s.hunted)}）、殺傷 ${big(s.killed)}；攻城折損 ${big(s.stormed)}、斷糧 ${big(s.starved)}、受凍 ${big(s.frozen)}、海難 ${big(s.drowned)}、逃兵 ${big(s.deserted)}。`),
+      el('p', { class: 'num' }, `建築 ${s.built} 座，調略得手 ${s.plots} 次，奇襲 ${s.ambushes} 次，夜襲得手 ${s.nights} 次，海戰 ${s.sea_battles} 場，一騎討 ${s.duels} 次；勸降 ${s.persuaded} 城，掠得 ${big(s.looted)} 金，帆別錢 ${big(s.tolls)} 金。`),
     ];
   },
   battle(i) {
@@ -745,27 +747,29 @@ const CARDS = {
       return [h3(`${N[s.f].name}　${RESULT[s.result]}`),
         el('p', {}, own.flatMap(([k, name, first, boss, pace, ships, hired, form], j) => [j ? '、' : '', link(`「${name}」`, () => open('army', k)), '（', term('formation', first), form !== first ? [' → ', term('formation', form)] : '', boss ? `，${boss[1]}${word('leader', boss[0])}` : '', pace === 'normal' ? '' : `，${word('pace', pace)}`, '）'])),
         s.squads.slice(0, 16).map(q => {
-          const [, k, row, start, end, , status, kills, , , trace] = q;
+          const [, k, row, start, end, , status, kills, , , trace, hunted] = q;
           return el('div', { class: 'squad' }, el('div', {}, term('unit', K[k][0]), el('small', {}, `　${D.rows[row]}`)), el('span', { class: 'r num' }, `${start} → ${end} 人`),
-            el('small', {}, gearText(k)), el('small', { class: 'r num' }, `殺傷 ${big(kills)}　`, el('span', { class: status === 'active' ? '' : 'bad' }, STATUS[status])),
-            el('div', { class: 'trace' }, [...trace].map((t, r) => el('i', { class: 'acfvsni'.includes(t) ? 'hit' : 'wl'.includes(t) ? 'idle' : '', 'data-tip': `第 ${r + 1} 回合\n${TRACE[t][1]}` }, TRACE[t][0]))));
+            el('small', {}, gearText(k)), el('small', { class: 'r num' }, `殺傷 ${big(kills)}　${hunted ? `追擊 -${hunted}　` : ''}`, el('span', { class: status === 'active' ? '' : 'bad' }, STATUS[status])),
+            el('div', { class: 'trace' }, [...trace].map((t, r) => el('i', { class: 'acdfvsni'.includes(t) ? 'hit' : 'wl'.includes(t) ? 'idle' : '', 'data-tip': `第 ${r + 1} 回合\n${TRACE[t][1]}` }, TRACE[t][0]))));
         }), s.squads.length > 16 ? el('p', { class: 'mute' }, `另有 ${s.squads.length - 16} 支小隊`) : null];
     };
     const roles = b.city >= 0 && b.owner >= 0 ? `城主 ${N[b.owner].name}，城防 ${big(b.defense)}（守方少受 ${Math.round(b.wall * 100)}% 傷害）` : b.city >= 0 ? '中立城' : b.kind === 'sea' ? '海路上的遭遇' : '行軍途中的遭遇';
     return [
-      heading(b.place + (b.kind === 'sea' ? '海戰' : '之戰')),
+      heading(b.place + (b.kind === 'sea' ? '海戰' : b.night ? '夜戰' : '之戰')),
       el('p', {}, `${dayName(b.d)}・${season(b.d).name}季　`, b.city >= 0 ? cityLink(b.city) : [cityLink(b.road[0]), '—', cityLink(b.road[1])]),
       el('p', { class: 'mute' }, roles),
       el('div', { class: 'tags' }, el('span', {}, term('terrain', b.terrain)), el('span', {}, term('weather', b.weather), ` ${b.temp}°C`), el('span', {}, `${b.rounds} 回合`), b.surprised.length ? el('span', { class: 'warn' }, `奇襲！${b.surprised.map(f => N[f].name).join('、')}措手不及`) : null),
       el('div', { class: 'vs', style: foes > 2 ? `grid-template-columns:repeat(${Math.min(3, foes)},1fr)` : '' }, b.sides.map(s => el('div', {}, el('h4', {}, chip(s.f), link(N[s.f].name, () => open('nation', s.f))), el('p', { class: { win: 'good', lose: 'bad' }[s.result] || '' }, RESULT[s.result]),
-        el('p', { class: 'num' }, `戰力 ${big(s.power)}`), el('p', { class: 'num' }, `${big(s.men[0])} → ${big(s.after)} 人`), el('p', { class: 'num' }, `殺傷 ${big(s.kills)}`)))),
+        el('p', { class: 'num' }, `戰力 ${big(s.power)}`), el('p', { class: 'num' }, `${big(s.men[0])} → ${big(s.after)} 人`), el('p', { class: 'num' }, `殺傷 ${big(s.kills)}`), s.hunted ? el('p', { class: 'num bad' }, `被追擊損失 ${big(s.hunted)}`) : null, s.prestige ? el('p', { class: 'num' }, `威信 ${s.prestige > 0 ? '+' : ''}${s.prestige}`) : null))),
+      b.duels.length ? [h3('一騎討'), el('div', { class: 'list' }, b.duels.map(([turn, a, o, one, two, result, dead]) => el('div', {}, el('span', { class: 'when num' }, `第 ${turn} 回合`), el('span', {}, a >= 0 ? chip(A[a].f) : null, ` ${one} 對 `, o >= 0 ? chip(A[o].f) : null, ` ${two}`,
+        el('br'), el('span', { class: 'mute' }, result === 'refused' ? `${two}怯戰不出` : `${result === 'won' ? one : two}獲勝${dead ? '，當場斬殺對手' : ''}`)))))] : null,
       h3('各回合在場人數'), plot({ lines: b.sides.map(s => ({ color: N[s.f].color, name: N[s.f].name, values: s.men })), height: 110, label: ['各回合在場人數', r => r ? `第 ${r} 回合後` : '開戰時'], fill: false }),
       el('div', { class: 'keys' }, b.sides.map(s => el('span', {}, chip(s.f), N[s.f].name))),
       b.sides.map(side),
     ];
   },
 };
-const TRACE = Object.fromEntries(Object.entries({ a: '攻', c: '突', g: '守', f: '迂', v: '齊', s: '游', n: '佯', i: '火', r: '鼓', h: '換', x: '退', w: '待', l: '裝' }).map(([k, g]) => [k, [g, { w: '接近或等待', l: '裝填' }[k] ?? D.actions[k]]]));
+const TRACE = Object.fromEntries(Object.entries({ a: '攻', c: '突', g: '守', f: '迂', v: '齊', s: '游', n: '佯', i: '火', r: '鼓', h: '換', d: '死', x: '退', w: '待', l: '裝' }).map(([k, g]) => [k, [g, { w: '接近或等待', l: '裝填' }[k] ?? D.actions[k]]]));
 function overview() {
   const army = A.filter(a => present(a, at)).sort((a, b) => val(b.power, at) - val(a.power, at)), top = N.map((_, f) => f).filter(f => alive(f, at)).sort((a, b) => stat(b, at, 'cities') - stat(a, at, 'cities') || stat(b, at, 'men') - stat(a, at, 'men'));
   const bosses = army.filter(a => val(a.leader, at)).sort((a, b) => val(b.leader, at)[2] - val(a.leader, at)[2] || (val(b.record, at)?.[1] ?? 0) - (val(a.record, at)?.[1] ?? 0));
@@ -832,7 +836,7 @@ for (let d = 1; d <= last; d += D.season_days) {
 }
 
 /* ---------- 國力表 ---------- */
-const COLUMNS = [['名次'], ['國家'], ['家風'], ['城', 'cities'], ['兵力', 'men'], ['戰力', 'power'], ['日收入', 'income'], ['庫存金', 'gold'], ['存米', 'rice'], ['技術', 'techs'], ['船', 'ships']];
+const COLUMNS = [['名次'], ['國家'], ['家風'], ['城', 'cities'], ['兵力', 'men'], ['戰力', 'power'], ['日收入', 'income'], ['庫存金', 'gold'], ['存米', 'rice'], ['技術', 'techs'], ['船', 'ships'], ['威信', 'prestige']];
 let order = 'cities';
 $('heads').append(...COLUMNS.map(([n, k]) => el('th', { scope: 'col', 'data-k': k }, k ? el('button', { type: 'button', onclick: () => { order = k; drawRanking(); } }, n) : n)));
 const rows = N.map((n, f) => {
@@ -856,8 +860,8 @@ function drawRanking() {
 
 /* ---------- 軍記 ---------- */
 const TOPICS = {
-  all: ['全部', null], big: ['大事', ['eliminated', 'end', 'harvest', 'leader', 'destroyed']], war: ['會戰', ['battle', 'evaded', 'standoff', 'destroyed', 'leader']],
-  city: ['攻城', ['captured', 'siege', 'raid', 'revolt']], home: ['內政', ['built', 'tech', 'harvest', 'revolt']], talk: ['外交調略', ['pact', 'envoy', 'plot']], sky: ['天災', ['harvest', 'shipwreck']],
+  all: ['全部', null], big: ['大事', ['eliminated', 'end', 'harvest', 'leader', 'destroyed']], war: ['會戰', ['battle', 'night', 'duel', 'evaded', 'standoff', 'destroyed', 'leader', 'blockade']],
+  city: ['攻城', ['captured', 'siege', 'breakout', 'raid', 'revolt']], home: ['內政', ['built', 'tech', 'harvest', 'revolt']], talk: ['外交調略', ['pact', 'envoy', 'plot']], sky: ['天災', ['harvest', 'shipwreck']],
 };
 let topic = 'all';
 $('filters').append(...Object.entries(TOPICS).map(([k, [n]]) => el('button', { type: 'button', 'aria-pressed': k === topic, 'data-k': k, onclick: () => { topic = k; for (const b of $('filters').children) b.setAttribute('aria-pressed', b.dataset.k === k); drawLog(); } }, n)));

@@ -7,7 +7,7 @@ import re
 import zipfile
 
 from . import describe as say
-from .catalog import (ARMORS, FORMATIONS, GEARS, KINDS, RULES, STAMINA, STYLES, TACTICS, TERRAIN, UNITS, VS_ARMOR,
+from .catalog import (ARMORS, FORMATIONS, GEARS, KINDS, NIGHT, RULES, STAMINA, STYLES, TACTICS, TERRAIN, UNITS, VS_ARMOR,
                       WEAPON_CLASSES, WEAPONS, WEATHER)
 from .match import Match
 from .orders import MAX_ORDERS
@@ -170,7 +170,7 @@ def doctrines_table():
 
 
 def leaders_table():
-    return simple(LEADERS, lambda k: LEADERS[k]["desc"], header=["效果（1 級）"])
+    return simple(LEADERS, lambda k: LEADERS[k]["valor"], lambda k: LEADERS[k]["desc"], header=["武藝", "效果（1 級）"])
 
 
 def ships_table():
@@ -244,10 +244,10 @@ def diplomacy_text():
     return "\n".join([
         f"- **締約**：兩國都對彼此提議同一種盟約就成立（提議有效 {r['envoy_days']} 天），期限取較短的一方，"
         f"範圍 {r['pact_days'][0]}~{r['pact_days'][1]} 天。每國最多 {r['max_pacts']['truce']} 個停戰、{r['max_pacts']['alliance']} 個同盟。",
-        f"- **毀約**：片面毀約後盟約還會維持 {r['break_notice']} 天，而且自己所有城池民忠 -{r['break_loyalty']}。",
+        f"- **毀約**：片面毀約後盟約還會維持 {r['break_notice']} 天，而且自己所有城池民忠 -{r['break_loyalty']}、威信 {r['prestige']['break']}。",
         f"- **天下公敵**：擁有全國 {r['hegemon']:.0%} 以上城池的國家不能有任何盟約；只剩兩國時所有盟約失效。",
         f"- **調略**：每天最多 {r['plots']} 次，目標城要在視野內，當天立即判定。目標城內有敵方忍者部隊時成功率 -20%，有我方忍者部隊時 +15%，"
-        "再加上技術、家風的加成，扣掉奉行所的防備。",
+        "再加上威信、技術、家風與外交僧的加成，扣掉奉行所的防備。`persuade` 勸降另有條件，見[威信與勸降](#威信與勸降)。",
     ])
 
 
@@ -272,6 +272,8 @@ def actions_table():
             f"{t['burn_loss']:.0%} 兵力與 {t['burn_morale']} 士氣。投入人數不到目標一半時，成功率按比例降低"),
         row("rally", "鼓舞", EMPTY, f"不攻擊，同部隊所有小隊恢復最多 {t['rally']} 士氣（占部隊四分之一以上人數才有全額）並解除混亂；受到傷害 ×{t['exposed_taken']}"),
         row("shift", "換排", EMPTY, f"換到 `row` 指定的位置（省略時前後排互換），不攻擊，受到傷害 ×{t['exposed_taken']}"),
+        row("stand", "死守", f"最多我軍的 {t['stand_share']:.0%}", f"從此不會潰逃、也不能離開；下這個命令的回合傷害 ×{t['stand']}、受到傷害 ×{t['stand_taken']}，"
+            f"當殿軍時一人抵 {t['stand_cover']} 人。會戰打輸時損失 {t['stand_doom']:.0%}"),
         row("retreat", "撤退", "不是背水之陣", f"回合結束時脫離會戰，不攻擊，受到傷害 ×{t['retreat_taken']}，自己失去 {t['retreat_morale']} 士氣；"
             f"還留在場上的友軍也會動搖（{t['retreat_shock']} × 撤退人數 ÷ 開戰人數）。會戰打輸時還要被追擊，見[追擊與殿軍](#追擊與殿軍)"),
     ])
@@ -288,6 +290,8 @@ def formula_text():
 
 - **倍率**：動作、位置、兵種／武器／配件特性、武器對鎧甲形式、陣形與陣形相剋、大將、技術與家風、練度、體力、天候、地形全部相乘。
 - **守城**：在自己的城作戰，受到傷害再減少（城防全滿時依城格，見[城格](#城格與特產)；依目前城防比例計算）。
+- **築陣**：完成的陣地讓受到的傷害 ×{1 - r['works']['shield']:g}、圍攻效率 ×{1 - r['works']['gap']:g}，見[築陣、坑道與水攻](#築陣坑道與水攻)。
+- **夜戰**：{say.mods_text(NIGHT)}，見[夜襲](#夜襲)。
 - **以逸待勞**：當天沒有移動的部隊，受到傷害 ×{r['dug_in']}（海戰不適用）。
 - **圍攻**：攻擊者達到目標人數的第 1、2、3 倍時效率遞減，再多就擠不進去，會自動轉攻其他目標。效率由地形決定：平原最寬，山道最窄，**寡兵可以守在山道、山地擋住大軍**。
 - **掩護**：前排人數 × {r['screen']} 少於後排人數時，前排擋不住，後排視同前排。
@@ -315,8 +319,9 @@ def pursuit_text():
 ```
 
 - **地形與天候**：{grounds}；{skies}。
-- **退路**：勝方側翼還在場時 ×{t['pursuit_wing']}；從前一天就被包圍的城裡敗走 ×{r['trapped']}；背水之陣 ×2。
-- **殿軍**：先離開的小隊，之後每回合只要還有友軍在場上撐著，追擊損失就再 ×{t['pursuit_head']}（殿軍人數達敵軍的 {t['rearguard']:.0%} 才有全額）。讓少數人留下來堅守一兩回合，主力就能走得幾乎無損。
+- **退路**：勝方側翼還在場時 ×{t['pursuit_wing']}；從前一天就被包圍的城裡敗走 ×{r['trapped']}；背水之陣 ×2；夜戰 ×{r['night']['pursuit']}。技術「繰引」與殿將再減少，野伏追擊時一人抵兩人。
+- **殿軍**：先離開的小隊，之後每回合只要還有友軍在場上撐著，追擊損失就再 ×{t['pursuit_head']}（殿軍人數達敵軍的 {t['rearguard']:.0%} 才有全額）。讓少數人留下來堅守一兩回合，主力就能走得幾乎無損。主力離開後，剩下的殿軍撐到最後一回合也會跟著撤走，仍算敗北。
+- **捨奸**：下令 `stand` 死守的小隊不會潰逃，掩護效果是一般殿軍的 {t['stand_cover']} 倍，但打輸時幾乎全滅。
 - **輜重**：敗軍丟下隨身兵糧的 {g['lost']:.0%}，勝方每支部隊因此多 {g['seized']} 天兵糧。
 - **士氣**：潰逃的小隊戰後只剩一成多士氣（最低 {t['rout_morale']:.0%}），要在自己的城裡休息好幾天才能再戰。
 
@@ -333,6 +338,81 @@ def siege_text():
 - **籠城與出城**：守方選 `hold` 是籠城，有城牆保護；選 `attack` 是出城野戰，**沒有城牆保護**。"""
 
 
+def snow_text():
+    s, w = RULES["snow"], RULES["swell"]
+
+    def rises(rule):
+        return "、".join(f"{WEATHER[k]['name']} +{v:g}" for k, v in rule.items())
+    return f"""- **積雪**：各地方累積，{rises(s['fall'])}，最深 {s['max']}；沒下雪的日子依氣溫融化，越暖越快。每 1 層讓行軍再慢 {s['slow']:.0%}（乘上道路的「天候影響」），深雪中的山道幾乎走不動，街道影響較小。
+- **增水**：{rises(w['rise'])}，最高 {w['max']}，其他日子每天退 {w['fall']:g}。只影響 `river` 渡河道，每 1 級再慢 {w['slow']:.0%}。
+
+目前的深度在 `state["snow"]` 與 `state["swell"]`（`{{地方 id: 值}}`）。北陸、奧羽的冬天出兵前先看雪深，否則會被困在路上。"""
+
+
+def prestige_text():
+    p, b = REALM["prestige"], REALM["prestige"]["win"]
+    c = PLOTS["persuade"]
+    return f"""威信（0~100，開局 {p['start']}）是天下人怎麼看你，每國的威信都公開。
+
+- **增減**：會戰獲勝最多 +{b}（以寡擊眾再多一半；小規模的勝仗按比例減少）、戰敗最多 {p['lose']}、避戰最多 {p['evade']}；攻下敵城 +{p['take']}、失城 {p['fallen']}、失去居城 {p['home']}；毀約 {p['break']}；城池被勸降 {p['turned']}。
+- **上洛**：領有特產為 `capital` 的城（京都）時，每天 +{p['capital']}。
+- **回歸**：每天往基準值（{p['start']}，名門較高）靠近 {p['drift']}。功績要持續累積，汙名也會慢慢被淡忘。
+- **影響**：與 50 每差 10 點，每日民忠 ±{p['loyalty'] * 10:g}、全軍士氣上限 ±{p['morale'] * 10:g}、調略成功率 ±{p['plot'] * 10:.0%}、勸降成功率 ±{p['persuade'] * 10:.0%}。
+
+**勸降**（調略 `persuade`，{c['cost']} 金）不流血就取得城池，城防與建築都保留。對象是與我方城池相鄰的中立城，或民忠低於 {c['loyalty']}、沒有駐軍、不是居城的他國城池，而且城內沒有第三國的部隊。
+
+```text
+成功率 = {c['chance']} + 威信（見上，他國的城再扣掉對方威信的影響）+ 我軍兵臨城下（已在城內）{c['siege']} + 城內存糧耗盡 {c['hungry']}
+         +（{c['loyalty']} − 民忠）× 0.01（他國的城）+ 技術、家風、外交僧 − 奉行所的防備
+```"""
+
+
+def blockade_text():
+    b = REALM["blockade"]
+    return (f"**海上封鎖**：行軍方式設成 `patrol` 的部隊走上海路後，會在航路中途下錨，封鎖兩端的敵國港口：收入最多 -{b['cut']:.0%}，"
+            f"封鎖方每天抽得該城基本收入最多 {b['toll']:.0%} 的帆別錢。{b['scale']} 人以上才有全額，而且要**全隊都搭自己的船**（雇船不肯打仗）。"
+            "巡航中一樣會消耗兵糧、遇上海難與敵方船隊。改回 `normal` 就繼續原本的航程。")
+
+
+def works_text():
+    w, f, m = RULES["works"], REALM["flood"], REALM["mine"]
+    return f"""- **築陣**（`pace: "fortify"`）：在原地挖壕立柵，每天完成 {w['daily']:.0%}（土木普請與黑鍬眾加快），部隊的 `works` 是完成的比例。完成時受到傷害 -{w['shield']:.0%}，敵人第 2、3 倍人力的圍攻效率 -{w['gap']:.0%}。移動就作廢；主動 `attack` 時得不到陣地的保護；在自己的城裡已經有城牆，不再加成。適合圍城時防備援軍、在路上據守要衝，或在山道上立砦。
+- **坑道**（攻城方式 `mine`，要研究攻城術）：只有黑鍬眾出力，攻城力 ×{m['power']}，守軍只能擋下平常的一半，但每天坍方損失 {m['collapse']:.0%} 的黑鍬眾。水城與濕地不能挖。
+- **水攻**（攻城方式 `flood`，要研究土木普請）：只能用在水城，或地形為 `river`、`marsh` 的城；結冰（0°C 以下）時停工。每國每天花 {f['cost']} 金，堤防每天的進度 = 人數 ÷ {f['scale']} ÷（城防上限 + {f['base']}），黑鍬眾一人抵三人，雨天 ×{f['rain']}，每天最多 {f['most']:.0%}；進度在城的 `dam`，沒人維持就逐漸崩壞。**淹水後**守軍再強也擋不住：城防每天 -{f['defense']:.0%}、存糧每天多減 {f['stores']} 天、補給斷絕、守軍士氣每天 -{f['morale']}。
+- **支城**：建築「支城」的地侍會替你守城，效果相當於少量守軍，可以拖住小股敵軍，不必每座城都駐軍。"""
+
+
+def night_text():
+    n = RULES["night"]
+    return f"""`engage()` 回傳 `"night"` 就是夜襲：和 `attack` 一樣開戰，但是賭一把。
+
+```text
+成功率 = {n['base']} + 全隊隱密 {n['stealth']} + 霧天 {n['fog']} + 夜討名手 0.15 + 忍術、諜報的加成
+         − 對方有智將 {n['cunning']} − 對方已築陣 {n['works']} − 守方城內有櫓或奉行所 {n['watch']}      （限制在 {n['min']}~{n['max']}）
+```
+
+- **得手**：對方遭到奇襲（開戰先失去士氣、第 1 回合受傷加重）；攻城時城牆的保護只剩 {n['wall']:.0%}。
+- **被識破**：反過來是自己中伏，遭到奇襲。
+- 不論成敗都是夜戰：{say.mods_text(NIGHT)}，追擊損失 ×{n['pursuit']}。適合兵力較少、怕對方弓鐵砲的一方；海上沒有夜襲。
+
+`state["night_chance"]` 是對每個國家的成功率。"""
+
+
+def duel_text():
+    d = RULES["duel"]
+    return f"""有大將的部隊可以向敵方大將叫陣。在 `battle()` 的回傳加上 `"duel"`：
+
+```python
+return {{"duel": "F4-2"}}                 # 由我方最勇武的大將，向敵方部隊 F4-2 的大將叫陣
+return {{"duel": {{"F1-1": "F4-2"}}}}       # 指定由哪支部隊的大將出馬
+```
+
+- **應戰**：對方這回合也下了 `duel`、或武藝比我方高時一定應戰；否則只有 {d['accept']:.0%} 機率應戰。**怯戰**的部隊士氣 -{d['refuse']}。
+- **勝負**：比較武藝 `valor`（依大將種類，每升一級 +1），雙方差距再加上 ±{d['luck']} 的運氣。
+- **結果**：勝方部隊士氣 +{d['win']}、敗方部隊 -{d['lose']}；敗者有 {d['death']:.0%} 機率當場討死。勝者得到 {d['exp']} 經驗。
+- 每位大將每場會戰只有一次。`my_leaders`、`enemy_leaders` 列出還在場的大將：`army`、`faction`、`kind`、`name`、`level`、`valor`、`dueled`（本場是否已經單挑過）。"""
+
+
 def harvest_text():
     total = sum(h["weight"] for h in HARVESTS.values())
     return "每年秋季第一天，各地方分別決定收成：" + "、".join(
@@ -346,7 +426,8 @@ TABLES = {
     "seasons": seasons_table, "climates": climates_table, "harvest": harvest_text, "routes": routes_table, "cities": cities_table,
     "castles": castles_table, "traits": traits_table, "buildings": buildings_table, "techs": techs_table,
     "doctrines": doctrines_table, "leaders": leaders_table, "ships": ships_table, "modes": modes_table,
-    "diplomacy": diplomacy_table, "pacts": diplomacy_text,
+    "diplomacy": diplomacy_table, "pacts": diplomacy_text, "snow": snow_text, "prestige": prestige_text, "blockade": blockade_text,
+    "works": works_text, "night": night_text, "duel": duel_text,
 }
 
 

@@ -266,7 +266,8 @@ class Match(Vision, Orders, Campaign, Domestic):
         self.event("end", reason, [winner.id], faction=winner.id)
 
     # ---------------------------------------------------------------- 紀錄
-    HISTORY = ("cities", "soldiers", "gold", "income", "value", "rice", "farm", "study", "techs", "power", "ships")
+    HISTORY = ("cities", "soldiers", "gold", "income", "value", "rice", "farm", "study", "techs", "power", "ships",
+               "prestige")
 
     def news(self, key, content):
         """內容與上次寫進回放的相同時回傳 0，讓回放只記變動。"""
@@ -282,17 +283,18 @@ class Match(Vision, Orders, Campaign, Domestic):
                 self.history[fid].append([
                     len(owned[fid]), faction.soldiers, faction.gold, income[fid], round(faction.value), round(faction.rice),
                     farm[fid], round(self.study(faction), 1), len(faction.techs), round(sum([a.power for a in faction.armies])),
-                    sum(faction.ships.values()) + sum([sum(a.ships.values()) for a in faction.armies])])
+                    sum(faction.ships.values()) + sum([sum(a.ships.values()) for a in faction.armies]), round(faction.prestige)])
         cities = {}
         for city in self.cities.values():
             detail = self.news(city.id, [
                 round(city.defense), city.max_defense, round(city.loyalty), city.income, city.farm, city.recruit,
-                round(city.stores), city.buildings[:], city.project and city.project[:]])
+                round(city.stores), city.buildings[:], city.project and city.project[:], round(city.dam, 2)])
             if detail:
                 cities[city.id] = detail
         climate = self.climate
         self.frames.append({
             "day": self.day, "weather": dict(climate.weather), "temperature": dict(climate.temperature),
+            "snow": {r: round(d) for r, d in climate.snow.items()}, "swell": {r: round(d) for r, d in climate.swell.items()},
             "owners": [c.owner for c in self.cities.values()], "cities": cities,
             "armies": [self.record_army(a) for f in self.factions.values() for a in f.armies],
             "realm": {fid: note for fid, f in self.factions.items() if f.alive and (note := self.news(
@@ -312,7 +314,7 @@ class Match(Vision, Orders, Campaign, Domestic):
         place = a.city or [a.road["from"], a.road["to"], round(a.road["done"] / a.road["length"], 2)]
         leader = a.leader and [a.leader.kind, a.leader.name, a.leader.level]
         head = [a.name, a.formation, a.pace, a.siege_mode, leader, a.max_food, a.destination, dict(a.ships), a.hired,
-                round(a.siege()), round(a.speed, 1), list(a.record.values())]
+                round(a.siege()), round(a.speed, 1), list(a.record.values()), round(a.works, 2)]
         squads = [[s.unit, s.weapon, s.armor, s.gear, s.row, s.soldiers, round(s.morale), s.max_morale, round(s.training)]
                   for s in a.squads]
         return [a.id, place, a.retreating + 2 * a.at_sea + 4 * self.hidden(a), a.soldiers, a.food, round(a.power),

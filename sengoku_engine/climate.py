@@ -22,6 +22,8 @@ class Climate:
         self.tables = {}                # {（季節, 地方）: （天候清單, 權重）}
         self.harvest = {r: "normal" for r in regions}
         self.drift = dict.fromkeys(regions, 0.0)
+        self.snow = dict.fromkeys(regions, 0.0)         # 積雪深度
+        self.swell = dict.fromkeys(regions, 0.0)        # 河川增水的程度
         self.forecast = {r: "clear" for r in regions}
         self.next_temperature = self.temperatures(1)
         self.advance(0)
@@ -55,9 +57,20 @@ class Climate:
             result[region] = round(middle + CLIMATES[region]["temp"] + self.drift[region])
         return result
 
+    def settle(self):
+        """依今天的天候更新積雪與河水。"""
+        snow, swell = RULES["snow"], RULES["swell"]
+        for region, weather in self.weather.items():
+            warm = max(0, self.temperature[region] - 2) * 0.12          # 氣溫越高，雪融得越快
+            depth = self.snow[region] + snow["fall"].get(weather, -0.1 - warm)
+            self.snow[region] = min(snow["max"], max(0.0, depth))
+            water = self.swell[region] + swell["rise"].get(weather, -swell["fall"])
+            self.swell[region] = min(swell["max"], max(0.0, water))
+
     def advance(self, day):
         """進入第 day 天：昨天的預報成真，再擲出明天的預報。回傳今年新公布的收成（只在每年秋季第一天）。"""
         self.weather, self.temperature = self.forecast, self.next_temperature
+        self.settle()
         self.next_temperature = self.temperatures(day + 1)
         season = date(day + 1)[1]
         self.forecast = {}

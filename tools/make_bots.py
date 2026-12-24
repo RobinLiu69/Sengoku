@@ -17,6 +17,10 @@ DEFAULT = {
     "STORM": 1.0,           # 城防在強攻幾天內可破時採強攻
     "RAID": "siege",        # 遇到堅城時的方式
     "AMBUSH": False, "VOLLEY": True, "FEINT": False, "PLOT": [],
+    "PERSUADE": 0.3,        # 勸降成功率達到多少就嘗試
+    "NIGHT": 0.75,          # 夜襲成功率達到多少就趁夜進攻
+    "PATROL": False,        # 沒有目標時是否出海封鎖敵港
+    "STAND": False,         # 敗退時是否留下死守的殿軍
     "LIKES": ["market", "mine", "capital"],
     "FORM": ["gyorin", "gyorin"], "FORMS": ["gyorin", "kakuyoku", "hoshi", "ganko", "hoen"], "MARCH_FORM": "gyorin",
     "HOME_BUILD": ["market", "paddy", "school", "barracks", "office"],
@@ -44,7 +48,7 @@ STYLES = {
     },
     "takeda": {
         "title": "武田流", "text": "騎馬隊擔任兩翼，前排槍隊牽制，鋒矢突擊。", "DOCTRINE": "horse",
-        "RESEARCH": ["spear_wall", "horsemanship", "irrigation", "drill", "eight_formations", "smithing", "rakuichi", "retainers", "tosei",
+        "RESEARCH": ["spear_wall", "rakuichi", "irrigation", "drill", "eight_formations", "smithing", "horsemanship", "retainers", "tosei",
                      "kenchi", "council", "masonry", "siegecraft", "denma", "logistics"],
         "KITS": {"front": SPEARS, "wing": [("cavalry", "bajo_yari", "domaru", "umayoroi"), ("cavalry", "bajo_yari", "domaru", "none")],
                  "rear": [("yabusame", "yumi", "haraate", "horo"), *BOWS], "siege": LADDERS},
@@ -63,19 +67,19 @@ STYLES = {
                  "siege": [("ninja", "katana", "none", "hashigo"), *LADDERS]},
         "OPENING": [("百地眾", "schemer", {"front": 0.45, "wing": 0.25, "rear": 0.3}, 390), ("下忍一", None, {"siege": 1}, 110), ("下忍二", None, {"siege": 1}, 100)],
         "SHARES": [{"front": 0.45, "wing": 0.3, "rear": 0.25}, {"front": 0.5, "rear": 0.3, "siege": 0.2}],
-        "LIKES": ["shinobi", "market"], "AMBUSH": True, "PLOT": ["traitor", "incite", "arson", "rumor"], "BRAVE": 1.1, "RAID": "raid",
-        "FORM": ["kakuyoku", "kakuyoku"], "LEADERS": ["schemer", "schemer", "sapper"], "HOME_BUILD": ["market", "paddy", "school", "office"],
+        "LIKES": ["shinobi", "market"], "AMBUSH": True, "NIGHT": 0.55, "PLOT": ["traitor", "incite", "arson", "rumor"], "BRAVE": 1.1, "RAID": "raid",
+        "FORM": ["kakuyoku", "kakuyoku"], "LEADERS": ["raider", "schemer", "sapper"], "HOME_BUILD": ["market", "paddy", "school", "office"],
     },
     "hojo": {
         "title": "北條流", "text": "築城固守、善待民心、以外交拖延，國力足夠才出兵。", "DOCTRINE": "builder",
-        "RESEARCH": ["masonry", "irrigation", "rakuichi", "kenchi", "sogamae", "spear_wall", "drill", "siegecraft", "smithing", "tosei",
+        "RESEARCH": ["masonry", "irrigation", "rakuichi", "kenchi", "civil", "sogamae", "spear_wall", "drill", "siegecraft", "smithing", "tosei",
                      "tenshu", "retainers", "heino", "heavy_bow", "council"],
         "KITS": {"front": [("samurai", "yari", "tosei", "nobori"), *SPEARS], "wing": [("cavalry", "bajo_yari", "domaru", "none")],
                  "rear": BOWS, "siege": LADDERS, "reserve": [("samurai", "katana", "domaru", "none")]},
         "OPENING": [("五色備", "steadfast", {"front": 0.6, "rear": 0.4}, 400), ("先手一", "sapper", {"siege": 1}, 130), ("先手二", None, {"siege": 1}, 100)],
         "SHARES": [{"front": 0.55, "rear": 0.45}, {"front": 0.4, "rear": 0.3, "siege": 0.3}, {"front": 0.5, "rear": 0.3, "reserve": 0.2}],
         "PEACE": 0.8, "BRAVE": 1.05, "SAVE": 2600, "FORM": ["hoen", "gyorin"], "LEADERS": ["steadfast", "sapper", "beloved", "steadfast"],
-        "HOME_BUILD": ["market", "paddy", "school", "shrine", "barracks"], "FRONT_BUILD": ["yagura", "walls", "moat", "keep", "granary"],
+        "HOME_BUILD": ["market", "paddy", "school", "shrine", "barracks"], "FRONT_BUILD": ["yagura", "shijo", "walls", "moat", "keep", "granary"],
     },
     "shimazu": {
         "title": "島津流", "text": "釣野伏：前隊佯退誘敵，伏兵與鐵砲反擊。", "DOCTRINE": "martial",
@@ -86,7 +90,7 @@ STYLES = {
                  "rear": [*GUNS, *BOWS], "siege": LADDERS},
         "OPENING": [("釣野伏", "schemer", {"front": 0.5, "wing": 0.15, "rear": 0.35}, 390), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 120)],
         "SHARES": [{"front": 0.45, "wing": 0.2, "rear": 0.35}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
-        "FEINT": True, "AMBUSH": True, "PEACE": 0.4, "FORM": ["kakuyoku", "gyorin"], "LEADERS": ["schemer", "marksman", "fierce"],
+        "STAND": True, "FEINT": True, "AMBUSH": True, "PEACE": 0.4, "FORM": ["kakuyoku", "gyorin"], "LEADERS": ["rearguard", "marksman", "fierce"],
         "LIKES": ["gunsmith", "market", "nanban"],
     },
     "mori": {
@@ -98,7 +102,7 @@ STYLES = {
                  "rear": [("archer", "yumi", "none", "hiya"), *BOWS], "siege": LADDERS},
         "OPENING": [("村上水軍", "admiral", {"front": 0.6, "rear": 0.4}, 410), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 140)],
         "SHARES": [{"front": 0.55, "rear": 0.45}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
-        "FLEET": 7, "PEACE": 0.6, "PLOT": ["incite", "traitor"], "FORM": ["gyorin", "funazonae"], "LIKES": ["port", "market", "nanban", "water"],
+        "PATROL": True, "FLEET": 7, "PEACE": 0.6, "PLOT": ["incite", "traitor"], "FORM": ["gyorin", "funazonae"], "LIKES": ["port", "market", "nanban", "water"],
         "LEADERS": ["admiral", "schemer", "sapper"], "HOME_BUILD": ["harbor", "market", "paddy", "school", "barracks"],
     },
     "honganji": {
@@ -114,16 +118,16 @@ STYLES = {
         "HOME_BUILD": ["paddy", "market", "barracks", "shrine", "school"], "FORM": ["gyorin", "gyorin"],
     },
     "uesugi": {
-        "title": "上杉流", "text": "少而精的武士與車懸之陣，以預備隊輪番接戰。", "DOCTRINE": "martial",
+        "title": "上杉流", "text": "家格高，威信與勸降並用；少而精的武士與車懸之陣，以預備隊輪番接戰。", "DOCTRINE": "court",
         "RESEARCH": ["rakuichi", "drill", "irrigation", "smithing", "eight_formations", "retainers", "swordsmith", "kenchi", "tosei",
                      "council", "horsemanship", "masonry", "siegecraft", "heino"],
-        "KITS": {"front": [("samurai", "jumonji", "tosei", "nobori"), ("samurai", "naginata", "domaru", "nobori")],
-                 "wing": [("cavalry", "katana", "domaru", "none")], "rear": BOWS, "siege": LADDERS,
+        "KITS": {"front": SPEARS, "wing": [("samurai", "jumonji", "tosei", "nobori"), ("samurai", "naginata", "domaru", "nobori")],
+                 "rear": BOWS, "siege": LADDERS,
                  "reserve": [("hatamoto", "jumonji", "tosei", "none"), ("samurai", "katana", "domaru", "none")]},
-        "OPENING": [("毘沙門", "fierce", {"front": 0.6, "rear": 0.4}, 360), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 130)],
-        "SHARES": [{"front": 0.45, "reserve": 0.25, "rear": 0.3}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
+        "OPENING": [("毘沙門", "fierce", {"front": 0.4, "wing": 0.25, "rear": 0.35}, 390), ("先手一", None, {"siege": 1}, 140), ("先手二", None, {"siege": 1}, 130)],
+        "SHARES": [{"front": 0.35, "wing": 0.25, "reserve": 0.1, "rear": 0.3}, {"front": 0.4, "rear": 0.3, "siege": 0.3}],
         "BRAVE": 0.85, "PEACE": 0.3, "FORM": ["kurumagakari", "gyorin"], "FORMS": ["gyorin", "kakuyoku", "koyaku", "engetsu"],
-        "LEADERS": ["fierce", "steadfast", "fierce", "rider"], "HOME_BUILD": ["market", "dojo", "paddy", "barracks", "school"],
+        "PERSUADE": 0.25, "LEADERS": ["envoy", "steadfast", "fierce", "rider"], "HOME_BUILD": ["market", "dojo", "paddy", "barracks", "school"],
     },
 }
 

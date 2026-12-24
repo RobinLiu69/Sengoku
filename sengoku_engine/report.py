@@ -9,7 +9,7 @@ from .realm import DOCTRINES, TECHS
 
 RESULT = {"win": "勝", "lose": "敗", "draw": "未分勝負", "collapse": "同歸於盡"}
 # history 每日紀錄的欄位，以及會戰小隊紀錄的欄位
-CITY, MEN, GOLD, INCOME, RICE, TECH = map(Match.HISTORY.index, ("cities", "soldiers", "gold", "income", "rice", "techs"))
+CITY, MEN, GOLD, INCOME, RICE, TECH, FAME = map(Match.HISTORY.index, ("cities", "soldiers", "gold", "income", "rice", "techs", "prestige"))
 UNIT, WEAPON, ARMOR, GEAR, ROW, START, END, STATUS, KILLS = 1, 2, 3, 4, 5, 6, 7, 9, 10
 
 
@@ -88,9 +88,9 @@ class Report:
         days = sorted({0, last, *(d for d in (10, 20, 30, 45, 60, 90) if d < last),
                        *(round(last * i / 8) for i in range(3, 8) if last * i / 8 > 90)})
         rows = [[d, self.standing(d), self.history[d][CITY], self.history[d][MEN], self.history[d][INCOME],
-                 self.history[d][GOLD], self.history[d][RICE], self.history[d][TECH], f"{self.at(self.rival, d, CITY)} 城 / {self.at(self.rival, d, MEN)} 人"]
+                 self.history[d][GOLD], self.history[d][RICE], self.history[d][TECH], self.history[d][FAME], f"{self.at(self.rival, d, CITY)} 城 / {self.at(self.rival, d, MEN)} 人"]
                 for d in days]
-        return table(["天", "當時名次", "城", "兵力", "每日收入", "庫存金", "存米", "技術", f"對照：{self.name(self.rival)}"], rows)
+        return table(["天", "當時名次", "城", "兵力", "每日收入", "庫存金", "存米", "技術", "威信", f"對照：{self.name(self.rival)}"], rows)
 
     def turning_points(self):
         """找出城數變化最劇烈的時段，並列出對手。"""
@@ -155,13 +155,16 @@ class Report:
             ["會戰 勝 / 敗 / 平", f"{s['wins']} / {s['losses']} / {s['draws']}", f"{top['wins']} / {top['losses']} / {top['draws']}"],
             ["殺傷 / 損失（交換比）", f"{s['killed']} / {s['lost']}（{self.trade:.2f}）",
              f"{top['killed']} / {top['lost']}（{top['killed'] / max(1, top['lost']):.2f}）"],
+            ["　其中敗退時被追擊的損失", s["hunted"], top["hunted"]],
             ["攻城折損／斷糧／欠餉逃兵", f"{s['stormed']} / {s['starved']} / {s['deserted']}",
              f"{top['stormed']} / {top['starved']} / {top['deserted']}"],
             ["受凍／海難", f"{s['frozen']} / {s['drowned']}", f"{top['frozen']} / {top['drowned']}"],
             ["完成技術／建築", f"{len(self.me['techs'])} / {s['built']}",
              f"{len(self.factions[self.rival]['techs'])} / {top['built']}"],
             ["一揆／調略得手／奇襲", f"{s['revolts']} / {s['plots']} / {s['ambushes']}",
-             f"{top['revolts']} / {top['plots']} / {top['ambushes']}"]])
+             f"{top['revolts']} / {top['plots']} / {top['ambushes']}"],
+            ["勸降／夜襲得手／一騎討", f"{s['persuaded']} / {s['nights']} / {s['duels']}",
+             f"{top['persuaded']} / {top['nights']} / {top['duels']}"]])
 
     def foe_side(self, battle):
         return [f for f in battle["sides"] if [self.fid, f] in battle["hostile"] or [f, self.fid] in battle["hostile"]]
@@ -179,7 +182,7 @@ class Report:
             power = sum(b["sides"][f]["power"] for f in foes)
             land = f"{WEATHER[b['weather']]['name']}／{TERRAIN[b['terrain']]['name']}"
             role = "守城" if b["owner"] == self.fid else {"city": "攻城", "sea": "海戰"}.get(b["kind"], "野戰")
-            trick = "，遭奇襲" if self.fid in b["surprised"] else "，奇襲" if b["surprised"] else ""
+            trick = "，遭夜襲" if b["night"] and self.fid in b["surprised"] else "，夜襲" if b["night"] else "，遭奇襲" if self.fid in b["surprised"] else "，奇襲" if b["surprised"] else ""
             rows.append([b["day"], f"{b['place']}（{role}，{land}{trick}）", "、".join(map(self.name, foes)),
                          f"{mine['power']}：{power}", RESULT[mine["result"]], f"{mine['before']}→{mine['after']}" + (f"（追擊 -{mine['hunted']}）" if mine["hunted"] else ""),
                          composition(mine["roster"]), composition([r for f in foes for r in b["sides"][f]["roster"]])])
@@ -232,6 +235,12 @@ class Report:
                          "檢查 `engage()` 的門檻，以及部隊是否分得太散、沒有及時合併。")
         if len(waste) >= 2:
             notes.append(f"**占優勢卻輸**：{len(waste)} 場戰力高於敵方 1.2 倍仍戰敗，多半是被剋制或戰術失當，請對照上方的編成。")
+        if s["hunted"] > 0.4 * s["lost"] and s["hunted"] > 0.05 * s["raised"]:
+            notes.append(f"**敗退時損失慘重**：會戰損失 {s['lost']} 人中有 {s['hunted']} 人死在追擊。沒把握的仗用 `engage()` 避開；"
+                         "真要撤就趁早，留一支小隊 `stand` 或 `hold` 殿後，別讓全軍一起轉身。")
+        low = sum(h[FAME] < 20 for h in self.history) / len(self.history)
+        if low > 0.3:
+            notes.append(f"**威信低落**：有 {low:.0%} 的日子威信不到 20，民忠與士氣都會受拖累，城也容易被勸降。少打敗仗、少毀約。")
         idle, total = self.useless_rear()
         if idle and sum(idle.values()) > 0.05 * total:
             notes.append(f"**後排無法出手**：{'、'.join(idle)}不能從後排攻擊，排在後排只能乾等。改放前排或側翼，或換成弓、鐵砲。")

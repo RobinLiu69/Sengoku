@@ -257,6 +257,11 @@ class Leader:
     def trait(self, name):
         return self.data.get(name, 0) * self.scale
 
+    @property
+    def valor(self):
+        """武藝：一騎討時比高下。"""
+        return self.data["valor"] + self.level - 1
+
     def learn(self, exp):
         """累積經驗，回傳是否升級。"""
         rule, before = REALM["leader_level"], self.level
@@ -267,7 +272,7 @@ class Leader:
         return self.level > before
 
     def view(self):
-        return {"kind": self.kind, "name": self.name, "level": self.level, "exp": round(self.exp, 1)}
+        return {"kind": self.kind, "name": self.name, "level": self.level, "exp": round(self.exp, 1), "valor": self.valor}
 
 
 class Army:
@@ -287,6 +292,7 @@ class Army:
         self.hired = 0              # 出海時搭雇船的人數
         self.retreating = False
         self.moved = False
+        self.works = 0.0            # 築陣完成的比例；移動後歸零
         self.squads = []
         self.next_squad = 1
         self.food = RULES["base_food"]
@@ -389,7 +395,7 @@ class Army:
             "id": self.id, "name": self.name, "city": self.city,
             "road": dict(road, done=round(road["done"], 2)) if road else None,
             "destination": self.destination, "route": self.route, "retreating": self.retreating,
-            "formation": self.formation, "pace": self.pace, "siege_mode": self.siege_mode,
+            "formation": self.formation, "pace": self.pace, "siege_mode": self.siege_mode, "works": round(self.works, 2),
             "leader": self.leader.view() if self.leader else None,
             "at_sea": self.at_sea, "ships": dict(self.ships), "hired": self.hired,
             "speed": self.speed, "soldiers": self.soldiers,
@@ -416,6 +422,7 @@ class City:
         self.base_recruit = data["recruit"]
         self.slots = castle["slots"]
         self.port = False           # 有海路相連
+        self.dam = 0.0              # 水攻的堤防進度，1 為淹水
         self.owner = None           # 國家 id；None 為中立
         self.neighbors, self.roads = {}, {}
         self.buildings = []
@@ -488,10 +495,10 @@ class City:
         """每天會變動的公開資料，順序同 LIVE。"""
         project = self.project
         return (self.owner, round(float(self.defense), 1), self.max_defense, self.recruit_left, self.recruit, round(self.loyalty),
-                self.income, self.farm, round(float(self.stores), 1), self.buildings[:], project and project[:])
+                self.income, self.farm, round(float(self.stores), 1), self.buildings[:], project and project[:], round(self.dam, 2))
 
 
-LIVE = ("owner", "defense", "max_defense", "recruit_left", "recruit", "loyalty", "income", "farm", "stores", "buildings", "project")
+LIVE = ("owner", "defense", "max_defense", "recruit_left", "recruit", "loyalty", "income", "farm", "stores", "buildings", "project", "dam")
 
 
 class Faction:
@@ -507,8 +514,10 @@ class Faction:
         self.queue = []             # 接下來要研究的技術
         self.knowledge = 0.0        # 尚未使用的研究點
         self.tax = "normal"
+        self.prestige = float(REALM["prestige"]["start"])       # 威信 0~100
         self.ships = {}             # 停在港內、可調度的船
         self.bonus = {}
+        self.pride = self.uplift = 0    # 全軍士氣上限的加成；其中來自威信的部分
         self.pacts = {}             # {國家: {"kind", "until"}}
         self.offers = {}            # 我方提議中的盟約 {國家: {"kind", "days", "until"}}
         self.armies = []
@@ -523,7 +532,7 @@ class Faction:
         self.events = []            # 上一天看得到的事件
         self.stats = dict.fromkeys(("raised", "lost", "killed", "spent", "wins", "losses", "draws", "starved", "frozen", "stormed",
                                     "deserted", "taken", "fallen", "revolts", "built", "looted", "plots", "drowned",
-                                    "sea_battles", "ambushes"), 0)
+                                    "sea_battles", "ambushes", "hunted", "nights", "duels", "persuaded", "tolls"), 0)
 
     @property
     def soldiers(self):
@@ -539,7 +548,17 @@ class Faction:
         self.doctrine = doctrine
         self.techs += [t for t in data.get("techs", ()) if t not in self.techs]
         self.ships = dict(data.get("ships", {}))
+        self.prestige += data["effects"].get("prestige", 0)
         self.recount()
+
+    def esteem(self, change):
+        """威信增減。"""
+        self.prestige = min(100.0, max(0.0, self.prestige + change))
+
+    @property
+    def standing(self):
+        """威信與 50 的差距。"""
+        return self.prestige - 50
 
     def recount(self):
         """重新加總家風與技術的加成，並更新所有小隊的士氣上限。"""
@@ -547,7 +566,8 @@ class Faction:
         for source in ([DOCTRINES[self.doctrine]] if self.doctrine else []) + [TECHS[t] for t in self.techs]:
             for name, value in source["effects"].items():
                 bonus[name] = bonus.get(name, 0) + value
-        pride = bonus.get("morale", 0)
+        self.uplift = round(self.standing * REALM["prestige"]["morale"])
+        self.pride = pride = bonus.get("morale", 0) + self.uplift
         for army in self.armies:
             for squad in army.squads:
                 gain = pride - squad.pride
@@ -670,7 +690,7 @@ def form_army(faction, city, name, formation, specs):
     """用已付款的規格建立部隊。"""
     army = faction.new_army(name, formation, city.id)
     for spec in specs:
-        army.add(spec, faction.training(city), faction.bonus.get("morale", 0))
+        army.add(spec, faction.training(city), faction.pride)
     army.food = army.stock(faction.bonus.get("food", 0))
     return army
 
