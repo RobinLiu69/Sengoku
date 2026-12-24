@@ -221,17 +221,17 @@ TECHS = {
 
 # ---------------------------------------------------------------- 家風（build() 時選一種，整場不變）
 DOCTRINES = {
-    "martial":  {"name": "武勇", "desc": "精兵主義", "effects": {"training": 25, "blade": 0.05, "polearm": 0.05}},
+    "martial":  {"name": "武勇", "desc": "精兵主義", "effects": {"training": 25, "blade": 0.07, "polearm": 0.07}},
     "horse":    {"name": "騎馬", "desc": "騎馬兵種便宜而強", "effects": {"horse_cost": -0.2, "horse": 0.08}, "techs": ["horsemanship"]},
     "firearms": {"name": "鐵砲", "desc": "開局就會鍛造與鐵砲", "effects": {"gun_cost": -0.1}, "techs": ["smithing", "tanegashima"]},
     "commerce": {"name": "重商", "desc": "以錢養兵", "effects": {"income": 0.25, "port_income": 0.2}},
     "agrarian": {"name": "農政", "desc": "糧多兵多", "effects": {"farm": 0.25, "recruit": 0.25, "loyalty": 0.3}},
-    "faith":    {"name": "宗門", "desc": "任何城都能徵募僧兵與一揆眾", "effects": {"loyalty": 0.8, "morale": 10}},
+    "faith":    {"name": "宗門", "desc": "任何城都能徵募僧兵與一揆眾", "effects": {"loyalty": 0.7, "morale": 8}},
     "shadow":   {"name": "諜報", "desc": "任何城都能徵募忍者，擅長諜報、調略與夜襲", "effects": {"plot": 0.2, "night": 0.05, "spies": 2, "watch": 0.1}},
     "naval":    {"name": "水軍", "desc": "開局擁有船隊", "effects": {"ship_cost": -0.25, "sea": 0.12, "sail": 1, "port_income": 0.15},
                  "techs": ["navy"], "ships": {"sekibune": 4}},
     "builder":  {"name": "築城", "desc": "建築便宜、城堅固", "effects": {"build_cost": -0.2, "defense": 0.15, "siege": 0.05}},
-    "scholar":  {"name": "學問", "desc": "研究較快", "effects": {"research": 0.35}},
+    "scholar":  {"name": "學問", "desc": "研究較快", "effects": {"research": 0.4}},
     "court":    {"name": "名門", "desc": "家格高，擅長勸降與外交", "effects": {"prestige": 10, "persuade": 0.05, "truces": 1, "leaders": 1}},
 }
 
