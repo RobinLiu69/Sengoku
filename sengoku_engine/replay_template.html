@@ -182,6 +182,16 @@ input[type=range] { display: block; width: 100%; min-height: 24px; padding: 0; b
 .bout input { flex: 1; margin: 0; } .bout button { min-height: 30px; padding: 1px 12px; font-size: 13.5px; }
 .bout span { min-width: 6.4em; text-align: right; font-size: 13.5px; }
 .say { min-height: 4.6em; font-size: 13.5px; } .say p { font-size: 13.5px; margin: 2px 0; }
+/* 攻城：圍城圖與分頁 */
+.scene { display: block; width: 100%; background: var(--deep); border: 1px solid var(--line); border-radius: 4px; margin-top: 10px; font-family: var(--sans); }
+.scene text { paint-order: stroke; }
+.scene .gate { cursor: pointer; stroke: var(--deep); stroke-width: 4px; stroke-linejoin: round; }
+.scene .block { cursor: pointer; }
+.tabs { display: flex; margin: 14px 0 2px; border-bottom: 1px solid var(--gold); }
+.tabs button { flex: 1; min-height: 34px; padding: 2px 8px; border: 0; background: none; border-radius: 4px 4px 0 0; color: var(--mute); font-weight: 700; }
+.tabs [aria-pressed=true] { background: var(--gold); color: #171208; }
+.diary .now { background: #3a3118; }
+.diary p { margin: 0; }
 .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0 4px; }
 .vs h4 { font-size: 16px; }
 .vs p { font-size: 13px; }
@@ -302,6 +312,7 @@ section.wide { margin-top: 34px; }
   <dt>F</dt><dd>跟拍：選了部隊就跟著它走，否則鏡頭移到正在發生的事</dd>
   <dt>滾輪、雙指</dt><dd>放大與縮小；放大後可以拖曳</dd>
   <dt>＋ － 0</dt><dd>放大、縮小、看全圖</dd>
+  <dt>攻城標記</dt><dd>點選看圍城圖；分「全貌、城內、攻方」三頁，可以拖拉日期，或只播放這場攻城</dd>
   <dt>重複點同一處</dt><dd>旗幟疊在一起時，輪流選取</dd>
   <dt>Esc</dt><dd>關閉詳細資料</dd>
 </dl><form method="dialog"><button>知道了</button></form></dialog>
@@ -1342,26 +1353,262 @@ function battlefield(b) {
   return [field, el('div', { class: 'bout' }, go, range, count), say];
 }
 
-/* 攻城：逐日經過 */
+/* ---------- 攻城：逐日的情況 ---------- */
+// 某支部隊在 d 那天的樣子。選了視角時，只有在目前日期以前送到的報告才算數
+function witness(a, d) {
+  if (eyes < 0) return present(a, d) ? { a, day: d, late: 0, level: 4, men: men(a, d) } : null;
+  for (let r = 0; r <= D.lag && d + r <= at; r++) { const x = report(a, eyes, d + r); if (x && x.day === d) return x; }
+  return null;
+}
+const miles = (from, to) => { distance(from, to); return far[from][to]; };
+const ally = (f, g, day) => f >= 0 && g >= 0 && (f === g || allied(f, g, day));
+const mood = list => {                       // 一群部隊的平均士氣（占上限的百分比）；看不出來為 null
+  let now = 0, top = 0;
+  for (const r of list) if (r.level > 2) for (const q of val(r.a.squads, r.day) || []) { now += q[2] * q[3]; top += q[2] * q[4]; }
+  return top ? Math.round(100 * now / top) : null;
+};
+const meals = list => { const v = list.filter(r => r.level > 2).map(r => val(r.a.food, r.day)); return v.length ? Math.min(...v) : null; };
 function siegeFacts(s) {
-  const c = C[s.city], end = eyes < 0 ? s.d1 : Math.min(s.d1, at), days = [], seen = new Map();
-  const saw = (d, inner) => { if (eyes < 0) return true; for (let r = 0; r <= D.lag && d + r <= at; r++) { const news = known(s.city, eyes, d + r); if (news.late === r) return !inner || !!news.probed; } return false; };
-  const count = (list, d) => list.reduce((n, a) => {
-    if (!present(a, d) || val(a.spot, d) !== s.city) return n;
-    if (eyes < 0 || a.f === eyes) return (n ?? 0) + men(a, d);
-    if (!seen.has(a.i)) seen.set(a.i, new Map(sightings(a).map(r => [r.day, r.men])));
-    const m = seen.get(a.i).get(d);
-    return m === undefined ? n : (n ?? 0) + m;
-  }, eyes < 0 ? 0 : null);
-  const foes = s.foes.flatMap(f => N[f].armies.map(i => A[i])).filter(a => a.first <= s.d1 && a.last >= s.d0 - 1), guards = s.owner < 0 ? [] : N[s.owner].armies.map(i => A[i]).filter(a => a.first <= s.d1 && a.last >= s.d0 - 1);
-  for (let d = Math.max(0, s.d0 - 1); d <= end; d++) {
-    const out = saw(d), inner = saw(d, true), fallen = d === s.d1 && s.winner >= 0;
-    days.push({ d, code: siegeDay(s, d), out, defense: out ? fallen ? 0 : val(c.defense, d) : null, max: val(c.max_defense, d), stores: inner && !fallen ? val(c.stores, d) : null, dam: out ? val(c.dam, d) : null, foes: count(foes, d), guards: fallen ? 0 : count(guards, d) });
+  const c = C[s.city], start = Math.max(0, s.d0 - 1), end = eyes < 0 ? s.d1 : Math.min(s.d1, at), days = [], suitors = new Set(eyes < 0 ? s.foes : []);
+  const near = A.filter(a => a.first <= s.d1 && a.last >= start - 1);
+  // 那天的城看不看得見：情況由使番帶回，可能幾天後才送到
+  const saw = d => { if (eyes < 0) return { inner: true, guard: 0 }; for (let r = 0; r <= D.lag && d + r <= at; r++) { const news = known(s.city, eyes, d + r); if (news.late === r) return { inner: !!news.probed, guard: news.guard }; } return null; };
+  const told = d => { if (eyes < 0) return eventsOn[d].map(e => ({ e, late: 0, text: e.text })); const out = []; for (let r = d; r <= Math.min(at, d + D.lag); r++) out.push(...heard(eyes)[r].filter(x => x.e.day === d)); return out; };
+  for (let d = start; d <= end; d++) {
+    const sight = saw(d), inner = sight?.inner, fall = !!sight && d === s.d1 && s.winner >= 0, news = told(d), here = near.filter(a => present(a, d) && val(a.spot, d) === s.city).map(a => witness(a, d)).filter(Boolean);
+    const foes = here.filter(r => s.foes.includes(r.a.f)), guards = here.filter(r => ally(s.owner, r.a.f, d) && !s.foes.includes(r.a.f));
+    const sum = list => list.length ? list.reduce((n, r) => n + r.men, 0) : null, get = k => inner && !fall ? val(c[k], d) : null;
+    foes.forEach(r => suitors.add(r.a.f)); news.forEach(n => { if (n.e.siege) n.e.who.forEach(f => s.foes.includes(f) && suitors.add(f)); });
+    days.push({ d, blind: !sight && !foes.length, code: sight || foes.length ? siegeDay(s, d) : null, out: !!sight, inner, fall, foes, guards, defense: sight ? fall ? 0 : val(c.defense, d) : null, max: val(c.max_defense, d), dam: sight && !fall ? val(c.dam, d) : null,
+      stores: get('stores'), loyalty: get('loyalty'), income: get('income'), recruit: get('recruit'), buildings: get('buildings'), project: inner && !fall ? val(c.project, d) ?? null : null,
+      foesMen: sum(foes) ?? (eyes < 0 ? 0 : null), guardsMen: fall ? 0 : sum(guards) ?? (eyes < 0 || sight?.guard === 1 ? 0 : null), foesMood: mood(foes), guardsMood: mood(guards), foesFood: meals(foes), guardsFood: meals(guards),
+      power: foes.some(r => r.level > 1) ? foes.reduce((n, r) => n + (r.level > 1 ? val(r.a.siege, d) : 0), 0) : null,
+      news: news.filter(x => x.e.city === s.city && !x.e.siege || x.e.city < 0 && ['starving', 'frozen'].includes(x.e.type) && here.some(r => touches(r.a, x.e))) });
   }
-  const party = list => list.map(a => ({ a, days: days.filter(x => x.d >= s.d0 - 1 && present(a, x.d) && val(a.spot, x.d) === s.city && (eyes < 0 || a.f === eyes || seen.get(a.i)?.has(x.d))).map(x => x.d) })).filter(x => x.days.length && (x.days.length > 1 || x.days[0] >= s.d0 || x.a.f === s.owner));
-  return { days, foes: party(foes), guards: party(guards) };
+  while (days.length > 1 && days[days.length - 1].blind) days.pop();       // 後來的情況還不知道
+  days.forEach((x, j) => { const p = days[j - 1]; x.drop = p && x.defense !== null && p.defense !== null ? Math.max(0, p.defense - x.defense) : null; });
+  // 各部隊在城下或城內的日子
+  const party = k => { const out = new Map(); for (const x of days) for (const r of x[k]) { if (!out.has(r.a)) out.set(r.a, []); out.get(r.a).push(r); } return [...out].map(([a, seen]) => ({ a, seen })).filter(x => k === 'guards' || x.seen.some(r => r.day >= s.d0)); };
+  return { s, days, suitors: s.foes.filter(f => suitors.has(f)), foes: party('foes'), guards: party('guards') };
+}
+// 正往這座城趕來的部隊：{ r 報告, gate 從哪座鄰城的方向來, days 大約還要幾天（不知道去向與速度時為 null） }
+function bound(s, d) {
+  const out = [];
+  for (const a of A) {
+    if (!present(a, d) || val(a.spot, d) === s.city) continue;
+    const spot = val(a.spot, d), road = typeof spot !== 'number', toward = road && spot[1] === s.city;
+    if (!toward && val(a.goal, d) !== s.city) continue;
+    const r = witness(a, d);
+    if (!r || !toward && r.level < 3 || val(a.state, d) & 1) continue;
+    const from = road ? spot[1] : spot, rest = (toward ? 0 : miles(from, s.city)) + (road ? (1 - spot[2]) * (ROAD.get(spotKey(spot[0], spot[1]))?.n ?? 0) : 0);
+    out.push({ r, gate: toward ? spot[0] : roadTo(from, s.city).at(-2) ?? -1, days: r.level > 2 ? Math.max(1, Math.ceil(rest / Math.max(1, val(a.speed, d)))) : null });
+  }
+  return out.sort((p, q) => (p.days ?? 9) - (q.days ?? 9) || q.r.men - p.r.men);
+}
+function cameFrom(a, city, d) {              // 這支部隊從哪座鄰城的方向來；沒看到它走過來為 -1
+  const whole = eyes < 0 || a.f === eyes, stop = whole ? a.first : Math.max(a.first, d - 12);
+  for (let k = d - 1; k >= stop; k--) {
+    const s = val(a.spot, k);
+    if (s === city || !whole && !witness(a, k)) continue;
+    return typeof s === 'number' ? roadTo(s, city).at(-2) ?? -1 : s[0] === city ? s[1] : s[1] === city ? s[0] : roadTo(s[1], city).at(-2) ?? -1;
+  }
+  return -1;
 }
 
+/* 圍城圖：城在中央，攻方排在來的方向上，外圍是鄰城 */
+const METHOD = { siege: '攻', storm: '強', encircle: '圍', raid: '掠', mine: '坑', flood: '水' };
+function apart(list, gap) {                  // 把太擠的角度推開
+  list.sort((p, q) => p.angle - q.angle);
+  for (let k = 0; k < 40 && list.length > 1; k++) list.forEach((p, i) => { const q = list[(i + 1) % list.length], wide = q.angle - p.angle + (i === list.length - 1 ? 2 * Math.PI : 0); if (wide < gap) { p.angle -= (gap - wide) / 2; q.angle += (gap - wide) / 2; } });
+  return list;
+}
+function siegeScene(facts, x, was) {
+  const { s } = facts, c = C[s.city], W = 400, tall = 278, X = 200, Y = 139, owner = x.fall ? s.winner : s.owner, tint = owner < 0 ? '#5a6480' : N[owner].color;
+  const g = sv('svg', { viewBox: `0 0 ${W} ${tall}`, class: 'scene', role: 'img', 'aria-label': `${c.name}第 ${x.d} 天的圍城圖` });
+  const write = (px, py, text, size = 12, extra = {}) => sv('text', { x: px, y: py, 'font-size': size, 'text-anchor': 'middle', fill: '#ece6d6', ...extra }, text);
+  const gates = apart([...new Map(links[s.city]).keys()].map(n => ({ n, angle: Math.atan2(C[n].y - c.y, C[n].x - c.x) })), .62), angleOf = n => gates.find(q => q.n === n)?.angle;
+  const spot = (angle, rx, ry) => [X + Math.cos(angle) * rx, Y + Math.sin(angle) * ry], coming = bound(s, x.d);
+  const labels = [];                          // 文字最後才放，不會被部隊的方塊蓋住
+  for (const { n, angle } of gates) {
+    const [px, py] = spot(angle, 250, 190), kind = ROAD.get(spotKey(s.city, n)), side = Math.cos(angle), anchor = side < -.45 ? 'start' : side > .45 ? 'end' : 'middle';
+    const tx = anchor === 'start' ? 5 : anchor === 'end' ? W - 5 : clamp(X + Math.cos(angle) * 170, 40, W - 40), ty = clamp(Y + Math.sin(angle) * 135 - (Math.abs(Math.sin(angle)) < .22 ? 30 : 0), 15, tall - 21), who = ownerOf(n), arrive = coming.filter(q => q.gate === n);
+    g.append(sv('line', { class: `road ${kind?.kind}`, x1: X, y1: Y, x2: px, y2: py }));
+    const label = write(tx, ty, `${C[n].name}`, 12.5, { 'text-anchor': anchor, class: 'gate' });
+    label.dataset.tip = `${C[n].name}\n${who === DARK ? '城主不明' : nation(who)}・${kind?.name || word('route', kind?.kind)} ${kind?.n}`;
+    label.append(sv('tspan', { fill: who < 0 ? '#8d97b5' : N[who].color, dx: 4 }, '■'));
+    label.onclick = () => open('city', n);
+    labels.push(label);
+    arrive.slice(0, 1).forEach(({ r, days }) => { const help = ally(s.owner, r.a.f, x.d) && !s.foes.includes(r.a.f), t = write(tx, ty > 45 && Math.sin(angle) < 0 ? ty - 15 : ty + 15, `${help ? '援' : s.foes.includes(r.a.f) ? '增' : '來'} ${r.level === 1 ? '約 ' : ''}${big(r.men)}${days ? `・${days} 天` : ''}${arrive.length > 1 ? ' 等' : ''}`, 12, { 'text-anchor': anchor, fill: help ? '#7fc48d' : '#e98a7a', class: 'gate' }); t.dataset.tip = arrive.map(q => `${N[q.r.a.f].name}「${val(q.r.a.name, q.r.day)}」${big(q.r.men)} 人正往這裡來${q.days ? `，約 ${q.days} 天後到` : ''}`).join('\n'); t.onclick = () => open('army', r.a.i); labels.push(t); });
+  }
+  // 城：外圈是城防（紅色是這一天失去的），藍圈是水攻的堤防，虛線是包圍圈
+  const ring = (r, color, wide, from, to, extra = {}) => { const len = 2 * Math.PI * r, part = clamp(to - from, 0, 1); if (part > .002) g.append(sv('circle', { cx: X, cy: Y, r, fill: 'none', stroke: color, 'stroke-width': wide, 'stroke-dasharray': `${len * part} ${len}`, transform: `rotate(${-90 + 360 * from} ${X} ${Y})`, ...extra })); };
+  const left = x.defense === null ? 0 : clamp(x.defense / Math.max(1, x.max), 0, 1), cut = x.foes.some(r => r.level > 1 && val(r.a.siege_mode, x.d) === 'encircle');
+  g.append(sv('circle', { cx: X, cy: Y, r: 53, fill: '#0b1120' }), sv('circle', { cx: X, cy: Y, r: 43, fill: tint, 'fill-opacity': x.code?.deluge ? 1 : .34 }));
+  if (x.code?.deluge || x.dam >= 1) g.append(sv('circle', { cx: X, cy: Y, r: 43, fill: '#2f6ea3', 'fill-opacity': .75 }));
+  g.append(sv('circle', { cx: X, cy: Y, r: 48, fill: 'none', stroke: '#39435c', 'stroke-width': 6, 'stroke-dasharray': x.defense === null ? '3 4' : 'none' }));
+  ring(48, '#e6bd66', 6, 0, left);
+  if (x.drop) ring(48, '#e0655a', 6, left, Math.min(1, left + x.drop / Math.max(1, x.max)));
+  if (x.dam) ring(56, '#6fb1e6', 3.5, 0, x.dam);
+  else if (cut && x.code) g.append(sv('circle', { cx: X, cy: Y, r: 57.5, fill: 'none', stroke: '#ece6d6', 'stroke-width': 1.6, 'stroke-dasharray': '5 4' }));
+  const lines = x.fall ? [['城破', 14.5, '#e98a7a'], [nation(s.winner), 12.5]] : [[c.name, 14.5], [`守軍 ${x.guardsMen === null ? '不明' : big(x.guardsMen)}`, 12], [`存糧 ${x.stores === null ? '不明' : `${x.stores} 天`}`, 12, x.stores !== null && x.stores < 3 ? '#e98a7a' : null], [`城防 ${x.defense === null ? '不明' : big(x.defense)}`, 12]];
+  lines.forEach(([text, size, color], i) => g.append(write(X, Y - (lines.length - 1) * 8 + i * 16.5 + 3, text, size, { fill: color ?? '#fff', 'font-weight': i ? 400 : 700 })));
+  // 攻方：依來的方向排開；部隊太多時同一國、同方向的併成一塊
+  let groups = x.foes.map(r => ({ f: r.a.f, gate: cameFrom(r.a, s.city, x.d), list: [r] }));
+  const merge = key => { const by = new Map(); for (const q of groups) { const k = key(q); if (by.has(k)) by.get(k).list.push(...q.list); else by.set(k, q); } groups = [...by.values()]; };
+  if (groups.length > 6) merge(q => `${q.f}|${q.gate}`);
+  if (groups.length > 6) merge(q => q.f);
+  groups = groups.slice(0, 7);
+  let free = 0;
+  for (const q of groups) q.angle = angleOf(q.gate) ?? -Math.PI / 2 + 2.4 * free++;
+  apart(groups, Math.min(.92, 2 * Math.PI / Math.max(1, groups.length)));
+  for (const { f, list, angle } of groups) {
+    const [px, py] = spot(angle, 118, 86), total = list.reduce((n, r) => n + r.men, 0), one = list.length === 1 && list[0], modes = [...new Set(list.filter(r => r.level > 1).map(r => val(r.a.siege_mode, r.day)))], vague = list.some(r => r.level === 1);
+    const b = sv('g', { class: 'block', transform: `translate(${px.toFixed(1)} ${py.toFixed(1)})`, 'data-tip': list.map(r => `${N[f].name}「${val(r.a.name, r.day)}」${r.level === 1 ? '約 ' : ''}${big(r.men)} 人${r.level > 1 ? `・${word('siege', val(r.a.siege_mode, r.day))}` : ''}${r.level > 2 ? `・兵糧 ${val(r.a.food, r.day)} 天` : ''}`).join('\n') });
+    const [ax, ay] = [X - px, Y - py], far_ = Math.hypot(ax, ay), tip_ = [ax * (1 - 60 / far_), ay * (1 - 60 / far_)], on = x.code && !modes.every(m => m === 'encircle' || m === 'raid');
+    if (on) b.append(sv('line', { x1: 0, y1: 0, x2: tip_[0], y2: tip_[1], stroke: '#e0655a', 'stroke-width': 5, 'stroke-linecap': 'round' }));
+    b.append(sv('rect', { x: -43, y: -18, width: 86, height: 36, rx: 3, fill: N[f].color, stroke: '#fff', 'stroke-width': 1.2, 'stroke-dasharray': vague ? '4 3' : 'none' }),
+      write(modes.length ? 9 : 0, -3.5, one ? `「${val(one.a.name, one.day)}」`.slice(0, 6) : `${N[f].name.slice(0, 3)} ${list.length} 隊`, 12, { fill: ink(N[f].color), 'font-weight': 700 }), write(modes.length ? 9 : 0, 12, `${vague ? '約 ' : ''}${big(total)} 人`, 12, { fill: ink(N[f].color) }));
+    if (modes.length) b.append(sv('circle', { cx: -31, cy: 0, r: 9.5, fill: '#0b1120', stroke: '#e6bd66', 'stroke-width': 1.2 }), write(-31, 4.3, METHOD[modes[0]], 12, { fill: '#fff', 'font-weight': 700 }));
+    b.onclick = () => one ? open('army', one.a.i) : pick('stack', String(s.city));
+    g.append(b);
+  }
+  g.append(...labels);
+  if (!groups.length && x.code && !x.fall) g.append(write(X, 88, '看不到攻方', 12, { fill: '#a3a9bb' }));
+  return g;
+}
+
+/* 一天裡發生的事，依先後排列：[{ side: 'in' 城內 / 'out' 攻方 / 'both', text }]。when：0 行軍、1 會戰與各種事件、2 攻城、3 日終、4 遠方的動靜 */
+const INSIDE = new Set(['built', 'plot', 'spy', 'revolt', 'home', 'marooned', 'blockade']), BOTH = new Set(['battle', 'night', 'deluge', 'breakout', 'raid', 'leader', 'duel', 'destroyed']);
+function siegeDiary(facts, j) {
+  const { s, days } = facts, x = days[j], p = days[j - 1], out = [], add = (when, side, ...text) => out.push({ when, side, text: text.flat(Infinity) }), name = r => link(`「${val(r.a.name, r.day)}」`, () => open('army', r.a.i)), bad = text => el('span', { class: 'bad' }, text);
+  if (x.fall) add(-1, 'both', bad(el('b', {}, `城破，${nation(s.winner)}占領`)));
+  else if (x.code?.deluge) add(-1, 'both', bad('堤防完成，洪水灌城'));
+  for (const n of x.news) {
+    const { e } = n, side = BOTH.has(e.type) ? 'both' : INSIDE.has(e.type) ? 'in' : ['starving', 'frozen'].includes(e.type) ? x.foes.some(r => touches(r.a, e)) ? 'out' : 'in' : 'both';
+    if (e.type === 'deluge') { add(2, 'both', e.text.split('：')[1] ?? e.text); continue; }
+    add(1, side, e.battle ? link(n.text, () => open('battle', e.battle.i, eyes < 0 ? e.day : undefined)) : ['breakout', 'starving', 'frozen', 'revolt', 'leader'].includes(e.type) ? bad(n.text) : n.text);
+  }
+  if (!p) {
+    const now = [x.defense === null ? '' : `城防 ${big(x.defense)}/${big(x.max)}`, x.guardsMen === null ? '' : x.guardsMen ? `守軍 ${big(x.guardsMen)} 人` : '沒有守軍', x.stores === null ? '' : `存糧 ${x.stores} 天`, x.loyalty === null ? '' : `民忠 ${x.loyalty}`].filter(Boolean);
+    if (now.length) add(0, 'in', now.join('，'));
+    return out;
+  }
+  const had = (list, a) => list.find(r => r.a === a), fought = r => r.a.battles.some(b => D.battles[b].d === x.d);
+  for (const [k, side] of [['foes', 'out'], ['guards', 'in']]) {
+    const now = x[k], old = p[k];
+    // 看不到的日子不能當成離開
+    const come = now.filter(r => !had(old, r.a) && (r.a.first < x.d || side === 'in') && (p.out || witness(r.a, p.d))).map(r => ({ r, gate: cameFrom(r.a, s.city, x.d) }));
+    if (come.length > 2) { const from = [...new Set(come.map(q => q.gate).filter(q => q >= 0))]; add(0, side, come.slice(0, 4).map(q => name(q.r)), come.length > 4 ? '等' : '', `共 ${come.length} 隊 ${big(come.reduce((n, q) => n + q.r.men, 0))} 人${from.length ? `從${from.map(q => C[q].name).join('、')}方向` : ''}${side === 'out' ? '來到城下' : '入城'}`); }
+    else for (const { r, gate } of come) add(0, side, name(r), side === 'out' ? gate < 0 ? '出現在城下' : `從${C[gate].name}方向來到` : r.a.first === x.d ? '在城內成軍' : gate < 0 ? '出現在城內' : `從${C[gate].name}方向入城`, `（${r.level === 1 ? '約 ' : ''}${big(r.men)} 人）`);
+    for (const r of old) if (!had(now, r.a) && (eyes < 0 || r.a.f === eyes && (witness(r.a, x.d) || !x.blind && !present(r.a, x.d)))) add(0, side, name(r), present(r.a, x.d) ? side === 'out' ? '撤離' : x.fall ? '突圍離城' : '出城' : fateOf(r.a)?.day === x.d ? ['：', fateOf(r.a).text] : '不在了');
+    let lost = 0, more = 0;
+    for (const r of now) { const q = had(old, r.a); if (q && !fought(r) && r.level > 1 && q.level > 1) { const n = r.men - q.men; if (n < 0) lost -= n; else more += n; } }
+    if (lost) add(2, side, side === 'out' ? `攻城折損 ${big(lost)} 人` : `守軍減少 ${big(lost)} 人`);
+    if (more) add(3, side, side === 'out' ? `補充 ${big(more)} 人` : `守軍補充 ${big(more)} 人`);
+    const m = [p[`${k}Mood`], x[`${k}Mood`]];
+    if (m[0] !== null && m[1] !== null && Math.abs(m[1] - m[0]) >= 8 && now.length) add(3, side, side === 'out' ? '攻方' : '守軍', `士氣 ${m[0]}% → ${m[1]}%`);
+  }
+  for (const r of x.foes) { const q = had(p.foes, r.a); if (r.level > 1 && x.code && !x.fall && (!q || q.level > 1 && val(r.a.siege_mode, r.day) !== val(r.a.siege_mode, q.day)) && val(r.a.siege_mode, r.day) !== 'siege') add(1.5, 'out', name(r), q ? '改採' : '採', term('siege', val(r.a.siege_mode, r.day))); if (q && val(r.a.works, r.day) >= 1 && val(r.a.works, q.day) < 1) add(3, 'out', name(r), '築成陣地'); }
+  if (x.drop && x.code) add(2, 'out', `城防 -${big(x.drop)}${x.fall ? '' : `，剩 ${big(x.defense)}`}`);
+  if (x.dam && x.dam < 1 && x.dam !== p.dam) add(2, 'out', `堤防完成 ${Math.round(x.dam * 100)}%`);
+  if (x.stores !== null && p.stores !== null && x.stores < p.stores) add(2.5, 'in', x.stores <= 0 ? p.stores > 0 ? bad('存糧用盡，城防開始崩壞') : '' : ['糧道被斷，存糧剩 ', x.stores < 3 ? bad(`${x.stores} 天`) : `${x.stores} 天`]);
+  if (x.loyalty !== null && p.loyalty !== null && Math.abs(x.loyalty - p.loyalty) >= 3) add(3, 'in', `民忠 ${p.loyalty} → ${x.loyalty}`);
+  if (x.buildings && p.buildings) for (const b of p.buildings) if (!x.buildings.includes(b)) add(3, 'in', bad(`${word('building', b)}被毀`));
+  const seen = new Set(j > 1 ? bound(s, p.d).map(q => q.r.a) : []), fresh = bound(s, x.d).filter(q => !seen.has(q.r.a)), helps = q => ally(s.owner, q.r.a.f, x.d) && !s.foes.includes(q.r.a.f);
+  for (const [who, side, list] of [['守方援軍', 'both', fresh.filter(helps)], ['攻方援軍', 'out', fresh.filter(q => s.foes.includes(q.r.a.f))]]) {
+    if (!list.length || x.fall) continue;
+    const { r, gate, days: n } = list[0], total = list.reduce((m, q) => m + q.r.men, 0), eta = n ? `，${list.length > 1 ? '最快' : ''}約 ${n} 天後到` : '';
+    add(4, side, who, list.length > 1 ? ` ${list.length} 隊` : name(r), `（${list.some(q => q.r.level === 1) ? '約 ' : ''}${big(total)} 人）${list.length === 1 && gate >= 0 ? `從${C[gate].name}方向` : ''}趕來${eta}`);
+  }
+  return out.filter(l => l.text.some(t => t)).sort((p, q) => p.when - q.when);
+}
+
+/* 攻城卡：全貌、城內、攻方 */
+const SIDES = [['all', '全貌'], ['in', '城內'], ['out', '攻方']];
+let siegeTab = 'all', siegeCard = null;      // siegeCard：目前打開的攻城卡，日期改變時只重畫內容，拖拉條留在原處
+const shownDay = facts => { const list = facts.days, i = eyes < 0 ? clamp(at - list[0].d, 0, list.length - 1) : list.findLastIndex(x => x.out || x.foes.length); return i < 0 ? list.length - 1 : i; };
+const aware = facts => facts.days.some(x => x.code && (x.out || x.foes.length));
+function watchSiege(s) {                     // 只播放這場攻城：從前一天演到城破或解圍
+  if (run?.siege === s.i) return stop();
+  const start = Math.max(0, s.d0 - 1), end = eyes < 0 ? s.d1 : Math.min(last, s.d1 + rideDays(s.city, eyes, s.d1));
+  if (at < start || at >= end) go(start);
+  lookAt(C[s.city].x, C[s.city].y, C.length < 40 ? .5 : .24);
+  play(null, undefined, $('speed').value === 'turbo' ? 'normal' : $('speed').value, undefined, { siege: s.i, end });
+  drawPanel(true);
+}
+function siegeBody(facts, x, j) {
+  const { s, days } = facts, c = C[s.city], x0 = days[0].d, cursor = x.d - x0, long = days.length > 2, tab = siegeTab, base = x.fall && j ? days[j - 1] : x, blank = v => v.every(y => y === null || y === undefined);
+  const chart = (name, values, color = '#cfa95f', lines = [{ color, values }]) => long && !blank(values) ? el('div', {}, el('small', {}, name, el('b', { class: 'num' }, values[j] === null ? '不明' : big(values[j]))), plot({ lines, height: 48, label: [name, dayName], x0, cursor, onpick: jump })) : null;
+  const hosts = facts.suitors.length ? facts.suitors : s.foes.slice(0, 1), color = f => f < 0 ? '#8b94ab' : N[f].color, list = k => days.map(y => y[k]), army = f => ({ color: color(f), name: N[f].name, values: days.map(y => { const own = y.foes.filter(r => r.a.f === f); return own.length ? own.reduce((n, r) => n + r.men, 0) : y.foesMen === null ? null : 0; }) }), charts = (...kids) => kids.some(Boolean) ? el('div', { class: 'multi' }, kids) : null;
+  const diary = side => {
+    const few = days.length > 40 ? days.slice(clamp(j - 25, 0, days.length - 40)).slice(0, 40) : days;
+    return el('div', { class: 'list diary' }, few.map(y => {
+      const i = days.indexOf(y), lines = siegeDiary(facts, i).filter(l => side === 'all' || l.side === side || l.side === 'both');
+      const lead = y.d < s.d0 ? '圍城之前' : y.blind ? '沒有消息' : !y.out ? '看得到攻方，看不到城' : !y.code ? y.foes.length ? '按兵不動' : '攻方不在城下' : y.fall ? '' : side === 'in' ? ['', '守軍抵抗', '守軍死守'][y.code.held] || '被圍攻中' : VERBS[y.code.verb];
+      return el('div', { class: i === j ? 'now' : '' }, el('span', { class: 'when num' }, link(dayName(y.d), () => jump(y.d))), el('div', {}, lead ? el('p', { class: 'mute' }, lead) : null, lines.map(l => el('p', {}, l.text))));
+    }));
+  };
+  const crew = (k, title) => { const now = base[k]; return [h3(`${title}（${now.length}）`), now.length ? el('div', { class: 'list' }, now.slice().sort((p, q) => q.men - p.men).map(r => { const m = mood([r]); return row(() => open('army', r.a.i), chip(r.a.f), el('span', {}, `${N[r.a.f].name}「${val(r.a.name, r.day)}」`, el('small', { class: 'mute' }, [r.level > 1 && k === 'foes' ? word('siege', val(r.a.siege_mode, r.day)) : '', m === null ? '' : `士氣 ${m}%`, r.level > 2 ? `兵糧 ${val(r.a.food, r.day)} 天` : ''].filter(Boolean).map(t => `　${t}`).join(''))), el('span', { class: 'end num' }, `${r.level === 1 ? '約 ' : ''}${big(r.men)} 人`)); })) : el('p', { class: 'mute' }, eyes < 0 || base[`${k}Men`] === 0 ? '沒有部隊' : '沒有看到部隊')]; };
+  const past_ = x.fall && j ? el('p', { class: 'hint' }, `城已經陷落，以下是前一天（第 ${base.d} 天）的情況。`) : null;
+  if (tab === 'in') {
+    const moles = N.flatMap((_, f) => alive(f, base.d) && (eyes < 0 || f === eyes) ? court(f, base.d)[1].filter(m => m[0] === s.city && m[2]).map(m => f) : []), idle = c.slots - (base.buildings?.length ?? 0) - (base.project ? 1 : 0);
+    return [past_,
+      el('div', { class: 'tiles' }, tile('守軍', base.guardsMen === null ? null : big(base.guardsMen)), tile('日收入', base.income), tile('每日可徵兵', base.recruit)),
+      base.defense === null ? el('p', {}, '城防　', dark()) : meter('城防', base.defense, base.max, `${big(base.defense)} / ${big(base.max)}`),
+      base.inner ? [meter('存糧', base.stores, Math.max(12, ...list('stores').filter(v => v !== null)), `可撐 ${base.stores} 天`), meter('民忠', base.loyalty, 100, base.loyalty)] : el('p', {}, '存糧、民忠　', dark(), el('span', { class: 'mute' }, '（這一天沒有人在城內回報）')),
+      base.guardsMood === null ? null : meter('士氣', base.guardsMood, 100, `守軍 ${base.guardsMood}%`), base.dam ? meter('堤防', base.dam, 1, base.dam >= 1 ? '城已淹水' : `水攻完成 ${Math.round(base.dam * 100)}%`, 0) : null,
+      charts(chart('存糧（天）', list('stores')), chart('民忠', list('loyalty')), chart('守軍人數', list('guardsMen'), color(s.owner)), chart('守軍士氣（%）', list('guardsMood'), color(s.owner)), chart('城防', list('defense')), chart('日收入', list('income'))),
+      h3('建築'), base.buildings ? el('div', { class: 'slots' }, base.buildings.map(b => el('span', {}, term('building', b))), base.project ? el('span', { class: 'mute' }, term('building', base.project[0]), ` 興建中，剩 ${base.project[1]} 天`) : null, Array.from({ length: Math.max(0, idle) }, () => el('span', { class: 'void' }, '空地'))) : el('p', {}, dark()),
+      crew('guards', '守軍'), moles.length ? el('p', { class: 'bad' }, `城內潛伏著${[...new Set(moles)].map(f => N[f].name).join('、')}的細作`) : null,
+      h3('城裡每天的變化'), diary('in')];
+  }
+  if (tab === 'out') {
+    const pace = x.drop ? Math.ceil(x.defense / x.drop) : null, coming = bound(s, base.d).filter(q => ally(s.owner, q.r.a.f, base.d) || s.foes.includes(q.r.a.f)), worst = Math.max(1, ...base.foes.filter(r => r.level > 2).map(r => val(r.a.max_food, r.day)));
+    return [past_,
+      el('div', { class: 'tiles' }, tile('兵力', base.foesMen === null ? null : big(base.foesMen)), tile('攻城力/日', base.power === null ? null : big(base.power)), tile('當天削減城防', x.drop === null ? j ? null : 0 : big(x.drop)), x.fall || !x.code ? null : tile('估計城破', pace ? `${pace} 天後` : x.drop === 0 ? '無進展' : null)),
+      base.foesMood === null ? null : meter('士氣', base.foesMood, 100, `${base.foesMood}%`), base.foesFood === null ? el('p', {}, '兵糧、士氣　', dark()) : meter('兵糧', base.foesFood, worst, `最少的一隊剩 ${base.foesFood} 天`),
+      charts(chart('攻方人數', list('foesMen'), color(hosts[0]), hosts.length > 1 ? hosts.map(army) : undefined), chart('攻方士氣（%）', list('foesMood'), color(hosts[0])), chart('兵糧最少的一隊（天）', list('foesFood')), chart('每天削減城防', list('drop'))),
+      crew('foes', '攻方部隊'),
+      coming.length ? [h3('正在趕來'), el('div', { class: 'list' }, coming.map(({ r, gate, days: n }) => row(() => open('army', r.a.i), chip(r.a.f), `${N[r.a.f].name}「${val(r.a.name, r.day)}」`, el('span', { class: s.foes.includes(r.a.f) ? 'mute' : 'good' }, s.foes.includes(r.a.f) ? '攻方' : '守方援軍'), el('span', { class: 'end num' }, `${r.level === 1 ? '約 ' : ''}${big(r.men)} 人${gate >= 0 ? `・${C[gate].name}方向` : ''}${n ? `・約 ${n} 天` : ''}`))))] : null,
+      h3('攻方每天的經過'), diary('out')];
+  }
+  const sure = days.filter(y => y.defense !== null), most = k => { const v = list(k).filter(y => y !== null); return v.length ? big(Math.max(...v)) : null; };
+  const troops = [...hosts.map(f => ({ ...army(f), name: `攻方 ${N[f].name}` })), { name: s.owner < 0 ? '守軍' : `守方 ${N[s.owner].name}`, color: color(s.owner), values: list('guardsMen') }];
+  return [
+    sure.length ? el('div', { class: 'tiles' }, tile('城防', `${big(sure[0].defense)}→${big(sure[sure.length - 1].defense)}`), tile('圍攻', `${days.filter(y => y.code).length} 天`), tile('攻方最多', most('foesMen')), tile('守軍最多', most('guardsMen'))) : null,
+    long && sure.length ? [h3('城防'), plot({ lines: [{ color: '#cfa95f', values: list('defense') }], height: 78, label: ['城防', dayName], x0, cursor, onpick: jump })] : null,
+    long ? [h3('雙方兵力'), plot({ lines: troops, height: 78, label: ['雙方兵力', dayName], x0, cursor, onpick: jump, fill: false }), el('div', { class: 'keys' }, troops.map(t => { const k = el('i', { class: 'chip' }); k.style.background = t.color; return el('span', {}, k, t.name); }))] : null,
+    h3('逐日經過'), diary('all'),
+    battlesIn(s).length ? [h3('城下的會戰'), el('div', { class: 'list' }, battlesIn(s).map(b => row(() => open('battle', b.i, eyes < 0 ? b.d : undefined), el('span', { class: 'when num' }, dayName(b.d)), b.sides.map(z => `${N[z.f].name}${RESULT[z.result]}`).join('　'), el('span', { class: 'end num' }, `${big(crowd(b))} 人`))))] : null,
+  ];
+}
+function siegeView(i) {
+  const s = S[i], c = C[s.city], first = Math.max(0, s.d0 - 1), box = () => el('div'), head = box(), scene = box(), say = el('div', { class: 'say' }), body = box(), foeTag = el('span');
+  const range = el('input', { type: 'range', min: first, max: s.d1, step: 1, 'aria-label': '圍城第幾天' }), count = el('span', { class: 'num' }), go_ = button('', () => watchSiege(s)), bar = el('div', { class: 'bout' }, go_, eyes < 0 && s.d1 > first ? range : el('i', { style: 'flex:1' }), count);
+  const tabs = el('div', { class: 'tabs', role: 'group', 'aria-label': '看哪一方' }, SIDES.map(([k, name]) => button(name, () => { siegeTab = k; tabs.childNodes.forEach((b, n) => b.setAttribute('aria-pressed', SIDES[n][0] === k)); paint(true); }, { 'aria-pressed': k === siegeTab })));
+  range.oninput = () => { run = null; prog = cue = null; caption(null); at = +range.value; showButtons(); refresh(); };
+  range.onchange = () => paint(true);
+  function paint(whole) {                    // whole：連同分頁內容一起重畫；按著滑鼠時先不動分頁內容，免得點擊落空
+    const facts = siegeFacts(s);
+    if (!aware(facts)) return false;
+    foeTag.replaceChildren('攻方 ', ...facts.suitors.length ? joined(facts.suitors.map(f => link(N[f].name, () => open('nation', f)))) : [dark()]);
+    const { days } = facts, j = shownDay(facts), x = days[j], end = days[days.length - 1], fell = end.fall && (eyes >= 0 || at >= s.d1), broke = s.winner < 0 && s.d1 < last && (eyes < 0 ? at : lastSeen(s.city, false)) > s.d1, n = x.d - s.d0 + 1;
+    head.replaceChildren(el('p', {}, cityLink(s.city), `　第 ${s.d0} 天`, eyes < 0 ? s.d1 > s.d0 ? `到第 ${s.d1} 天` : '' : '開始', '　', fell ? el('b', { class: 'bad' }, `${nation(s.winner)}攻下`) : broke ? el('b', { class: 'good' }, '解圍') : at < s.d0 && eyes < 0 ? '圍城之前' : '圍攻中'),
+      ...eyes >= 0 ? [intel(chip(eyes), `只列出${N[eyes].name}得知的情況；人數只算看得到的部隊，不知道的寫「不明」。`)] : []);
+    scene.replaceChildren(siegeScene(facts, x));
+    range.value = x.d;
+    count.textContent = `第 ${x.d} 天${n > 0 ? `・圍城第 ${n} 天` : '・圍城前'}`;
+    go_.textContent = run?.siege === s.i ? '暫停' : '播放這場攻城';
+    say.replaceChildren(el('p', { class: 'mute' }, dayName(x.d), x.d < at && eyes >= 0 ? `（${at - x.d} 天前的情況）` : '', '　', term('weather', val(sky[c.region], x.d)), ` ${warmth[c.region][x.d]}°C`), ...siegeDiary(facts, j).map(l => el('p', {}, l.text)));
+    if (whole || !holding) body.replaceChildren(...siegeBody(facts, x, j).flat(Infinity).filter(Boolean));
+    return true;
+  }
+  siegeCard = { i, eyes, paint };
+  if (!paint(true)) { siegeCard = null; return [heading(`${c.name}攻城戰`, flagOf(s.owner)), el('p', {}, cityLink(s.city)), intel(chip(eyes), `到${dayName(at)}為止，${N[eyes].name}還不知道這裡的攻城。${court(eyes)[3].includes(s.city) ? `${c.name}已經音訊斷絕，使番出不來。` : ''}`)]; }
+  return [heading(`${c.name}攻城戰`, flagOf(s.owner)), head,
+    el('div', { class: 'tags' }, el('span', {}, term('castle', c.castle)), el('span', {}, term('terrain', c.terrain)), foeTag, el('span', {}, '守方 ', s.owner < 0 ? '中立' : link(N[s.owner].name, () => open('nation', s.owner)))),
+    scene, bar, say, tabs, body];
+}
 const CARDS = {
   army(i) {
     const a = A[i], r = viewOf(a);
@@ -1380,7 +1627,7 @@ const CARDS = {
         : intel(chip(eyes), a.f === eyes ? r.lost ? '這支部隊已經沒有消息，以下是最後一次報告' : r.late ? `使番帶回的是 ${r.late} 天前的情況` : '今天的情況' : `${r.lost ? '目前看不到；最後一次是' : ''}第 ${day} 天${LEVELS[level]}所見${level === 1 ? '，人數與戰力是估計' : level === 2 ? '，看不出去向、兵糧與士氣' : ''}`),
       eyes >= 0 && fate && a.f === eyes ? null : null,
       armyTruth(a, r),
-      el('div', { class: 'acts' }, pinButton(i), button(follow ? '停止跟拍' : '跟拍', () => setFollow(!follow), { 'aria-pressed': follow, 'data-tip': '跟拍（F）\n鏡頭跟著這支部隊走' }), parked ? null : button('看位置', () => lookAt(...spotAt(spot)))),
+      el('div', { class: 'acts' }, pinButton(i), button(follow ? '停止跟拍' : '跟拍', () => setFollow(!follow), { 'aria-pressed': follow, 'data-tip': '跟拍（F）\n鏡頭跟著這支部隊走' }), parked ? null : button('看位置', () => lookAt(...spotAt(spot))), whole && !r.lost && attacks(a, day) ? button('看這場攻城', () => open('siege', attacks(a, day).i)) : null),
       el('div', { class: 'tags' }, link(N[a.f].name, () => open('nation', a.f)), level > 1 ? [el('span', {}, term('pace', get('pace'))), el('span', {}, '攻城：', term('siege', get('siege_mode')))] : null,
         get('works') ? el('span', { 'data-tip': '陣地\n受到傷害最多 -20%、圍攻效率最多 -30%，移動後作廢' }, `陣地完成 ${Math.round(get('works') * 100)}%`) : null, state & 1 ? el('span', { class: 'warn' }, '敗退中') : null, state & 2 ? el('span', {}, '海上') : null, state & 4 && level > 2 ? el('span', {}, '敵軍看不見') : null, el('span', {}, weatherLine(c.region))),
       el('div', { class: 'tiles' }, tile('兵力', `${level === 1 ? '約 ' : ''}${big(n)}`), tile('戰力', power), tile('攻城力/日', only(2, big(get('siege') * k))), tile('速度', get('speed'))),
@@ -1407,10 +1654,12 @@ const CARDS = {
     const mine = pastNews(e => e.city === i, 14), seats = N.filter((_, f) => alive(f, at) && homeOf(f) === i);
     const moles = N.flatMap((_, f) => alive(f, at) && (eyes < 0 || f === eyes) ? court(f)[1].filter(s => s[0] === i).map(s => [f, ...s.slice(1)]) : []);
     const wars = S.filter(s => s.city === i && s.d0 <= at && (eyes < 0 || s.foes.includes(eyes) || s.owner === eyes || mine.some(x => x.e.siege === s))).reverse();
+    const battered = siegesShown().find(([s, d]) => s.city === i && !siegeDay(s, d)?.fall)?.[0];
     return [
       heading(c.name, flagOf(o)),
       el('p', {}, `${D.region[c.region]}　`, o === DARK ? ['城主', dark()] : o < 0 ? '中立' : link(N[o].name, () => open('nation', o)), seats.length ? `　（${seats.map(n => n.name).join('、')}的居城）` : ''),
       news ? intel(chip(eyes), out < 0 ? `${N[eyes].name}從來沒有看過這座城，只知道它在哪裡。` : [news.late >= 0 ? `城外的情況是${ago(news.late)}的消息` : `已經沒有新消息，城外的情況停在${dayName(out)}`, '；', news.probed ? '城內看得一清二楚。' : day < 0 ? '城內的情況從未探得。' : `城內的情況停在${dayName(day)}。`]) : null, cityTruth(i),
+      battered ? el('div', { class: 'acts' }, button('正在被圍攻，看城內與攻方的情況', () => open('siege', battered.i))) : null,
       el('div', { class: 'tags' }, el('span', {}, term('castle', c.castle)), el('span', {}, term('terrain', c.terrain)), c.trait === 'none' ? null : el('span', {}, term('trait', c.trait)), c.port ? el('span', {}, '港口') : null, el('span', {}, weatherLine(c.region))),
       el('div', { class: 'tiles' }, tile('日收入', get('income')), tile('農產（平季）', get('farm')), tile('每日徵兵上限', get('recruit'))),
       out < 0 ? el('p', {}, '城防　', dark()) : meter('城防', wall('defense'), wall('max_defense'), `${big(wall('defense'))} / ${big(wall('max_defense'))}`),
@@ -1498,28 +1747,7 @@ const CARDS = {
       b.sides.map(side),
     ];
   },
-  siege(i) {
-    const s = S[i], c = C[s.city], title = heading(`${c.name}攻城戰`, flagOf(s.owner));
-    const { days, foes, guards } = siegeFacts(s), over = eyes < 0 ? s.d1 <= last : at > s.d1, sure = days.filter(x => x.defense !== null), first = sure[0], end = sure[sure.length - 1], shown = days.filter(x => x.code && x.out).slice(-30);
-    if (!shown.length) return [title, el('p', {}, cityLink(s.city)), intel(chip(eyes), `到${dayName(at)}為止，${N[eyes].name}不知道這裡的攻城。`)];
-    const fell = s.winner >= 0 && days[days.length - 1].d === s.d1 && days[days.length - 1].out, x0 = days[0].d, cursor = at >= x0 && at <= x0 + days.length - 1 ? at - x0 : null;
-    const most = k => { const list = days.map(x => x[k]).filter(v => v !== null); return list.length ? big(Math.max(...list)) : null; };
-    const crew = list => el('div', { class: 'list' }, list.map(({ a, days: d }) => { const p = men(a, d[0]), q = men(a, d[d.length - 1]), way = [...new Set(d.map(x => val(a.siege_mode, x)))]; return row(() => open('army', a.i), chip(a.f), `${N[a.f].name}「${val(a.name, d[0])}」`, a.f === s.owner || eyes >= 0 && a.f !== eyes ? '' : el('span', { class: 'mute' }, way.map(x => word('siege', x)).join('、')), el('span', { class: 'end num' }, eyes >= 0 && a.f !== eyes ? `看到 ${d.length} 天` : `${big(p)}${p === q ? '' : ` → ${big(q)}`} 人・${d.length} 天`)); }));
-    const troops = [['攻方', s.foes[0], 'foes'], ['守軍', s.owner, 'guards']].map(([name, f, k]) => ({ name, color: f < 0 ? '#8b94ab' : N[f].color, values: days.map(x => x[k]) }));
-    const text = x => x.code.fall ? el('b', { class: 'bad' }, `城破，${nation(s.winner)}占領`) : x.code.deluge ? el('span', { class: 'bad' }, '堤防完成，洪水灌城') : `${VERBS[x.code.verb]}${['', '，守軍抵抗', '，守軍死守'][x.code.held]}`;
-    return [
-      title,
-      el('p', {}, cityLink(s.city), `　第 ${s.d0} 天`, s.d1 > s.d0 ? `到第 ${days[days.length - 1].d} 天` : '', '　', fell ? el('b', { class: 'bad' }, `${nation(s.winner)}攻下`) : over && eyes < 0 && s.d1 < last ? el('b', { class: 'good' }, '解圍') : '圍攻中'),
-      eyes >= 0 ? intel(chip(eyes), `只列出${N[eyes].name}得知的情況；看不到的日子留白，人數只算看得到的部隊。`) : null,
-      el('div', { class: 'tags' }, el('span', {}, term('castle', c.castle)), el('span', {}, term('terrain', c.terrain)), el('span', {}, '攻方 ', joined(s.foes.map(f => link(N[f].name, () => open('nation', f))))), el('span', {}, '守方 ', s.owner < 0 ? '中立' : link(N[s.owner].name, () => open('nation', s.owner)))),
-      first ? el('div', { class: 'tiles' }, tile('城防', `${big(first.defense)}→${big(end.defense)}`), tile('圍攻', `${days.filter(x => x.code).length} 天`), tile('攻方最多', most('foes')), tile('守軍最多', most('guards'))) : null,
-      days.length > 2 ? [h3('城防'), plot({ lines: [{ color: '#cfa95f', values: days.map(x => x.defense) }], height: 84, label: ['城防', dayName], x0, cursor, onpick: d => jump(d) }),
-        h3('雙方兵力'), plot({ lines: troops, height: 84, label: ['雙方兵力', dayName], x0, cursor, onpick: d => jump(d), fill: false }), el('div', { class: 'keys' }, troops.map(t => { const k = el('i', { class: 'chip' }); k.style.background = t.color; return el('span', {}, k, t.name); }))] : null,
-      h3('逐日經過'), el('div', { class: 'list' }, shown.map(x => { const p = days.find(y => y.d === x.d - 1), drop = p?.defense != null && x.defense != null ? p.defense - x.defense : 0; return el('button', { type: 'button', class: x.d === at ? 'now' : '', onclick: () => jump(x.d) }, el('span', { class: 'when num' }, dayName(x.d)), el('span', {}, text(x), x.stores !== null && x.stores < 6 ? el('span', { class: 'bad' }, `，存糧剩 ${x.stores} 天`) : '', x.dam && x.dam < 1 ? `，堤防 ${Math.round(x.dam * 100)}%` : ''), el('span', { class: 'end num' }, x.code.fall ? '' : `城防 ${big(x.defense)}${drop > 0 ? `（-${big(drop)}）` : ''}`)); })),
-      foes.length ? [h3('攻方部隊'), crew(foes)] : null, guards.length ? [h3('守方部隊'), crew(guards)] : null,
-      battlesIn(s).length ? [h3('城下的會戰'), el('div', { class: 'list' }, battlesIn(s).map(b => row(() => open('battle', b.i, b.d), el('span', { class: 'when num' }, dayName(b.d)), b.sides.map(x => `${N[x.f].name}${RESULT[x.result]}`).join('　'), el('span', { class: 'end num' }, `${big(crowd(b))} 人`))))] : null,
-    ];
-  },
+  siege: siegeView,
   stack(key) {                               // 疊在同一個地點的所有部隊
     const list = sights().filter(r => String(val(r.a.spot, r.day)) === String(key)).sort((p, q) => p.a.f - q.a.f || q.men - p.men), s = String(key).split(',').map(Number);
     return [heading(s.length > 1 ? `${C[s[0]].name} → ${C[s[1]].name} 途中` : `${C[s[0]].name}的部隊`), s.length > 1 ? null : el('p', {}, cityLink(s[0])),
@@ -1534,6 +1762,7 @@ const CARDS = {
   },
 };
 const battlesIn = s => D.battles.filter(b => b.city === s.city && b.d >= s.d0 && b.d <= s.d1 && (eyes < 0 || learned(b.event) >= 0));
+const longest = () => longest.list ??= S.filter(s => s.owner >= 0 && s.d1 - s.d0 >= 3).sort((a, b) => b.d1 - b.d0 - a.d1 + a.d0 || a.i - b.i).slice(0, 6);
 function overview() {
   const own = eyes, list = sights(), army = list.filter(r => r.level > 0).sort((a, b) => b.men - a.men), living = N.map((_, f) => f).filter(f => alive(f, at)), count = f => lastFact(f, 'cities')?.v ?? 0;
   const top = living.sort((a, b) => count(b) - count(a) || (lastFact(b, 'men')?.v ?? 0) - (lastFact(a, 'men')?.v ?? 0));
@@ -1549,6 +1778,7 @@ function overview() {
     h3('列強'), el('div', { class: 'list' }, top.slice(0, 6).map(f => row(() => open('nation', f), chip(f), N[f].name, el('span', { class: 'mute' }, word('doctrine', N[f].doctrine)), el('span', { class: 'end num' }, `${count(f) || '？'} 城・`, lastFact(f, 'men') ? [factText(lastFact(f, 'men')), ' 人'] : '兵力不明')))),
     fights.length ? [h3(eyes < 0 ? '今日會戰' : '今日得知的會戰'), el('div', { class: 'list' }, fights.slice(0, 6).map(b => row(() => showItem(at, b.event), b.place, el('span', { class: 'mute' }, b.sides.map(s => N[s.f].name).join(' 對 ')), el('span', { class: 'end num' }, `${big(crowd(b))} 人`))))] : null,
     sieges.length ? [h3('進行中的攻城'), el('div', { class: 'list' }, sieges.slice(0, 8).map(([s, d]) => row(() => open('siege', s.i), C[s.city].name, el('span', { class: 'mute' }, `${s.foes.map(nation).join('、')}攻${nation(s.owner)}`), el('span', { class: 'end num' }, `城防 ${val(C[s.city].defense, d)}/${val(C[s.city].max_defense, d)}`))))] : null,
+    eyes < 0 && longest().length ? [h3('打得最久的攻城'), el('div', { class: 'list' }, longest().map(s => row(() => { open('siege', s.i, s.d0); }, el('span', { class: 'when num' }, dayName(s.d0)), C[s.city].name, el('span', { class: 'mute' }, `${s.foes.map(nation).join('、')}攻${nation(s.owner)}`), el('span', { class: 'end num' }, `${s.d1 - s.d0 + 1} 天`))))] : null,
     eyes < 0 ? [h3('最大的部隊'), el('div', { class: 'list' }, army.slice(0, 6).map(armyRow))] : [h3('看得到的他國部隊'), foes.length ? el('div', { class: 'list' }, foes.sort((a, b) => b.men - a.men).slice(0, 10).map(armyRow)) : el('p', { class: 'mute' }, '沒有'),
       fakes.length && truth ? el('p', { class: 'bad' }, `另有 ${fakes.length} 支是誤信的偽報，並不存在。`) : null],
     bosses.length ? [h3(eyes < 0 ? '名將' : '所知的大將'), el('div', { class: 'list' }, bosses.slice(0, 6).map(r => { const b = val(r.a.leader, r.day), w = val(r.a.record, r.day) || [0, 0]; return row(() => open('army', r.a.i), chip(r.a.f), b[1], el('span', { class: 'mute' }, `${word('leader', b[0])} Lv.${b[2]}`), el('span', { class: 'end num' }, r.level > 3 ? `${w[0]} 戰 ${w[1]} 勝` : N[r.a.f].name)); }))] : null,
@@ -1557,9 +1787,11 @@ function overview() {
 }
 let paneKey = '', holding = false;           // holding：手指或滑鼠正按在面板上，這時重畫會讓點擊落空
 $('panel').addEventListener('pointerdown', () => holding = true);
+$('panel').addEventListener('click', () => holding = false, true);       // 點擊已經成立，接下來就該更新內容
 addEventListener('pointerup', () => setTimeout(() => holding = false)); addEventListener('pointercancel', () => holding = false);
 function drawPanel(force) {
   const key = `${picked?.kind}:${picked?.i}:${eyes}:${truth}`, same = key === paneKey;
+  if (!force && same && picked?.kind === 'siege' && siegeCard?.i === picked.i && siegeCard.paint()) return;
   if (!force && (holding || same && eyes < 0 && picked?.kind === 'battle')) return;      // 會戰的內容不隨日期改變，重播也不該被打斷
   if (picked?.kind !== 'battle') boutStop();
   paneKey = key;
@@ -1689,7 +1921,8 @@ const SPEEDS = {
 const LOUD = new Set(['battle', 'captured', 'breakout', 'destroyed', 'leader', 'deluge', 'revolt', 'eliminated', 'end']);
 // prog：{ m 行軍走了多少, k 演到第幾件（-1 還在行軍）, r 收尾走了多少, list 當天逐件演出的事 }
 function script(day, speed, only) {          // 排出一天的各段
-  const s = SPEEDS[speed], list = items(day).filter(x => only ? x === only : s.beat && (LOUD.has(x.e.type) || speed === 'step') && concerns(x.e));
+  const s = SPEEDS[speed], here = run?.siege === undefined ? -1 : S[run.siege].city;
+  const list = items(day).filter(x => only ? x === only : s.beat && (here >= 0 ? x.e.city === here : (LOUD.has(x.e.type) || speed === 'step') && concerns(x.e)));
   const beat = list.length ? Math.min(s.beat, s.beats / list.length) : 0;
   const long = x => speed === 'step' && x.e.battle ? 1000 + 520 * x.e.battle.rounds : beat;
   return { list, segs: [{ kind: 'march', ms: s.march }, ...list.map((x, k) => ({ kind: 'beat', x, k, ms: long(x) })), { kind: 'rest', ms: s.rest }] };
@@ -1729,7 +1962,7 @@ function advance(dt) {
     if (run.done) return run.done();
     if (++run.i < run.segs.length) { enter(run.segs[run.i]); continue; }
     prog = null;                             // 一天結束
-    if (run.until === 'day' || at >= last) return stop();
+    if (run.until === 'day' || at >= (run.end ?? last)) return stop();
     refresh(true);
     startDay(at + 1, run.speed);
   }
@@ -1743,6 +1976,7 @@ function enter(seg) {
     if (run.speed === 'step' && seg.x.e.battle && (!picked || picked.auto) && eyes < 0) { boutStop(); bout = { i: seg.x.e.battle.i, r: 0, timer: null, auto: 520 }; show(seg.x.e); }
   } else { prog.k = prog.list.length; cue = null; }
   paintMap(); drawToday(); caption(seg.kind === 'beat' ? seg.x : null, 0);
+  if (run.siege !== undefined && seg.kind === 'rest') drawPanel();     // 只播放一場攻城時，當天的戰事演完就更新城內的數字
 }
 function progress(seg, t) {
   if (seg.kind === 'march') prog.m = t; else if (seg.kind === 'rest') prog.r = t; else return caption(seg.x, t);
@@ -1757,10 +1991,10 @@ function stop() {
   refresh();
 }
 const showButtons = () => { $('play').textContent = run && !run.until ? '暫停' : '播放'; };
-function play(until, day, speed = $('speed').value, only) {
+function play(until, day, speed = $('speed').value, only, bounds) {
   if (!until && at >= last && !prog) { at = 0; }
   const middle = prog && run === null && !until ? prog : null;
-  run = { speed, until, segs: [], i: 0, t: 0 };
+  run = { speed, until, segs: [], i: 0, t: 0, ...bounds };
   if (speed === 'turbo') { prog = cue = null; caption(null); }
   else if (middle) {                         // 從停下來的地方接著演
     const s = script(at, speed), k = cue ? s.list.findIndex(x => x.e === cue.e) : -1;

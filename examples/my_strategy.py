@@ -56,10 +56,19 @@ def where(army):
     return army["city"] or army["road"]["to"]
 
 
+def fill_blanks(cities):
+    """還沒打聽到的欄位是 None，直接拿來計算會出錯；這裡先填上隨便估的數字。"""
+    guess = {"owner": "neutral", "defense": 150, "max_defense": 150, "income": 50, "farm": 30, "loyalty": 60, "recruit_left": 0, "buildings": []}
+    for city in cities.values():
+        for key, value in guess.items():
+            if city[key] is None:
+                city[key] = value
+
+
 def scouting(state, border, gold):
     """情報：在最近的強敵居城安插細作，再探查一座不知虛實的邊境城。"""
     me, cities, orders = state["me"], state["cities"], []
-    seats = [nation["home"] for nation in state["factions"].values() if nation["alive"]]
+    seats = [nation["home"] for nation in state["factions"].values() if nation["alive"] and nation["home"]]     # 沒探到居城在哪裡是 None
     seats = [c for c in seats if cities[c]["owner"] not in ("me", "neutral")]
     stale = [c for c in border if cities[c]["garrison"] is None]        # None 是不知道有沒有守軍
     near = state["distance"][me["home"]].get
@@ -94,6 +103,7 @@ def manage(state, calm, gold):
 
 def command(state):
     cities, distance, me = state["cities"], state["distance"], state["me"]
+    fill_blanks(cities)
     mine = [c for c in cities if cities[c]["owner"] == "me"]
 
     # 每座城裡（或正往那裡走）的他國戰力；detail 是 1 的只是遠望的估計

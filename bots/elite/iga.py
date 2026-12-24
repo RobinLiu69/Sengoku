@@ -193,6 +193,16 @@ def spot(army):
     return army["city"] or army["road"]["to"]
 
 
+def presume(cities):
+    """還沒打聽到的城先當作一般的中立城來估算，後面的計算就不必處理 None。"""
+    for city in cities.values():
+        castle, land = CATALOG["castles"][city["castle"]], CATALOG["terrain"][city["terrain"]]
+        guess = {"owner": "neutral", "defense": 130 * castle["defense"], "max_defense": 130 * castle["defense"], "dam": 0, "recruit": 100, "recruit_left": 0,
+                 "loyalty": REALM["loyalty"]["neutral"], "income": 46 * castle["income"], "farm": 34 * castle["farm"] * land["farm"],
+                 "stores": castle["stores"], "buildings": [], "seen": -99, "probed": -99}
+        city.update({key: value for key, value in guess.items() if city[key] is None})
+
+
 # ------------------------------------------------------------------ 情報
 def garrisons(state, friends):
     """看不到虛實的敵城裡大概有多少守軍 {城: 戰力}：記得誰走進去過；沒有線索就以己度人，打個折扣。"""
@@ -258,8 +268,11 @@ def scouting(state, border, unknown, gold):
     if gold < 2500 + SAVE * 0.5:
         return orders
     big = max(owners, key=lambda f: (state["factions"][f]["cities"], f), default=None)
-    if big and cities[state["factions"][big]["home"]]["owner"] == big:
-        send(state["factions"][big]["home"], "stay")
+    seat = big and state["factions"][big]["home"]
+    if not seat and big:                        # 不知道對方居城在哪裡：從看過的城裡挑城牆最高的去探
+        seat = max((c for c in cities if cities[c]["owner"] == big and day - cities[c]["probed"] > 40), key=lambda c: (cities[c]["max_defense"], c), default=None)
+    if seat and cities[seat]["owner"] == big:
+        send(seat, "stay" if state["factions"][big]["home"] else "scout")
     stale = [c for c in border if cities[c]["owner"] in owners and (c in unknown or day - cities[c]["probed"] > 25)]
     if stale:
         send(max(stale, key=lambda c: (c in unknown, cities[c]["income"] * min(60, day - cities[c]["probed"]), c)), "scout")
@@ -621,4 +634,5 @@ _command = command
 
 def command(state):
     KNOWN.update(f for f, d in CATALOG["formations"].items() if usable(d, state["me"], None))
+    presume(state["cities"])
     return _command(state)

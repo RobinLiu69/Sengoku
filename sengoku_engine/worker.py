@@ -285,7 +285,7 @@ class Atlas:
             return assemble(self.static, state)
         for cid, *now in changes:
             self.cities[cid].update(zip(self.columns, now))
-        state["cities"] = {cid: {**city, "buildings": city["buildings"][:]} for cid, city in self.cities.items()}
+        state["cities"] = {cid: {**city, "buildings": city["buildings"] and city["buildings"][:]} for cid, city in self.cities.items()}
         state["distance"] = self.static["distance"]
         if "my_armies" in state:        # command()：部隊與各國資料是序列化好的位元組，由各國共用
             load = marshal.loads

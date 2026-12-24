@@ -134,6 +134,8 @@ class Intel:
         if not faction.book or not isinstance(cid, str) or cid not in self.cities:
             return False
         believed = faction.book[cid][0]
+        if believed is None:            # 從來沒看過，談不上消息過時
+            return False
         return believed != relation(faction.id, self.cities[cid].owner) or believed == "me" and self.rides(faction)[0][cid] > 0
 
     # ---------------------------------------------------------------- 居城

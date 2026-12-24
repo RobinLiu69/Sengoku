@@ -8,7 +8,7 @@ from sengoku_engine import catalog, realm
 from sengoku_engine.battle import Battle, Site
 from sengoku_engine.climate import Climate, date
 from sengoku_engine.match import Match
-from sengoku_engine.model import Army, Leader, RuleError, check_loadout, conditions, unit_price
+from sengoku_engine.model import LIVE, OUTSIDE, Army, Leader, RuleError, check_loadout, conditions, unit_price
 from sengoku_engine.sandbox import LocalPlayer
 from sengoku_engine.sight import glimpse
 from sengoku_engine.war import capacity, seats
@@ -734,7 +734,7 @@ class IntelTest(unittest.TestCase):
         match.day = 5
         known = self.look(match)["cities"]["gujo"]
         self.assertEqual((known["owner"], known["defense"], known["seen"]), ("F2", 50.0, 5))        # 城外看得到的
-        self.assertEqual((known["loyalty"], known["buildings"], known["probed"]), (REALM["loyalty"]["neutral"], [], 0))
+        self.assertEqual((known["loyalty"], known["buildings"], known["probed"]), (None, None, None))
         one.spies["gujo"] = {"act": "scout", "arrive": 0, "inside": True, "lie": None}
         known = self.look(match)["cities"]["gujo"]
         self.assertEqual((known["loyalty"], known["buildings"], known["probed"]), (33, ["market"], 5))
@@ -763,13 +763,32 @@ class IntelTest(unittest.TestCase):
 
     def test_unseen_conquests_are_not_reported(self):
         match = ready({}, {})
-        self.look(match)
         far = next(c for c in match.cities if c not in match.vision(match.factions["F1"]) and match.cities[c].owner is None)
+        match.factions["F1"].spies[far] = {"act": "scout", "arrive": 0, "inside": True, "lie": None}
+        self.look(match)
+        match.factions["F1"].spies.clear()
         match.day = 1
         give(match, "F2", far)
         state = self.look(match)
         self.assertEqual((state["cities"][far]["owner"], state["cities"][far]["visible"]), ("neutral", False))
-        self.assertEqual(state["factions"]["F2"]["cities"], 1)
+        self.assertEqual(state["factions"]["F2"]["cities"], 0)
+
+    def test_opening_knowledge_stops_at_the_horizon(self):
+        """開局只知道自己的城；鄰城只看得到城外，其餘的城連主人是誰都不知道。"""
+        match = ready({}, {})
+        one, rival = match.factions["F1"], match.factions["F2"]
+        for state in (match.build_state("F1"), self.look(match)):
+            cities, near, rides = state["cities"], match.vision(one), match.rides(one)[0]
+            self.assertEqual(({c: v["delay"] for c, v in cities.items()}, cities[one.home]["probed"] is None), (rides, False))
+            for cid, city in cities.items():
+                known = {key for key in LIVE if city[key] is not None} - {"project"}
+                self.assertEqual(known, set() if cid not in near else set(LIVE[:OUTSIDE]) if cid != one.home else set(LIVE) - {"project"}, cid)
+                self.assertEqual((city["seen"] is None, city["probed"] is None), (cid not in near, cid != one.home))
+            self.assertEqual([state["factions"]["F2"][key] for key in ("cities", "home", "techs", "gold", "spied")], [0, None, [], None, None])
+        one.spies[rival.home] = {"act": "scout", "arrive": 0, "inside": True, "lie": None}
+        for match.day in range(1, 2 + rides[rival.home]):
+            state = self.look(match)
+        self.assertEqual((state["factions"]["F2"]["home"], state["cities"][rival.home]["owner"]), (rival.home, "F2"))
 
     def distant(self, *extra):
         """F1 的部隊在兩天使番路程外的清洲。"""

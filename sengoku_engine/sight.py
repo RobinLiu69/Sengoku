@@ -14,7 +14,7 @@ from .battle import Lazy
 from .catalog import RULES, TERRAIN
 from .climate import date
 from .model import LIVE, OUTSIDE
-from .realm import DOCTRINES, GUISES, REALM, ROUTES
+from .realm import GUISES, REALM, ROUTES
 
 HIDING = 0.3                # 地形掩蔽達到這個程度，埋伏的部隊才不會被發現
 FAR, NEAR, DEEP = 1, 2, 3   # 情報的詳細程度：遠望、偵知、內情
@@ -199,13 +199,18 @@ class Vision:
         return page
 
     def open_book(self, faction):
-        """各國開局時對天下的了解：開戰前人人皆知。"""
-        faction.book = {cid: (relation(faction.id, row[0]), *row[1:], 0, 0, 0, True, False if row[0] is None else None)
-                        for cid, row in ((c.id, c.live()) for c in self.cities.values())}
-        faction.lit, faction.fresh, faction.serial = set(self.cities), set(self.cities), 0
-        faction.rides = None
-        faction.dossiers = {f.id: {**dict.fromkeys(SECRETS), "techs": list(DOCTRINES[f.doctrine].get("techs", ())) if f.doctrine else [],
-                                   "home": f.home, "spied": None} for f in self.factions.values() if f is not faction}
+        """開局時的帳本：自己的城一清二楚，視野內的城只知道城外看得到的；其餘除了地圖上的資料，一無所知（None）。"""
+        levels, delays = self.own_outlook(faction)[0], self.rides(faction)[0]
+        faction.book = {}
+        for cid, city in self.cities.items():
+            row, mine, near = city.live(), city.owner == faction.id, cid in levels
+            outside = (relation(faction.id, row[0]), *row[1:OUTSIDE]) if near else (None,) * OUTSIDE
+            inside = row[OUTSIDE:] if mine else (None,) * (len(LIVE) - OUTSIDE)
+            faction.book[cid] = (*outside, *inside, 0 if near else None, 0 if mine else None, delays[cid], near,
+                                 False if near and city.owner is None else None)
+        faction.lit, faction.fresh, faction.serial = set(levels), set(self.cities), 0
+        faction.rides = delays
+        faction.dossiers = {f.id: {**dict.fromkeys(SECRETS), "techs": [], "spied": None} for f in self.factions.values() if f is not faction}
         faction.count = {}
         for row in faction.book.values():
             faction.count[row[OWNER]] = faction.count.get(row[OWNER], 0) + 1
@@ -247,8 +252,11 @@ class Vision:
                 if lie:
                     row = self.falsify(row, lie)
                 self.note(faction, c, row, page.day, detail == DEEP or owner == fid or owner in friends, late, self.manned(fid, c, owner, detail, page))
-                if detail == DEEP and owner and owner != fid and owner in page.courts and page.courts[owner]["home"] == c:
-                    faction.dossiers[owner].update(page.courts[owner], spied=page.day)
+                if owner and owner != fid and owner in page.courts and page.courts[owner]["home"] == c:
+                    if detail == DEEP:
+                        faction.dossiers[owner].update(page.courts[owner], spied=page.day)
+                    elif owner in friends:
+                        faction.dossiers[owner]["home"] = c
                 for side, aid, road in page.near.get(c, ()):
                     if side != fid:
                         level = DEEP if side in friends else detail if not road else NEAR if c in patrol else FAR
