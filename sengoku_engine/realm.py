@@ -85,15 +85,15 @@ ROUTES = {
 # income/farm/defense：基本值倍率；slots：建築格數；wall：城防全滿時守城方少受的傷害
 # storm：強攻一天的損失比例；cannon：砲攻城力倍率；stores：被包圍時可撐的天數
 CASTLES = {
-    "flat":     {"name": "平城", "income": 1.15, "farm": 1.1, "defense": 0.9, "slots": 4, "wall": 0.25, "storm": 0.03, "cannon": 1.25, "stores": 12},
-    "hilltop":  {"name": "平山城", "income": 1.0, "farm": 1.0, "defense": 1.15, "slots": 4, "wall": 0.32, "storm": 0.045, "cannon": 1.0, "stores": 14},
-    "mountain": {"name": "山城", "income": 0.9, "farm": 0.8, "defense": 1.2, "slots": 3, "wall": 0.42, "storm": 0.07, "cannon": 0.6, "stores": 10},
-    "water":    {"name": "水城", "income": 1.1, "farm": 1.1, "defense": 1.1, "slots": 4, "wall": 0.35, "storm": 0.06, "cannon": 0.9, "stores": 18},
-    "fortress": {"name": "要塞", "income": 0.9, "farm": 0.8, "defense": 1.3, "slots": 3, "wall": 0.45, "storm": 0.08, "cannon": 0.75, "stores": 20},
-    "capital":  {"name": "京", "income": 1.2, "farm": 1.0, "defense": 1.0, "slots": 5, "wall": 0.2, "storm": 0.03, "cannon": 1.3, "stores": 8, "research": 5},
-    "port":     {"name": "港町", "income": 1.2, "farm": 0.8, "defense": 0.85, "slots": 4, "wall": 0.25, "storm": 0.03, "cannon": 1.2, "stores": 15},
-    "temple":   {"name": "寺內町", "income": 1.05, "farm": 0.9, "defense": 1.0, "slots": 3, "wall": 0.3, "storm": 0.05, "cannon": 1.0, "stores": 14, "loyalty": 0.5},
-    "manor":    {"name": "館", "income": 0.95, "farm": 1.15, "defense": 0.7, "slots": 3, "wall": 0.15, "storm": 0.02, "cannon": 1.4, "stores": 8},
+    "flat":     {"name": "平城", "income": 1.15, "farm": 1.1, "defense": 0.9, "slots": 4, "wall": 0.3, "storm": 0.03, "cannon": 1.25, "stores": 12},
+    "hilltop":  {"name": "平山城", "income": 1.0, "farm": 1.0, "defense": 1.15, "slots": 4, "wall": 0.4, "storm": 0.045, "cannon": 1.0, "stores": 14},
+    "mountain": {"name": "山城", "income": 0.9, "farm": 0.8, "defense": 1.2, "slots": 3, "wall": 0.5, "storm": 0.07, "cannon": 0.6, "stores": 10},
+    "water":    {"name": "水城", "income": 1.1, "farm": 1.1, "defense": 1.1, "slots": 4, "wall": 0.42, "storm": 0.06, "cannon": 0.9, "stores": 18},
+    "fortress": {"name": "要塞", "income": 0.9, "farm": 0.8, "defense": 1.3, "slots": 3, "wall": 0.55, "storm": 0.08, "cannon": 0.75, "stores": 20},
+    "capital":  {"name": "京", "income": 1.2, "farm": 1.0, "defense": 1.0, "slots": 5, "wall": 0.25, "storm": 0.03, "cannon": 1.3, "stores": 8, "research": 5},
+    "port":     {"name": "港町", "income": 1.2, "farm": 0.8, "defense": 0.85, "slots": 4, "wall": 0.3, "storm": 0.03, "cannon": 1.2, "stores": 15},
+    "temple":   {"name": "寺內町", "income": 1.05, "farm": 0.9, "defense": 1.0, "slots": 3, "wall": 0.38, "storm": 0.05, "cannon": 1.0, "stores": 14, "loyalty": 0.5},
+    "manor":    {"name": "館", "income": 0.95, "farm": 1.15, "defense": 0.7, "slots": 3, "wall": 0.2, "storm": 0.02, "cannon": 1.4, "stores": 8},
 }
 
 # ---------------------------------------------------------------- 特產

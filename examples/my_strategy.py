@@ -161,9 +161,10 @@ def engage(state):
 # ------------------------------------------------------------------ 4. 會戰指揮
 def battle(state):
     """只在兩種情況插手，其餘交給預設戰術。"""
-    # 第 3 回合起戰力不到敵方四成：全軍撤退保留兵力
-    if state["round"] >= 3 and state["my_power"] < state["enemy_power"] * 0.4:
-        return {"all": "retreat"}
+    # 第 2 回合起戰力不到敵方四成：撤退。前排先堅守一回合殿後，其他人就不容易被追上
+    if state["round"] >= 2 and state["my_power"] < state["enemy_power"] * 0.4:
+        others = [s["id"] for s in state["my_squads"] if s["row"] != "front"]
+        return dict({"all": "guard" if others else "retreat"}, **dict.fromkeys(others, "retreat"))
     # 敵方有騎馬隊時，長柄兵前兩回合堅守，讓對方的突擊撞上槍陣
     orders = {}
     if state["round"] <= 2 and any(e["mounted"] for e in state["enemy_squads"]):

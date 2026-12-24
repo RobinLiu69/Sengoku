@@ -71,8 +71,9 @@ class Match(Vision, Orders, Campaign, Domestic):
         self.day = 0
         self.climate = Climate([r for r in dict.fromkeys(c.region for c in self.cities.values())], self.rng)
         self.result = None
-        self.fought = set()             # 今天打過會戰的部隊
+        self.fought = {}                # {部隊 id: 今天的會戰占去一天的多少}
         self.encircled = set()          # 今天被切斷補給的城
+        self.ringed = set()             # 昨天就被切斷補給的城：城內的部隊難以脫身
         self.trails = {}                # 今天各部隊走過的路段
         self.garrison = {}
         self.issues = {fid: [] for fid in self.factions}      # 給主辦者與玩家看的完整問題清單
@@ -172,7 +173,8 @@ class Match(Vision, Orders, Campaign, Domestic):
 
     def play_day(self):
         self.day += 1
-        self.fought, self.encircled, self.trails = set(), set(), {}
+        self.ringed = self.encircled
+        self.fought, self.encircled, self.trails = {}, set(), {}
         self.day_events, self.day_battles = [], []
         if self.climate.advance(self.day):
             self.announce_harvest()

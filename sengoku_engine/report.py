@@ -181,7 +181,7 @@ class Report:
             role = "守城" if b["owner"] == self.fid else {"city": "攻城", "sea": "海戰"}.get(b["kind"], "野戰")
             trick = "，遭奇襲" if self.fid in b["surprised"] else "，奇襲" if b["surprised"] else ""
             rows.append([b["day"], f"{b['place']}（{role}，{land}{trick}）", "、".join(map(self.name, foes)),
-                         f"{mine['power']}：{power}", RESULT[mine["result"]], f"{mine['before']}→{mine['after']}",
+                         f"{mine['power']}：{power}", RESULT[mine["result"]], f"{mine['before']}→{mine['after']}" + (f"（追擊 -{mine['hunted']}）" if mine["hunted"] else ""),
                          composition(mine["roster"]), composition([r for f in foes for r in b["sides"][f]["roster"]])])
         return table(["天", "地點", "對手", "戰力 我：敵", "結果", "我軍人數", "我軍編成", "敵軍編成"], rows)
 

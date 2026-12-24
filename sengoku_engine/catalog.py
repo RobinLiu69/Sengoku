@@ -31,10 +31,16 @@ RULES = {
     "starve_morale": 10,       # 斷糧每日士氣損失
     "rest_home": 15,           # 在我方城池過夜恢復的士氣
     "rest_field": 5,           # 在其他地方過夜恢復的士氣
-    "wounded_return": 0.25,    # 會戰傷亡中，戰後可歸隊的比例
+    "wounded_return": {"win": 0.35, "draw": 0.25, "collapse": 0.1, "lose": 0.1},   # 戰場上的傷亡戰後可歸隊的比例；敗方只能丟下傷兵
+    "baggage": {"lost": 0.5, "seized": 2},  # 會戰敗北丟棄的隨身兵糧比例；勝方因此補充的天數
+    "brush_off": 0.1,          # 會戰占去一天不到這個比例，就只是趕走小股敵軍，不耽誤行軍
+    "garrison": {"ratio": 0.45, "shoot": 0.015, "fallen": 0.35},   # 守軍戰力達攻方的 ratio ×（1 − 城牆）時完全守住；射擊損失；落城損失
+    "breach": 1.1,             # 強襲有城牆的守軍時，第 2、3 倍人力的效率再 ×（1 − 此值 × 城牆）
+    "trapped": 1.6,            # 前一天就被包圍的城，守軍敗走時追擊損失的倍率
     "dug_in": 0.9,             # 當天沒有移動的部隊，受到傷害的倍率
     "equip_refund": 0.5,       # 換裝時舊裝備的折抵比例
-    "evade": {"base": 0.5, "speed": 0.15, "stealth": 0.15, "fog": 0.15, "min": 0.1, "max": 0.85},  # 避戰成功率
+    "evade": {"base": 0.5, "speed": 0.15, "stealth": 0.15, "fog": 0.15, "min": 0.1, "max": 0.85,   # 避戰成功率
+              "loss": 0.04, "morale": 10},  # 避戰成功也會有人脫隊（敵軍較快時更多），士氣下降
     "training": {"start": 30, "battle": 6, "victory": 4, "effect": 0.002},  # 練度：新兵、每場會戰、勝利加成、每點的攻防
     "cold": {"below": -3, "loss": 0.012, "morale": 4},      # 嚴寒：氣溫低於此值，在外的部隊每日凍傷與士氣損失
     "heat": {"above": 31, "stamina": 1.5, "morale": 2},     # 酷暑：重裝小隊體力消耗倍率、在外行軍的士氣損失
@@ -328,39 +334,39 @@ FORMATION_EFFECTS = {
 
 # ---------------------------------------------------------------- 天候與地形
 # mods：傷害倍率；鍵可以是武器類別、動作或兵種類型
-# fire：火計成功率；march：行軍路程倍率；sea：出海的風險（每日損失兵力與船的比例）
+# fire：火計成功率；march：行軍路程倍率；sea：出海的風險（每日損失兵力與船的比例）；pursuit：敗軍被追擊的損失倍率
 WEATHER = {
-    "clear":    {"name": "晴", "mods": {}, "fire": 0.6, "march": 1.0, "sea": 0},
-    "cloudy":   {"name": "陰", "mods": {}, "fire": 0.45, "march": 1.0, "sea": 0},
-    "wind":     {"name": "強風", "mods": {"bow": 0.8, "thrown": 0.9}, "fire": 0.9, "march": 1.0, "sea": 0.01},
-    "rain":     {"name": "雨", "mods": {"gun": 0.3, "thrown": 0.5, "cannon": 0.5, "bow": 0.8}, "fire": 0.03, "march": 1.2, "sea": 0},
+    "clear":    {"name": "晴", "mods": {}, "fire": 0.6, "march": 1.0, "sea": 0, "pursuit": 1.0},
+    "cloudy":   {"name": "陰", "mods": {}, "fire": 0.45, "march": 1.0, "sea": 0, "pursuit": 1.0},
+    "wind":     {"name": "強風", "mods": {"bow": 0.8, "thrown": 0.9}, "fire": 0.9, "march": 1.0, "sea": 0.01, "pursuit": 1.0},
+    "rain":     {"name": "雨", "mods": {"gun": 0.3, "thrown": 0.5, "cannon": 0.5, "bow": 0.8}, "fire": 0.03, "march": 1.2, "sea": 0, "pursuit": 0.9},
     "fog":      {"name": "霧", "mods": {"gun": 0.7, "bow": 0.6, "thrown": 0.8, "cannon": 0.7, "flank": 1.25},
-                 "fire": 0.3, "march": 1.05, "sea": 0},
+                 "fire": 0.3, "march": 1.05, "sea": 0, "pursuit": 0.6},
     "storm":    {"name": "暴風雨", "mods": {"gun": 0.1, "bow": 0.5, "thrown": 0.4, "cannon": 0.2, "charge": 0.85, "horse": 0.9},
-                 "fire": 0.0, "march": 1.5, "sea": 0.12},
-    "snow":     {"name": "雪", "mods": {"horse": 0.85, "charge": 0.85, "gun": 0.8}, "fire": 0.15, "march": 1.3, "sea": 0},
+                 "fire": 0.0, "march": 1.5, "sea": 0.12, "pursuit": 0.6},
+    "snow":     {"name": "雪", "mods": {"horse": 0.85, "charge": 0.85, "gun": 0.8}, "fire": 0.15, "march": 1.3, "sea": 0, "pursuit": 0.8},
     "blizzard": {"name": "大雪", "mods": {"horse": 0.7, "charge": 0.7, "bow": 0.5, "gun": 0.4, "thrown": 0.6, "cannon": 0.4},
-                 "fire": 0.0, "march": 1.8, "sea": 0.06},
+                 "fire": 0.0, "march": 1.8, "sea": 0.06, "pursuit": 0.55},
 }
 # width：戰場正面。攻擊者達到目標人數的第 1、2、3… 倍時的效率；越窄，人多的優勢越小
-# cover：適合埋伏的程度；fire：火計成功率倍率；farm：農地倍率
+# cover：適合埋伏的程度；fire：火計成功率倍率；farm：農地倍率；pursuit：敗軍被追擊的損失倍率
 TERRAIN = {
-    "plain":    {"name": "平原", "mods": {"horse": 1.12, "charge": 1.05}, "width": [1.0, 0.85, 0.65], "cover": 0.1, "fire": 0.9, "farm": 1.2},
+    "plain":    {"name": "平原", "mods": {"horse": 1.12, "charge": 1.05}, "width": [1.0, 0.85, 0.65], "cover": 0.1, "fire": 0.9, "farm": 1.2, "pursuit": 1.1},
     "hills":    {"name": "丘陵", "mods": {"bow": 1.08, "gun": 1.05, "horse": 0.95}, "width": [1.0, 0.75, 0.5], "cover": 0.35,
-                 "fire": 1.0, "farm": 0.9},
+                 "fire": 1.0, "farm": 0.9, "pursuit": 1.0},
     "forest":   {"name": "森林", "mods": {"horse": 0.7, "bow": 0.8, "gun": 0.85, "cannon": 0.6, "shadow": 1.2, "flank": 1.15},
-                 "width": [1.0, 0.6, 0.35], "cover": 0.6, "fire": 1.4, "farm": 0.6},
+                 "width": [1.0, 0.6, 0.35], "cover": 0.6, "fire": 1.4, "farm": 0.6, "pursuit": 0.7},
     "mountain": {"name": "山地", "mods": {"horse": 0.7, "bow": 1.1, "gun": 1.1, "cannon": 0.8}, "width": [1.0, 0.55, 0.3],
-                 "cover": 0.5, "fire": 1.0, "farm": 0.5},
+                 "cover": 0.5, "fire": 1.0, "farm": 0.5, "pursuit": 0.75},
     "marsh":    {"name": "濕地", "mods": {"horse": 0.6, "heavy": 0.88, "light": 1.06, "charge": 0.75}, "width": [1.0, 0.6, 0.3],
-                 "cover": 0.4, "fire": 0.6, "farm": 1.1},
+                 "cover": 0.4, "fire": 0.6, "farm": 1.1, "pursuit": 0.9},
     "river":    {"name": "河川", "mods": {"charge": 0.8, "horse": 0.95, "bow": 1.05}, "width": [1.0, 0.7, 0.45], "cover": 0.2,
-                 "fire": 0.7, "farm": 1.3},
-    "coast":    {"name": "海岸", "mods": {"bow": 1.05, "cannon": 1.1}, "width": [1.0, 0.8, 0.6], "cover": 0.15, "fire": 0.9, "farm": 0.8},
+                 "fire": 0.7, "farm": 1.3, "pursuit": 1.25},
+    "coast":    {"name": "海岸", "mods": {"bow": 1.05, "cannon": 1.1}, "width": [1.0, 0.8, 0.6], "cover": 0.15, "fire": 0.9, "farm": 0.8, "pursuit": 1.0},
     "pass":     {"name": "山道", "mods": {"horse": 0.75, "bow": 1.1, "gun": 1.1, "flank": 0.6}, "width": [1.0, 0.35, 0.1],
-                 "cover": 0.65, "fire": 1.0, "farm": 0},
+                 "cover": 0.65, "fire": 1.0, "farm": 0, "pursuit": 0.6},
     "sea":      {"name": "海上", "mods": {"horse": 0.35, "charge": 0.7, "flank": 0.6, "bow": 1.15, "gun": 1.15, "thrown": 1.3,
-                                         "cannon": 1.4, "polearm": 0.85}, "width": [1.0, 0.7, 0.45], "cover": 0, "fire": 1.2, "farm": 0},
+                                         "cannon": 1.4, "polearm": 0.85}, "width": [1.0, 0.7, 0.45], "cover": 0, "fire": 1.2, "farm": 0, "pursuit": 0.8},
 }
 SITES = [key for key in TERRAIN if key not in ("pass", "sea")]      # 城池所在地可能的地形
 ROUGH, WET = ("mountain", "forest", "pass"), ("marsh", "river", "coast")
@@ -407,7 +413,7 @@ TACTICS = {
     "burn_morale": 6,               # 起火的小隊每回合損失士氣
     "burn_rounds": 2,               # 起火持續回合數
     "rally": 8,                     # 鼓舞為同部隊的小隊恢復的士氣
-    "exposed_taken": 1.15,          # 換排、鼓舞或撤退時受到傷害
+    "exposed_taken": 1.15,          # 換排或鼓舞時受到傷害
     "regroup_taken": 1.12,          # 變陣的回合受到傷害
     "envelop": 1.2,                 # 側翼包抄敵方後排的傷害
     "formation_edge": 1.1,          # 陣形相剋的傷害
@@ -418,10 +424,17 @@ TACTICS = {
     "tired": 0.7,                   # 體力歸零時造成傷害的倍率（體力 100 時為 1，按比例）
     "reserve_rest": 12,             # 預備隊每回合恢復體力
     "reserve_morale": 3,            # 預備隊每回合恢復士氣
-    "pursuit_routed": 0.12,         # 戰敗後潰逃小隊被追擊的損失
-    "pursuit_withdrawn": 0.05,      # 戰敗後撤退小隊被追擊的損失
-    "pursuit_mounted": 1.5,         # 勝方有騎乘單位時的追擊倍率
-    "rout_morale": 0.3,             # 潰逃小隊戰後的最低士氣比例
+    "retreat_taken": 1.35,          # 撤退的回合背對敵軍，受到傷害
+    "retreat_morale": 15,           # 奉命撤退的小隊損失士氣
+    "retreat_shock": 15,            # 我軍全數撤退時對應的士氣損失，留下的小隊依撤退人數比例承受
+    "pursuit_routed": 0.25,         # 戰敗後，潰逃的小隊被同樣多、同樣快的敵軍追擊的損失
+    "pursuit_withdrawn": 0.16,      # 同上，奉命撤退的小隊
+    "pursuit_max": 2.5,             # 追擊強度（追兵對敗兵的人數比 × 速度比平方 × 體力）的上限
+    "pursuit_wing": 1.2,            # 勝方側翼還在時追擊損失的倍率：退路被包抄
+    "pursuit_cap": 0.8,             # 追擊損失的上限
+    "pursuit_head": 0.4,            # 殿軍每多撐一回合，先離開的小隊被追擊的損失再乘上此值
+    "rearguard": 0.2,               # 殿軍人數達到敵軍的這個比例才有全額掩護，不足則按比例減少
+    "rout_morale": 0.15,            # 潰逃小隊戰後的最低士氣比例
     "victory_morale": 10,           # 勝方小隊戰後恢復士氣
 }
 # 每個動作每回合消耗的體力

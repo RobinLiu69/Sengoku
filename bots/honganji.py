@@ -295,7 +295,8 @@ def command(state):
         if goal in border:
             city = cities[goal]
             force = a["siege"] * 1.8
-            mode = "encircle" if inside.get(goal) or (city["defense"] > a["siege"] * 14 and a["food"] > city["stores"] + 6) else (
+            held = inside.get(goal, 0) / max(1, claimed[goal])      # 守軍太多時攻不動，改為斷糧
+            mode = "encircle" if held > 0.25 or (city["defense"] > a["siege"] * 14 and a["food"] > city["stores"] + 6) else (
                 "storm" if a["siege"] < city["defense"] <= force * STORM and CATALOG["castles"][city["castle"]]["storm"] <= 0.06 else RAID if city["owner"] != "neutral" and city["defense"] > a["siege"] * 9 else "siege")
             if mode != a["siege_mode"]:
                 orders.append({"type": "siege", "army": a["id"], "mode": mode})
@@ -331,13 +332,15 @@ def engage(state):
     cover = CATALOG["terrain"][state["terrain"]]["cover"] if CATALOG else 0
     ambush = all(a["pace"] == "ambush" for a in state["my_armies"])
     mine = state["my_power"] * (1.25 if ambush and cover >= 0.3 else 1)
-    wall = 1.0
-    if state["city"] and not state["defending"] and state["city"]["owner"] in state["powers"]:
-        wall = 1 + 0.5 * state["city"]["defense"] / max(1, state["city"]["max_defense"])
     answer = {}
     for f, power in state["powers"].items():
-        ratio = mine / max(1, power * (wall if state["city"] and state["city"]["owner"] == f else 1))
-        answer[f] = "attack" if ratio >= BRAVE else "hold" if state["defending"] or ratio > 0.75 else "avoid"
+        ratio = mine / max(1, power)
+        if state["defending"]:              # 出城就沒有城牆可以倚靠，很有把握才出去
+            answer[f] = "attack" if ratio >= max(1.3, BRAVE + 0.3) else "hold"
+        elif state["city"] and state["city"]["owner"] == f:         # 守軍在城內：兵力夠多才強襲，否則圍城慢慢磨
+            answer[f] = "attack" if ratio * (1 - state["wall"]) ** 1.3 >= BRAVE else "hold" if ratio > 0.8 else "avoid"
+        else:
+            answer[f] = "attack" if ratio >= BRAVE else "hold" if ratio > 0.75 else "avoid"
     return answer
 
 
@@ -347,8 +350,12 @@ def battle(state):
     if not foes:
         return {}
     orders, turn = {}, state["round"]
-    if turn >= 3 and state["my_power"] < 0.35 * state["enemy_power"] and not state["defending"]:
-        return {"all": "retreat"}
+    if turn >= 2 and state["my_power"] < 0.4 * state["enemy_power"] and not state["defending"]:
+        # 沒有勝算：前排先留下來殿後，讓其他人離開，下一回合再跟著撤
+        others = [s for s in mine if s["row"] != "front"]
+        if not others or turn >= 7:
+            return {"all": "retreat"}
+        return {s["id"]: "guard" if s["row"] == "front" else "retreat" for s in mine}
     # 開戰時換上剋制對方的陣形
     if turn == 1 and CATALOG:
         theirs = {}

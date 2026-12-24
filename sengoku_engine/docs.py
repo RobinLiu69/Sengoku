@@ -233,8 +233,10 @@ def program_text():
 
 def evade_text():
     e = RULES["evade"]
-    return (f"避戰成功率 = {e['base']} + {e['speed']} ×（我軍速度 − 敵軍最快速度）+ 隱密部隊 {e['stealth']}"
-            f" + 霧天 {e['fog']}，限制在 {e['min']}~{e['max']} 之間，每支部隊分別判定")
+    return (f"成功的部隊會有 {e['loss']:.0%} ×（敵軍最快速度 ÷ 該小隊速度）² 的人脫隊，並失去 {e['morale']} 士氣。\n\n"
+            f"避戰成功率 = {e['base']} + {e['speed']} ×（我軍速度 − 敵軍最快速度）+ 隱密部隊 {e['stealth']}"
+            f" + 霧天 {e['fog']}，限制在 {e['min']}~{e['max']} 之間，每支部隊分別判定。"
+            "從前一天就被包圍的城裡避戰，成功率減半")
 
 
 def diplomacy_text():
@@ -270,7 +272,8 @@ def actions_table():
             f"{t['burn_loss']:.0%} 兵力與 {t['burn_morale']} 士氣。投入人數不到目標一半時，成功率按比例降低"),
         row("rally", "鼓舞", EMPTY, f"不攻擊，同部隊所有小隊恢復最多 {t['rally']} 士氣（占部隊四分之一以上人數才有全額）並解除混亂；受到傷害 ×{t['exposed_taken']}"),
         row("shift", "換排", EMPTY, f"換到 `row` 指定的位置（省略時前後排互換），不攻擊，受到傷害 ×{t['exposed_taken']}"),
-        row("retreat", "撤退", "不是背水之陣", f"回合結束時脫離會戰，不攻擊，受到傷害 ×{t['exposed_taken']}"),
+        row("retreat", "撤退", "不是背水之陣", f"回合結束時脫離會戰，不攻擊，受到傷害 ×{t['retreat_taken']}，自己失去 {t['retreat_morale']} 士氣；"
+            f"還留在場上的友軍也會動搖（{t['retreat_shock']} × 撤退人數 ÷ 開戰人數）。會戰打輸時還要被追擊，見[追擊與殿軍](#追擊與殿軍)"),
     ])
 
 
@@ -294,10 +297,40 @@ def formula_text():
 - **奇襲**：埋伏的一方主動攻擊時，被奇襲者開戰先失去 {t['surprise_morale']} 士氣，第 1 回合受到傷害 ×{t['surprise_taken']}。
 - **士氣**：損失 = {t['morale_rate']} × 該回合傷亡 ÷ 會戰開始時人數，再加上突擊、迂迴、鐵砲等額外打擊（攻擊者達到目標人數的 {t['shock_size']} 倍才有全額）。
 - **潰逃**：士氣歸零即潰逃，退出該場會戰，並打擊友軍士氣：損失 {t['rout_shock']} × 潰逃人數 ÷ 我軍開戰人數。
-- **戰後**：傷亡的 {r['wounded_return']:.0%} 會歸隊。敗方潰逃的小隊再損失 {t['pursuit_routed']:.0%}、撤退的小隊損失 {t['pursuit_withdrawn']:.0%}（勝方有存活的騎馬兵種時 ×{t['pursuit_mounted']}）。
+- **戰後**：戰場上的傷亡有一部分會歸隊——勝方 {r['wounded_return']['win']:.0%}、未分勝負 {r['wounded_return']['draw']:.0%}、敗方只有 {r['wounded_return']['lose']:.0%}（來不及帶走傷兵）；金創醫術、名醫等再加成。
 - **「全部隊」效果**（陣太鼓、旗本、兵糧袋、小荷駄）：不疊加，攜帶者達到全部隊 {r['aura_share']:.0%} 才有全額，不足按比例減少。
 
 所有規則只看人數**比例**：一萬人對一萬人，和一百人對一百人的過程相同。"""
+
+
+def pursuit_text():
+    r, t, g = RULES, TACTICS, RULES["baggage"]
+    grounds = "、".join(f"{x['name']} ×{x['pursuit']}" for x in TERRAIN.values())
+    skies = "、".join(f"{x['name']} ×{x['pursuit']}" for x in WEATHER.values() if x["pursuit"] != 1)
+    return f"""```text
+追擊強度 = 勝方剩餘人數 ÷ 敗方剩餘人數 ×（勝方速度 ÷ 這支小隊的速度）² ×（0.5 + 0.5 × 勝方體力）      ← 最高 {t['pursuit_max']}
+追擊損失 = 基本比例 × 追擊強度 × 地形 × 天候 × 其他                                                ← 最高 {t['pursuit_cap']:.0%}
+
+基本比例：潰逃的小隊 {t['pursuit_routed']:.0%}，奉命撤退的小隊 {t['pursuit_withdrawn']:.0%}
+```
+
+- **地形與天候**：{grounds}；{skies}。
+- **退路**：勝方側翼還在場時 ×{t['pursuit_wing']}；從前一天就被包圍的城裡敗走 ×{r['trapped']}；背水之陣 ×2。
+- **殿軍**：先離開的小隊，之後每回合只要還有友軍在場上撐著，追擊損失就再 ×{t['pursuit_head']}（殿軍人數達敵軍的 {t['rearguard']:.0%} 才有全額）。讓少數人留下來堅守一兩回合，主力就能走得幾乎無損。
+- **輜重**：敗軍丟下隨身兵糧的 {g['lost']:.0%}，勝方每支部隊因此多 {g['seized']} 天兵糧。
+- **士氣**：潰逃的小隊戰後只剩一成多士氣（最低 {t['rout_morale']:.0%}），要在自己的城裡休息好幾天才能再戰。
+
+會戰中的 `state["retreat_loss"]` 是「現在全軍撤退，追擊會損失多少比例」的估計，不含殿軍的掩護。"""
+
+
+def siege_text():
+    r, g = RULES, RULES["garrison"]
+    full = [f"{c['name']} {g['ratio'] * (1 - c['wall']):.0%}" for c in CASTLES.values()]
+    return f"""- **會戰占去的時間**：打過會戰的部隊當天只剩一部分時間能攻城。占去的比例 = 回合數 ÷ {r['battle_rounds']} × min(1, 2 × 敵方戰力 ÷ 我方戰力)。**只有小股敵軍來擾時，大軍分兵趕走就好，幾乎不影響攻城與行軍。**
+- **守軍**：城主與盟國在城內的部隊會讓攻城變慢。攻城力 ×（1 − 守軍戰力 ÷ 攻方戰力 ÷ {g['ratio']} ÷（1 − 城牆））；也就是守軍戰力達到攻方的這個比例就完全攻不動（城防全滿時）：{"、".join(full)}。攻城方另外每天最多損失 {g['shoot']:.1%} 的人（守軍的射擊）。
+- **落城**：城防歸零時還在城內的守軍損失 {g['fallen']:.0%}、士氣大降，突圍往鄰城敗走。
+- **強襲**：`engage()` 選 `attack` 攻打在城內 `hold` 的守軍，就是直接打進城。守軍少受傷害，而且城門與缺口擠不進太多人（第 2、3 倍人力的效率再 ×（1 − {r['breach']} × 城牆））。大約需要的戰力：平城 1.4 倍、平山城 1.7 倍、山城與要塞 2～3 倍。先圍攻削掉城防，強襲就容易得多。
+- **籠城與出城**：守方選 `hold` 是籠城，有城牆保護；選 `attack` 是出城野戰，**沒有城牆保護**。"""
 
 
 def harvest_text():
@@ -308,7 +341,7 @@ def harvest_text():
 
 TABLES = {
     "limits": limits_table, "maps": maps_table, "program": program_text, "evade": evade_text, "actions": actions_table,
-    "formula": formula_text, "units": units_table, "weapons": weapons_table, "armors": armors_table, "gears": gears_table,
+    "formula": formula_text, "pursuit": pursuit_text, "besiege": siege_text, "units": units_table, "weapons": weapons_table, "armors": armors_table, "gears": gears_table,
     "vs_armor": vs_armor_table, "formations": formations_table, "terrain": terrain_table, "weather": weather_table,
     "seasons": seasons_table, "climates": climates_table, "harvest": harvest_text, "routes": routes_table, "cities": cities_table,
     "castles": castles_table, "traits": traits_table, "buildings": buildings_table, "techs": techs_table,

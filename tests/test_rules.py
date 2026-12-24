@@ -13,7 +13,7 @@ from sengoku_engine.sandbox import LocalPlayer
 from sengoku_engine.war import capacity, seats
 from sengoku_engine.worldmap import MAPS, REGIONS, load_map, pick_homes, routes
 
-RULES, REALM, TACTICS = catalog.RULES, realm.REALM, catalog.TACTICS
+RULES, REALM, TACTICS, TERRAIN = catalog.RULES, realm.REALM, catalog.TACTICS, catalog.TERRAIN
 HOLD = {"engage": lambda state: "hold"}
 FIGHT = {"engage": lambda state: "attack"}
 
@@ -680,17 +680,113 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(match.paths["land"][1]["toba"].get("nagashima"), None)
         self.assertIn("陸路", faction.errors[0])
 
-    def test_garrison_blocks_siege_but_not_encirclement(self):
+    def test_garrison_slows_the_siege_until_it_holds(self):
+        progress = {}
+        for men in (0, 30, 120, 400):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=max(men, 10))), **HOLD}, {"build": one_army(SIEGE), **HOLD})
+            city, foe = match.cities["gifu"], match.factions["F2"].armies[0]
+            if not men:
+                match.factions["F1"].armies = []
+            place(match, foe, "gifu")
+            before = foe.soldiers
+            match.play_day()
+            progress[men] = city.max_defense - city.defense
+            self.assertEqual(before > foe.soldiers, men > 0)                # 守軍會放箭
+            self.assertEqual(match.income("F1"), 0)                         # 城內有他國部隊時沒有收入
+        self.assertGreater(progress[0], progress[30])
+        self.assertGreater(progress[30], progress[120])
+        self.assertEqual(progress[400], 0)
+
+    def test_encirclement_starves_the_garrison(self):
         match = ready({"build": one_army(dict(SPEAR, soldiers=80)), **HOLD}, {"build": one_army(SIEGE), **HOLD})
         city, guard, foe = match.cities["gifu"], match.factions["F1"].armies[0], match.factions["F2"].armies[0]
         place(match, foe, "gifu")
-        match.play_day()
-        self.assertEqual((city.defense, city.stores), (city.max_defense, city.max_stores))
-        self.assertEqual(match.income("F1"), 0)                             # 城內有他國部隊時沒有收入
-        foe.siege_mode = "encircle"
-        food = guard.food
+        foe.siege_mode, food = "encircle", guard.food
         match.play_day()
         self.assertEqual((city.stores, guard.food), (city.max_stores - 1, food - 1))
+
+    def test_small_detachments_cannot_stop_a_siege(self):
+        """小股部隊進城應戰，大軍當天照樣攻城。"""
+        progress = {}
+        for men in (0, 10, 300):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=max(men, 10))), "engage": lambda s: "hold"},
+                          {"build": one_army(dict(SPEAR, soldiers=600)), "engage": lambda s: "attack"})
+            city, foe = match.cities["gifu"], match.factions["F2"].armies[0]
+            if not men:
+                match.factions["F1"].armies = []
+            place(match, foe, "gifu")
+            match.play_day()
+            self.assertEqual(len(match.day_battles), int(men > 0))
+            progress[men] = city.max_defense - city.defense
+        self.assertGreater(progress[10], 0.9 * progress[0])
+        self.assertLess(progress[300], 0.6 * progress[0])
+
+    def test_skirmishers_on_the_road_do_not_delay_an_army(self):
+        done = {}
+        for men in (10, 300):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=600)), "engage": lambda s: "attack"},
+                          {"build": one_army(dict(SPEAR, soldiers=men)), "engage": lambda s: "hold"})
+            army, foe = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+            start, end = "gifu", next(iter(match.cities["gifu"].neighbors))
+            on_road(match, army, start, end)
+            on_road(match, foe, end, start, match.cities[start].neighbors[end] - 1)
+            army.road["length"] = foe.road["length"] = 99
+            foe.road["done"] = 98
+            match.play_day()
+            self.assertEqual(len(match.day_battles), 1)
+            done[men] = army.road["done"]
+        self.assertAlmostEqual(done[10], army.speed)
+        self.assertLess(done[300], done[10])
+
+    def test_walls_protect_only_those_who_stay_inside(self):
+        walls = {}
+        for stance in ("hold", "attack"):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=300)), "engage": lambda s, stance=stance: stance},
+                          {"build": one_army(dict(SPEAR, soldiers=300)), "engage": lambda s: "attack"})
+            place(match, match.factions["F2"].armies[0], "gifu")
+            match.play_day()
+            walls[stance] = match.day_battles[0]["wall"]
+        self.assertAlmostEqual(walls["hold"], match.cities["gifu"].wall, 2)
+        self.assertEqual(walls["attack"], 0)
+
+    def test_garrison_breaks_out_when_the_city_falls(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=60)), **HOLD}, {"build": one_army(SIEGE), **HOLD})
+        give(match, "F1", *match.cities["gifu"].neighbors)
+        guard, foe = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        place(match, foe, "gifu")
+        match.cities["gifu"].defense = 1.0
+        match.play_day()
+        self.assertEqual(match.cities["gifu"].owner, "F2")
+        self.assertEqual(guard.soldiers, 60 - round(60 * RULES["garrison"]["fallen"]))
+        self.assertTrue(guard.retreating and guard.road["from"] == "gifu")
+        self.assertEqual(len(events(match, "breakout")), 1)
+
+    def test_avoiding_battle_costs_stragglers_and_morale(self):
+        lost = {}
+        for name, chaser in (("foot", SPEAR), ("horse", RIDER)):
+            for seed in range(60):
+                match = ready({"build": one_army(dict(SPEAR, soldiers=200)), "engage": lambda s: "avoid"},
+                              {"build": one_army(dict(chaser, soldiers=200)), "engage": lambda s: "attack"}, seed=seed)
+                army = match.factions["F1"].armies[0]
+                place(match, match.factions["F2"].armies[0], "gifu")
+                match.play_day()
+                if events(match, "evaded"):
+                    lost[name] = 200 - army.soldiers
+                    self.assertLess(army.squads[0].morale, army.squads[0].max_morale)
+                    break
+        self.assertEqual(lost["foot"], round(200 * RULES["evade"]["loss"]))
+        self.assertGreater(lost["horse"], 2 * lost["foot"])
+
+    def test_the_beaten_army_leaves_its_baggage(self):
+        match = ready({"build": one_army(dict(SPEAR, soldiers=100)), "engage": lambda s: "attack"},
+                      {"build": one_army(dict(SPEAR, soldiers=600)), "engage": lambda s: "attack"})
+        loser, winner = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        place(match, winner, "gifu")
+        winner.food = 5
+        food = loser.food
+        match.encounter(match.city_site(match.cities["gifu"]), match.garrison["gifu"])
+        self.assertEqual(winner.food, 5 + RULES["baggage"]["seized"])
+        self.assertEqual(loser.food, int(food * (1 - RULES["baggage"]["lost"])))
 
     def test_siege_modes_trade_speed_for_losses(self):
         result = {}
@@ -920,6 +1016,42 @@ class BattleTest(unittest.TestCase):
         self.assertGreater(armies["F1"][0].soldiers, 80)
         _, _, _, notes = self.fight([SPEAR], [SPEAR], lambda s: {"all": "retreat"}, forms=("haisui", "gyorin"))
         self.assertTrue(any("背水" in n for n in notes))
+
+    def hunted(self, one, two, **kwargs):
+        """F1 立刻全軍撤退時，十場平均被追擊的損失比例。"""
+        rows = [self.fight(one, two, lambda s: {"all": "retreat"}, seed=s, **kwargs)[0]["sides"]["F1"] for s in range(10)]
+        return sum(r["hunted"] / r["before"] for r in rows) / 10
+
+    def test_pursuit_depends_on_numbers_speed_and_ground(self):
+        foot = [dict(SPEAR, soldiers=300)]
+        equal = self.hunted(foot, [dict(SPEAR, soldiers=300)])
+        self.assertAlmostEqual(equal, TACTICS["pursuit_withdrawn"] * TERRAIN["plain"]["pursuit"], delta=0.03)
+        self.assertGreater(self.hunted(foot, [dict(SPEAR, soldiers=600)]), 1.6 * equal)
+        self.assertGreater(self.hunted(foot, [dict(RIDER, soldiers=300)]), 1.6 * equal)
+        self.assertLess(self.hunted([dict(RIDER, soldiers=300)], [dict(SPEAR, soldiers=300)]), 0.6 * equal)
+        self.assertLess(self.hunted(foot, [dict(SPEAR, soldiers=300)], terrain="forest", weather="fog"), 0.6 * equal)
+
+    def test_rearguard_covers_the_retreat(self):
+        army = [dict(SPEAR, soldiers=100), dict(SPEAR, weapon="nagae_yari", soldiers=300)]
+        def staged(state):
+            return {"F1-1-1": "guard" if state["round"] <= 2 else "retreat", "F1-1-2": "retreat"}
+        alone = [self.fight(army, [dict(SPEAR, soldiers=400)], lambda s: {"all": "retreat"}, seed=s)[0] for s in range(10)]
+        covered = [self.fight(army, [dict(SPEAR, soldiers=400)], staged, seed=s)[0] for s in range(10)]
+        left = [sum(r["sides"]["F1"]["roster"][1][7] for r in rows) / 10 for rows in (alone, covered)]
+        self.assertGreater(left[1], left[0] + 20)
+
+    def test_losers_leave_their_wounded(self):
+        report = self.fight([dict(SPEAR, soldiers=300)], [dict(SPEAR, soldiers=600)])[0]["sides"]
+        self.assertEqual((report["F1"]["result"], report["F2"]["result"]), ("lose", "win"))
+        self.assertGreater(RULES["wounded_return"]["win"], RULES["wounded_return"]["lose"])
+        self.assertGreater(1 - report["F1"]["after"] / 300, 0.5)
+
+    def test_walls_stop_a_slightly_larger_army(self):
+        """攻者三倍：城牆越堅固，強襲需要的兵力越多。"""
+        def wins(times, wall):
+            one, two = [dict(SPEAR, soldiers=int(200 * times))], [dict(SPEAR, soldiers=200)]
+            return sum(self.fight(one, two, seed=s, owner="F2", wall=wall)[0]["sides"]["F1"]["result"] == "win" for s in range(10))
+        self.assertEqual((wins(1.5, 0), wins(1.5, 0.5), wins(3, 0.5)), (10, 0, 10))
 
     def test_walls_help_defender(self):
         def mirror(state):
