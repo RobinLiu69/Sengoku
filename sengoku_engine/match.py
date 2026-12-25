@@ -83,6 +83,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         self.encircled = set()          # 今天被切斷補給的城
         self.ringed = set()             # 昨天就被切斷補給的城：城內的部隊難以脫身
         self.trails = {}                # 今天各部隊走過的路段
+        self.estranged = set()          # 今天同盟到期的兩國：{frozenset(國家, 國家)}
         self.gifts = []                 # 路上的贈禮：（送達日, 贈送者, 收受者, 金, 米）
         self.garrison = {}
         self.issues = {fid: [] for fid in self.factions}      # 給主辦者與玩家看的完整問題清單
@@ -210,7 +211,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
     def play_day(self):
         self.day += 1
         self.ringed = self.encircled
-        self.fought, self.encircled, self.trails = {}, set(), {}
+        self.fought, self.encircled, self.trails, self.estranged = {}, set(), {}, set()
         self.day_events, self.day_battles = [], []
         if self.climate.advance(self.day):
             self.announce_harvest()

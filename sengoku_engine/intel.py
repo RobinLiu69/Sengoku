@@ -226,7 +226,7 @@ class Intel:
         """相信中的虛報敵軍；欄位與順序都和遠望到的部隊相同，光看資料分不出真假。"""
         return [{"id": g["id"], "name": g["name"], "city": None, "road": dict(g["road"], done=round(g["road"]["done"], 2)),
                  "destination": None, "route": None, "retreating": False, "formation": None, "pace": None, "guise": None, "siege_mode": None,
-                 "works": 0.0, "leader": None, "at_sea": g["road"]["kind"] == "sea", "ships": {}, "hired": 0, "speed": g["speed"],
+                 "works": 0.0, "inside": 0.0, "leader": None, "at_sea": g["road"]["kind"] == "sea", "ships": {}, "hired": 0, "speed": g["speed"],
                  "soldiers": g["men"], "power": round(g["men"] * REALM["intel"]["typical"], 1), "siege": None, "food": None, "max_food": None,
                  "squads": [], "detail": 1, "faction": g["as"]} for g in faction.ghosts]
 

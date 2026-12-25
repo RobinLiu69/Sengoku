@@ -1468,6 +1468,66 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual((asked, len(match.day_battles)), ([1], 1))
         self.assertEqual(match.day_battles[0]["surprised"], [])
 
+    def guests(self, kind, men=400, guard=300, city="gujo", **options):
+        """F1 的部隊駐在 F2 的 gujo，今天盟約到期。kind 是 None 表示本來就沒有盟約。"""
+        match = ready({"build": one_army(dict(SPEAR, soldiers=men)), **FIGHT}, {"build": one_army(dict(SPEAR, soldiers=max(10, guard))), **HOLD}, {**HOLD}, **options)
+        give(match, "F2", "gujo")
+        guest, host = match.factions["F1"].armies[0], match.factions["F2"].armies[0]
+        place(match, guest, city)
+        place(match, host, "gujo" if guard else match.factions["F2"].home)
+        guest.siege_mode = "storm"
+        if kind:
+            for one, two in (("F1", "F2"), ("F2", "F1")):
+                match.factions[one].pacts[two] = {"kind": kind, "until": match.day}
+        return match, guest, match.cities["gujo"]
+
+    def test_former_allies_are_already_inside_the_walls(self):
+        """同盟結束時已在城裡的部隊不受城牆阻擋；停戰的、剛開到的都還在城外。"""
+        for kind, inside in (("alliance", 1.0), ("truce", 0.0), (None, 0.0)):
+            match, guest, city = self.guests(kind)
+            match.play_day()
+            self.assertEqual((guest.inside, match.day_battles[0]["wall"] == 0), (inside, inside == 1), kind)
+            for _ in range(7):
+                guest.food = 9
+                match.play_day()
+            self.assertEqual(city.owner, "F1" if inside else "F2", kind)
+        for kind, unhurt in (("alliance", True), ("truce", False)):         # 強攻空城：不必爬牆就沒有損失，水堀與櫓也擋不到
+            match, guest, city = self.guests(kind, guard=0)
+            city.max_defense = city.defense = 10 ** 6
+            city.buildings = ["moat", "yagura"]
+            city.rebuild({})
+            city.defense = city.max_defense = 10 ** 6
+            match.play_day()
+            self.assertEqual(guest.soldiers == 400, unhurt, kind)
+
+    def test_only_those_inside_when_the_alliance_ends_count(self):
+        match, guest, city = self.guests("alliance", city="gifu")           # 同盟結束時還在自己的城
+        match.play_day()
+        self.assertEqual(guest.inside, 0)
+        match, guest, city = self.guests("alliance")
+        city.max_defense = city.defense = 10 ** 6
+        match.play_day()
+        late = match.factions["F1"].new_army("援軍", "gyorin", "gujo")
+        late.add(dict(SPEAR, soldiers=guest.soldiers * 3))
+        match.locate()
+        match.apply_orders(match.factions["F1"], [{"type": "merge", "army": guest.id, "to": late.id}])
+        self.assertAlmostEqual(late.inside, 0.25)                           # 少數內應不能讓整支大軍都算在城內
+        late.destination, late.pace = "gifu", "normal"
+        match.march(late)
+        self.assertEqual(late.inside, 0)
+
+    def test_former_allies_can_surprise_the_garrison_only_on_the_day_they_part(self):
+        for kind, surprised in (("alliance", ["F2"]), ("truce", [])):
+            match, guest, _ = self.guests(kind)
+            guest.pace = "ambush"
+            for expected in (surprised, []):
+                match.play_day()
+                self.assertEqual(match.day_battles[0]["surprised"], expected, kind)
+                for army in (guest, match.factions["F2"].armies[0]):        # 隔天重來一次：守軍已經有了防備
+                    place(match, army, "gujo")
+                    army.squads[0].soldiers, army.squads[0].morale, army.retreating = 400, 60, False
+                guest.pace = "ambush"
+
     def camp(self, *parts, siege="encircle"):
         """F1 有幾支部隊進駐敵國的 gujo；parts 是每支的人數。"""
         match = ready({"build": lambda info: {"armies": [{"squads": [dict(SPEAR, soldiers=n)]} for n in parts]}, **HOLD}, {**HOLD}, {**HOLD})

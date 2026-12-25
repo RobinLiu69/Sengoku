@@ -306,6 +306,7 @@ class Army:
         self.retreating = False
         self.moved = False
         self.works = 0.0            # 築陣完成的比例；移動後歸零
+        self.inside = 0.0           # 翻臉時已在城牆之內的人所占的比例；離開那座城後歸零
         self.squads = []
         self.next_squad = 1
         self.food = RULES["base_food"]
@@ -339,11 +340,13 @@ class Army:
         self.next_squad += 1
         self.squads.append(squad)
 
-    def dilute(self, soldiers, works=0.0, before=None):
-        """新來的人（soldiers 名，原本的築陣程度為 works）加入：築陣的完成度依人數平均。before：加入前的人數。"""
+    def dilute(self, soldiers, source=None, before=None):
+        """新來的人（soldiers 名，來自 source 部隊或新兵）加入：築陣的完成度、在城內的比例都依人數平均。before：加入前的人數。"""
         before = self.soldiers if before is None else before
         if before + soldiers:
+            works, inside = (source.works, source.inside) if source else (0.0, 0.0)
             self.works = (self.works * before + works * soldiers) / (before + soldiers)
+            self.inside = (self.inside * before + inside * soldiers) / (before + soldiers)
 
     @property
     def soldiers(self):
@@ -430,6 +433,7 @@ class Army:
             "road": dict(road, done=round(road["done"], 2)) if road else None,
             "destination": self.destination, "route": self.route, "retreating": self.retreating,
             "formation": self.formation, "pace": self.pace, "guise": self.guise, "siege_mode": self.siege_mode, "works": round(self.works, 2),
+            "inside": round(self.inside, 2),
             "leader": self.leader.view() if self.leader else None,
             "at_sea": self.at_sea, "ships": dict(self.ships), "hired": self.hired,
             "speed": self.speed, "soldiers": self.soldiers,

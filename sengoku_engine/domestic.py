@@ -23,6 +23,14 @@ class Domestic:
         owner = self.cities[army.city].owner if army.city else None
         return owner is not None and (owner == army.side or self.allied(army.side, owner))
 
+    def part_ways(self, one, two):
+        """同盟到期：此時駐在對方城裡的部隊，已經在城牆之內。"""
+        self.estranged.add(frozenset((one.id, two.id)))
+        for guest, host in ((one, two), (two, one)):
+            for army in guest.armies:
+                if army.city and self.cities[army.city].owner == host.id:
+                    army.inside = 1.0
+
     def diplomacy(self):
         """下令之後：到期的盟約失效，雙方都提議同一種盟約就成立。"""
         alive = self.alive()
@@ -35,6 +43,8 @@ class Domestic:
                     continue
                 del faction.pacts[other]
                 partner = self.factions[other]
+                if pact["kind"] == "alliance":
+                    self.part_ways(faction, partner)
                 if partner.pacts.pop(faction.id, None) and partner.alive:
                     self.event("pact", f"{faction.name}與{partner.name}的{PACTS[pact['kind']]['name']}失效", [faction.id, other],
                                faction=faction.id, by=other, act="end", kind=pact["kind"])

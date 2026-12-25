@@ -52,7 +52,7 @@ class Campaign:
                 if road["kind"] == "sea" and not self.embark(army):
                     army.destination = None
                     return
-                army.road, army.city = road, None
+                army.road, army.city, army.inside = road, None, 0.0
             pace, road = self.daily_pace(army), army.road
             before, left = road["done"], road["length"] - road["done"]
             steps = min(left, pace * time)
@@ -132,7 +132,7 @@ class Campaign:
     # ---------------------------------------------------------------- 撤退
     def withdraw(self, army, routed):
         """離開目前位置：在城內往最安全的鄰城撤退，在路上往回走；無路可退則全滅。"""
-        army.pace, army.moved, army.retreating, army.works = "normal", True, routed, 0.0
+        army.pace, army.moved, army.retreating, army.works, army.inside = "normal", True, routed, 0.0, 0.0
         if army.road:
             army.road = self.reverse(army.road)
             army.destination = army.road["to"]
@@ -249,12 +249,13 @@ class Campaign:
             return
         lurking = {fid for fid in sides if self.lurks(present[fid], site)}
         rivals = {fid: [o for o in sides if o != fid and not self.friendly(fid, o)] for fid in sides}
-        city = site.city                # 昨天就在城內的守軍，知道城裡還有誰
-        aware = {fid for fid in sides if city and city.owner and (fid == city.owner or self.allied(fid, city.owner))
-                 and not all(a.moved for a in present[fid])}
+        city = site.city                # 昨天就在城內的守軍，知道城裡還有誰；但防不到今天才翻臉的盟友
+        aware = {fid: {o for o in rivals[fid] if frozenset((fid, o)) not in self.estranged}
+                 if city and city.owner and (fid == city.owner or self.allied(fid, city.owner)) and not all(a.moved for a in present[fid]) else set()
+                 for fid in sides}
         sight = {fid: {o: self.discern(fid, present[fid], present[o], city) for o in rivals[fid]} for fid in sides}
         spotted = {fid: self.spot(sight[fid], lurking, present) for fid in sides}
-        known = {fid: [o for o in rivals[fid] if fid in aware or o not in lurking or o in spotted[fid]] for fid in sides}
+        known = {fid: [o for o in rivals[fid] if o in aware[fid] or o not in lurking or o in spotted[fid]] for fid in sides}
         power = {fid: round(sum(a.power for a in present[fid]), 1) for fid in sides}
         views = {fid: [a.view() for a in present[fid]] for fid in sides}
         seen = {fid: {o: [self.appearance(fid, view, self.day, *self.lens(fid, sight[fid][o], city)) for view in views[o]] for o in known[fid]} for fid in sides}
@@ -264,7 +265,8 @@ class Campaign:
             return {
                 **self.calendar(), "place": site.name, "terrain": site.terrain, "local_weather": site.weather,
                 "city_id": city.id if city else None, "road": site.road, "defending": bool(city) and city.owner == fid,
-                "wall": round(site.wall * (1 - abs(self.insider(fid, city.id, "gate")) if city else 1), 3),
+                "wall": round(site.wall * ((1 - abs(self.insider(fid, city.id, "gate"))) * (1 - self.within(
+                    [a for o in (known[fid] if fid == site.defender else [fid]) for a in present[o]])) if city else 1), 3),
                 "city": self.city_view(city, fid) if city else None,
                 "my_armies": [dict(glimpse(view, DEEP), seen=self.day) for view in views[fid]], "enemy_armies": [dict(view, faction=o, seen=self.day) for o in known[fid] for view in seen[fid][o]],
                 "trapped": bool(city) and city.id in self.ringed and city.owner == fid,
@@ -310,14 +312,15 @@ class Campaign:
             if len(group) > 1:
                 group.sort(key=sides.index)
                 enemies = {a: {b for b in group if b != a and hostile(a, b)} for a in group}
-                ambush = {a: {b for b in enemies[a] & lurking if b not in spotted[a]} for a in group if a not in lurking and a not in aware}
+                ambush = {a: {b for b in enemies[a] & lurking if b not in spotted[a] and b not in aware[a]} for a in group if a not in lurking}
                 tricked = {a: self.impact(present, foes, a) for a, foes in ambush.items() if foes}      # {中伏的國家: 程度}
                 field = site
                 if site.wall and "attack" in stance.get(site.defender, {}).values():       # 出城迎戰：得不到城牆的保護
                     field = replace(field, wall=0.0)
                 if field.wall:                                  # 內應開了城門；細作若已被收買，則是中了對方的計
                     keys = [self.insider(a, city.id, "gate") for a in group if site.defender in enemies[a]]
-                    field = replace(field, wall=min(0.95, field.wall * (1 - max(keys, key=abs, default=0))))
+                    out = 1 - self.within([x for a in group if site.defender in enemies[a] for x in present[a]])
+                    field = replace(field, wall=min(0.95, field.wall * out * (1 - max(keys, key=abs, default=0))))
                 raiders = {a: nightly[a] & enemies[a] for a in group if nightly[a] & enemies[a]}
                 if raiders and site.terrain != "sea":
                     field = self.night_raid(field, raiders, present, tricked, where, sight)
@@ -375,6 +378,11 @@ class Campaign:
             if done and site.defender in targets:
                 site = replace(site, wall=site.wall * (1 - (1 - RULES["night"]["wall"]) * tricked[site.defender]))
         return replace(site, night=True)
+
+    @staticmethod
+    def within(armies):
+        """這些部隊裡，翻臉時就已在城牆之內的人占多少（0~1）。"""
+        return sum([a.soldiers * a.inside for a in armies]) / max(1, sum([a.soldiers for a in armies]))
 
     @staticmethod
     def impact(present, hunters, prey):
@@ -622,11 +630,11 @@ class Campaign:
                 if fid == city.owner or self.allied(fid, city.owner) for a in armies]
 
     @staticmethod
-    def holding(city, guard_power, power):
-        """守軍讓攻城方出不了力的程度（0~1）：守軍戰力達到攻方的一定比例就完全攻不動，城牆越堅固需要的守軍越少。"""
+    def holding(city, guard_power, power, inside=0.0):
+        """守軍讓攻城方出不了力的程度（0~1）：守軍戰力達到攻方的一定比例就完全攻不動，城牆越堅固需要的守軍越少。inside：攻方已在城內的比例。"""
         if not guard_power:
             return 0.0
-        wall = city.wall * max(0.0, city.defense) / city.max_defense if city.max_defense else 0.0
+        wall = city.wall * (1 - inside) * max(0.0, city.defense) / city.max_defense if city.max_defense else 0.0
         return min(1.0, guard_power / max(1, power) / (RULES["garrison"]["ratio"] * (1 - wall)))
 
     def besiege(self, city):
@@ -647,7 +655,8 @@ class Campaign:
         if cut_off:
             self.encircled.add(city.id)
             city.stores = max(0.0, city.stores - 1)
-        held = self.holding(city, guard_power, sum(a.power * time[a.id] for armies in present.values() for a in armies))
+        inside = self.within([a for armies in present.values() for a in armies])
+        held = self.holding(city, guard_power, sum(a.power * time[a.id] for armies in present.values() for a in armies), inside)
         effort = {}
         crews = sum(a.siege_mode == "flood" for armies in present.values() for a in armies)
         raiders = [min(1.0, a.soldiers / RAID["scale"]) for armies in present.values() for a in armies if a.siege_mode == "raid"]
@@ -672,7 +681,7 @@ class Campaign:
                     continue
                 power = army.siege(city.kind["cannon"]) * guide * SIEGES[mode]["power"] * share
                 if power > 0:
-                    effort[fid] = effort.get(fid, 0) + power * (1 - city.fx.get("resist", 0))
+                    effort[fid] = effort.get(fid, 0) + power * (1 - city.fx.get("resist", 0) * (1 - army.inside))
                 self.under_fire(army, city, bonus, held, time[army.id])
             dug = self.undermine([a for a in armies if a.siege_mode == "mine"], city, guide, time)
             if dug:
@@ -689,6 +698,7 @@ class Campaign:
             notes += ["城已淹水"] if drowned else [f"堤防完成 {city.dam:.0%}"] if city.dam else []
             notes += [f"城防剩 {max(0, city.defense):.0f}"] if effort else []
             notes += [f"存糧剩 {city.stores:.0f} 天"] if cut_off else []
+            notes += ["攻方早已在城內"] if inside >= 0.5 else []
             if notes:
                 verb = "水攻" if city.dam else "圍攻" if effort else "包圍" if cut_off else "攻打"
                 self.event("siege", f"{'、'.join(map(self.name, effort or present))}{verb}{city.name}，{'，'.join(notes)}", involved,
@@ -766,12 +776,13 @@ class Campaign:
         self.sweep(faction)
 
     def under_fire(self, army, city, bonus, held, time):
-        """攻城方的損失：櫓與守軍的射擊，以及強攻。"""
-        rate = city.fx.get("shoot", 0)
+        """攻城方的損失：櫓與守軍的射擊，以及強攻。已在城內的人不必爬牆，也不怕櫓，只會被守軍打。"""
+        out = 1 - army.inside
+        rate = city.fx.get("shoot", 0) * out
         if army.siege_mode not in ("encircle", "flood"):
             rate += RULES["garrison"]["shoot"] * held
         if army.siege_mode == "storm":
-            loss = city.kind["storm"] * (1 + city.fx.get("storm", 0) + held)
+            loss = city.kind["storm"] * ((1 + city.fx.get("storm", 0)) * out + held)
             loss *= max(0.2, 1 + bonus.get("storm", 0) + (army.leader.trait("storm") if army.leader else 0))
             rate += loss * max(0.3, city.defense / max(1, city.max_defense))
         if rate > 0 and time > 0:
@@ -824,6 +835,9 @@ class Campaign:
         faction, loser = self.factions.get(owner), self.factions.get(city.owner)
         bonus = faction.bonus if faction else {}
         city.owner, city.project, city.recruit_left, city.dam = owner, None, 0, 0.0
+        for armies in self.garrison.get(city.id, {}).values():
+            for army in armies:
+                army.inside = 0.0
         if loser and loser is not faction and loser.home == city.id:
             self.flee_home(loser)
         city.loyalty = float(loyalty)

@@ -213,7 +213,7 @@ class Orders:
             self.garrison.setdefault(source.city, {}).setdefault(faction.id, []).append(target)
         before = target.soldiers
         target.take_in(moving)
-        target.dilute(amount, source.works, before)
+        target.dilute(amount, source, before)
         target.food = min(target.food, source.food)
         squad.soldiers -= amount
         if not squad.soldiers:
@@ -231,7 +231,7 @@ class Orders:
         fresh = {s.loadout for s in source.squads} - {s.loadout for s in target.squads}
         if len(target.squads) + len(fresh) > RULES["max_squads"]:
             raise RuleError(f"合併後會超過 {RULES['max_squads']} 支小隊")
-        target.dilute(source.soldiers, source.works)
+        target.dilute(source.soldiers, source)
         squads, source.squads = source.squads, []
         for squad in squads:
             target.take_in(squad)
