@@ -12,7 +12,7 @@ from .catalog import (ARMORS, FORMATIONS, GEARS, KINDS, NIGHT, RULES, STAMINA, S
 from .intel import DISPATCHED
 from .match import Match
 from .orders import MAX_ORDERS
-from .realm import (BRANCHES, BUILDING_EFFECTS, BUILDINGS, CASTLES, CLIMATES, DOCTRINES, GUISES, HARVESTS, HIRED, LEADERS, PACES, PACTS,
+from .realm import (BRANCHES, BUILDING_EFFECTS, BUILDINGS, CASTLES, CLIMATES, DOCTRINES, GUISES, HARVESTS, HIRED, LEADERS, MISSIONS, PACES, PACTS,
                     PLOTS, REALM, ROUTES, SEASONS, SHIPS, SIEGES, TECHS, TRAITS)
 from .sandbox import CALL_TIMEOUT, MAX_THINKING, PlayerProcess
 from .sight import HIDING
@@ -205,7 +205,10 @@ def limits_table():
         ["開局", f"{r['start_gold']} 金、{r['start_rice']} 米（沒花完會保留）、居城一座"],
         ["曆法", f"一季 {days} 天，四季為一年，第 1 天是春季第 1 天。最多 {r['max_days']} 天"],
         ["兵力", f"**人數沒有上限**，只受資金、米與各城徵兵上限約束。小隊最少 {r['squad_min']} 人"],
-        ["部隊數", f"同時最多 {r['max_armies']} 支部隊，每支最多 {r['max_squads']} 種不同的小隊（相同裝備與位置的小隊會自動合併）"],
+        ["部隊數", f"最多 {r['command']['base']} ＋ {r['command']['city']} × 城數支（上限 {r['max_armies']}），每支最多 {r['max_squads']} 種不同的小隊（相同裝備與位置的小隊會自動合併）"],
+        ["戰場容量", f"會戰每方最多 {r['field']['side']} 個小隊上場，三國以上混戰時合計 {r['field']['all']} 個（每方至少 {r['field']['least']} 個）。"
+                     "由戰力最高的先上，其餘留在後方：打贏時無傷，打輸時跟著潰散，損失比例相同"],
+        ["騷擾", f"城內敵軍合計不到 {r['harass']} 人時，不影響有主之城的收入、徵兵、建築與修復，不耽誤行軍，也圍不住任何城"],
         ["居城", f"基本收入至少 {home['income']}、農產 {home['farm']}、城防 {home['defense']}、每日徵兵上限 {home['recruit']}、建築 {home['slots']} 格"],
         ["軍餉", f"每日支付全軍原價（兵種與裝備）的 {r['upkeep']:.2%}。完全付不出時每日逃散 {r['desertion']:.0%} 兵力，欠一部分則按比例"],
         ["吃米", f"每名士兵每天 {r['ration']} 米。在我方或盟國城內吃國庫的米，並把隨身兵糧補滿；在外吃隨身兵糧（基本 {r['base_food']} 天）"],
@@ -220,8 +223,7 @@ def limits_table():
                  f"收入與農產倍率為 {loyal['floor']:.0%}（民忠 0）到 100%（民忠 100）"],
         ["一揆", f"民忠低於 {loyal['revolt']} 時每日 {loyal['chance']:.0%} 機率發生：沒有我軍駐守就獨立成中立城，有駐軍則損失一些人並平定"],
         ["稅率", "；".join(f"`{k}` {t['name']}：收入與農產 ×{t['rate']}、每日民忠 {t['loyalty']:+g}" for k, t in REALM["tax"].items())],
-        ["占住", f"他國部隊在城內合計達 {r['occupy']} 人才算占住這座城（有盟約的不算）"],
-        ["城防修復", f"沒有被占住時，每天修復上限的 {REALM['repair']:.0%}；易主後剩上限的 {REALM['captured_defense']:.0%}"],
+        ["城防修復", f"城沒有被敵軍控制時，每天修復上限的 {REALM['repair']:.0%}；易主後剩上限的 {REALM['captured_defense']:.0%}"],
         ["研究", f"每國每天 {REALM['research']} 點，再加上學問所等加成"],
         ["大將", f"任命 {REALM['leader_cost']} 金，最多 {REALM['max_leaders']} 位，每支部隊一位；最高 {REALM['leader_level']['max']} 級，"
                  f"每升一級效果增加 {REALM['leader_level']['step']:.0%}；敗戰時有 {REALM['leader_death']:.0%} 機率陣亡"],
@@ -249,7 +251,7 @@ def diplomacy_text():
         f"範圍 {r['pact_days'][0]}~{r['pact_days'][1]} 天。每國最多 {r['max_pacts']['truce']} 個停戰、{r['max_pacts']['alliance']} 個同盟。",
         f"- **毀約**：片面毀約後盟約還會維持 {r['break_notice']} 天，而且自己所有城池民忠 -{r['break_loyalty']}、威信 {r['prestige']['break']}。",
         f"- **天下公敵**：擁有全國 {r['hegemon']:.0%} 以上城池的國家不能有任何盟約；只剩兩國時所有盟約失效。",
-        f"- **調略**：每天最多 {r['plots']} 次，目標城要在視野內，當天立即判定。目標城內有敵方忍者部隊時成功率 -20%，有我方忍者部隊時 +15%，有我方細作接應時 +{r['intel']['spy']['inside']['plot']:.0%}，"
+        f"- **調略**：每天最多 {r['plots']} 次，目標城要在視野內，當天立即判定。目標城內有敵方忍者部隊時成功率 -20%，有我方忍者部隊時 +15%，有我方細作接應時 +{r['intel']['spy']['plot']:.0%}，"
         "再加上威信、技術、家風與外交僧的加成，扣掉奉行所的防備。得手時對方不知道是誰做的，見[虛實與偽報](#虛實與偽報)。`persuade` 勸降另有條件，見[威信與勸降](#威信與勸降)。",
     ])
 
@@ -267,7 +269,7 @@ def actions_table():
             f"仍會攻擊但傷害 ×{t['guard']}。持長柄或馬防柵者被突擊時，抵銷對方的突擊加成、立刻反擊（普通攻擊的 {t['counter']} 倍），"
             f"對方小隊若有 {t['stumble']:.0%} 以上的人撞上來，下回合陷入混亂。每人每回合只反擊一次；持弓、鐵砲、投擲、砲者反擊時視為持素槍，傷害再 ×{t['counter_ranged']}"),
         row("flank", "迂迴", "騎馬兵種、忍者", f"無視前後排，可打任何目標；傷害 ×{t['flank']}，額外打擊士氣 {t['flank_shock']}。"
-            f"敵方前面有人堅守時，打後排的傷害最多再 ×{t['flank_blocked']}（堅守人數 × {RULES['screen']} 達到後排人數才有全額）"),
+            f"敵方前面有人堅守時，打後排的傷害最多再 ×{t['flank_blocked']}（堅守人數 × {RULES['screen']} 達到後排人數才有全額）；從後排繞出去的小隊之後留在側翼"),
         row("volley", "齊射", "遠程武器", f"傷害 ×{t['volley']}，額外打擊士氣 {t['volley_shock']}；下一回合要重新裝填"),
         row("skirmish", "游擊", "早馬、流鏑馬、蝦夷弓手", f"傷害 ×{t['skirmish']}，但受到傷害 ×{t['skirmish_taken']}"),
         row("feint", "佯退", "輕步兵、騎馬兵種、忍者", f"不攻擊，受到傷害 ×{t['feint_taken']}；用近戰追擊它的小隊若投入 {t['stumble']:.0%} 以上的人，下回合陷入混亂"),
@@ -296,12 +298,15 @@ def formula_text():
 - **築陣**：完成的陣地讓受到的傷害 ×{1 - r['works']['shield']:g}、圍攻效率 ×{1 - r['works']['gap']:g}，見[築陣、坑道與水攻](#築陣坑道與水攻)。
 - **夜戰**：{say.mods_text(NIGHT)}，見[夜襲](#夜襲)。
 - **以逸待勞**：當天沒有移動的部隊，受到傷害 ×{r['dug_in']}（海戰不適用）。
-- **圍攻**：攻擊者達到目標人數的第 1、2、3 倍時效率遞減，再多就擠不進去，會自動轉攻其他目標。效率由地形決定：平原最寬，山道最窄，**寡兵可以守在山道、山地擋住大軍**。
-- **掩護**：前排人數 × {r['screen']} 少於後排人數時，前排擋不住，後排視同前排。前排加側翼人數 × {r['screen']} 少於預備隊人數時，預備隊也打得到，而且不能休息。敵方前排加側翼的人數超過我方前排加側翼的 {r['screen']} 倍時，敵軍會越過前面的人，後排與預備隊都失去掩護。
+- **圍攻**：攻擊者達到目標人數的第 1、2、3 倍時效率遞減，再多就擠不進去，會自動轉攻其他目標。效率由地形決定：平原最寬，山道最窄。
+- **掩護**：前排人數 × {r['screen']} 少於後排人數時，前排擋不住，後排視同前排。前排加側翼人數 × {r['screen']} 少於預備隊人數時，預備隊也打得到，而且不能休息。敵方前排加側翼的人數超過我方前排加側翼的 {r['overrun']} 倍時，敵軍會越過前面的人，後排與預備隊都失去掩護。
 - **包抄**：我方側翼人數 × {r['wing_screen']} 少於敵方側翼時，敵方側翼可以直接攻擊我方後排，傷害 ×{t['envelop']}。
+- **中央空虛**：側翼人數超過前排 × {r['centre']} 時，全軍受到傷害 ×{t['hollow_taken']}。
+- **以寡擊眾**：開戰時戰力不到敵方的 {t['cornered']:.0%}，背水之陣與傾奇者的傷害才會提高。
 - **體力**：每支小隊從 100 開始，依動作消耗，裝備越重消耗越多。體力越低傷害越低，歸零時剩 {t['tired']:.0%}。預備隊每回合恢復 {t['reserve_rest']}。
 - **混亂**：造成傷害 ×{t['disorder_dealt']}、受到傷害 ×{t['disorder_taken']}，持續一回合。
 - **奇襲**：埋伏的一方主動攻擊時，被奇襲者開戰先失去 {t['surprise_morale']} 士氣，第 1 回合受到傷害 ×{t['surprise_taken']}。奇襲方人數達對方的 {r['aura_share']:.0%} 才有全額，不足按比例減少，夜襲也一樣。
+- **敵情不明**：對方看得清我方、我方卻看不清對方時（見[遇敵](#視野與詳細程度)），前 {t['blind_rounds']} 回合受到傷害 ×{t['blind_taken']}。
 - **士氣**：損失 = {t['morale_rate']} × 該回合傷亡 ÷ 會戰開始時人數，再加上突擊、迂迴、鐵砲等額外打擊（攻擊者達到目標人數的 {t['shock_size']} 倍才有全額）。
 - **潰逃**：士氣歸零即潰逃，退出該場會戰，並打擊友軍士氣：損失 {t['rout_shock']} × 潰逃人數 ÷ 我軍開戰人數。
 - **戰後**：戰場上的傷亡有一部分會歸隊——勝方 {r['wounded_return']['win']:.0%}、未分勝負 {r['wounded_return']['draw']:.0%}、敗方只有 {r['wounded_return']['lose']:.0%}（來不及帶走傷兵）；金創醫術、名醫等再加成。
@@ -323,10 +328,10 @@ def pursuit_text():
 
 - **地形與天候**：{grounds}；{skies}。
 - **退路**：勝方有側翼在場時最多 ×{t['pursuit_wing']}（占勝方 {r['aura_share']:.0%} 才有全額）；從前一天就被包圍的城裡敗走 ×{r['trapped']}；背水之陣 ×2；夜戰 ×{r['night']['pursuit']}。技術「繰引」與殿將再減少，野伏追擊時一人抵兩人。
-- **殿軍**：先離開的小隊，之後每回合只要還有友軍在場上撐著，追擊損失就再 ×{t['pursuit_head']}（殿軍人數達敵軍的 {t['rearguard']:.0%} 才有全額）。讓少數人留下來堅守一兩回合，主力就能走得幾乎無損。主力離開後，剩下的殿軍撐到最後一回合也會跟著撤走，仍算敗北。
+- **殿軍**：先離開的小隊，之後每回合只要還有友軍在場上撐著，追擊損失就再 ×{t['pursuit_head']}（殿軍人數達敵軍的 {t['rearguard']:.0%} 才有全額）。主力離開後，剩下的殿軍撐到最後一回合也會跟著撤走，仍算敗北。
 - **捨奸**：下令 `stand` 死守的小隊不會潰逃，掩護效果是一般殿軍的 {t['stand_cover']} 倍，但打輸時幾乎全滅。
 - **輜重**：敗軍丟下隨身兵糧的 {g['lost']:.0%}，勝方每支部隊因此多 {g['seized']} 天兵糧（對手太弱時較少）。
-- **士氣**：潰逃的小隊戰後只剩一成多士氣（最低 {t['rout_morale']:.0%}），要在自己的城裡休息好幾天才能再戰。
+- **士氣**：潰逃的小隊戰後只剩一成多士氣（最低 {t['rout_morale']:.0%}），之後照一般的士氣恢復。
 
 會戰中的 `state["retreat_loss"]` 是「現在全軍撤退，追擊會損失多少比例」的估計，不含殿軍的掩護。"""
 
@@ -334,10 +339,10 @@ def pursuit_text():
 def siege_text():
     r, g = RULES, RULES["garrison"]
     full = [f"{c['name']} {g['ratio'] * (1 - c['wall']):.0%}" for c in CASTLES.values()]
-    return f"""- **會戰占去的時間**：打過會戰的部隊當天只剩一部分時間能攻城。占去的比例 = 回合數 ÷ {r['battle_rounds']} × min(1, 2 × 敵方戰力 ÷ 我方戰力)。**只有小股敵軍來擾時，大軍分兵趕走就好，幾乎不影響攻城與行軍。**
+    return f"""- **會戰占去的時間**：打過會戰的部隊當天只剩一部分時間能攻城。占去的比例 = 回合數 ÷ {r['battle_rounds']} × min(1, 2 × 敵方戰力 ÷ 我方戰力)。
 - **守軍**：城主與盟國在城內的部隊會讓攻城變慢。攻城力 ×（1 − 守軍戰力 ÷ 攻方戰力 ÷ {g['ratio']} ÷（1 − 城牆））；也就是守軍戰力達到攻方的這個比例就完全攻不動（城防全滿時）：{"、".join(full)}。攻城方另外每天最多損失 {g['shoot']:.1%} 的人（守軍的射擊）。
 - **落城**：城防歸零時還在城內的守軍損失 {g['fallen']:.0%}、士氣大降，突圍往鄰城敗走。
-- **強襲**：`engage()` 選 `attack` 攻打在城內 `hold` 的守軍，就是直接打進城。守軍少受傷害，而且城門與缺口擠不進太多人（第 2、3 倍人力的效率再 ×（1 − {r['breach']} × 城牆））。大約需要的戰力：平城 1.4 倍、平山城 1.7 倍、山城與要塞 2～3 倍。先圍攻削掉城防，強襲就容易得多。
+- **強襲**：`engage()` 選 `attack` 攻打在城內 `hold` 的守軍，就是直接打進城。守軍少受傷害，而且城門與缺口擠不進太多人（第 2、3 倍人力的效率再 ×（1 − {r['breach']} × 城牆））。大約需要的戰力：平城 1.4 倍、平山城 1.7 倍、山城與要塞 2～3 倍。城防越低，城牆的效果越小。
 - **籠城與出城**：守方選 `hold` 是籠城，有城牆保護；選 `attack` 是出城野戰，**沒有城牆保護**。"""
 
 
@@ -349,7 +354,7 @@ def snow_text():
     return f"""- **積雪**：各地方累積，{rises(s['fall'])}，最深 {s['max']}；沒下雪的日子依氣溫融化，越暖越快。每 1 層讓行軍再慢 {s['slow']:.0%}（乘上道路的「天候影響」），深雪中的山道幾乎走不動，街道影響較小。
 - **增水**：{rises(w['rise'])}，最高 {w['max']}，其他日子每天退 {w['fall']:g}。只影響 `river` 渡河道，每 1 級再慢 {w['slow']:.0%}。
 
-目前的深度在 `state["snow"]` 與 `state["swell"]`（`{{地方 id: 值}}`）。北陸、奧羽的冬天出兵前先看雪深，否則會被困在路上。"""
+目前的深度在 `state["snow"]` 與 `state["swell"]`（`{{地方 id: 值}}`）。"""
 
 
 def prestige_text():
@@ -362,10 +367,10 @@ def prestige_text():
 - **回歸**：每天往基準值（{p['start']}，名門較高）靠近 {p['drift']}。功績要持續累積，汙名也會慢慢被淡忘。
 - **影響**：與 50 每差 10 點，每日民忠 ±{p['loyalty'] * 10:g}、全軍士氣上限 ±{p['morale'] * 10:g}、調略成功率 ±{p['plot'] * 10:.0%}、勸降成功率 ±{p['persuade'] * 10:.0%}。
 
-**勸降**（調略 `persuade`，{c['cost']} 金）不流血就取得城池，城防與建築都保留。對象是與我方城池相鄰、沒有被第三國占住的城。他國的城要民忠低於 {c['loyalty']}、沒有駐軍、而且不是居城才可能答應，否則錢就白花了，所以勸降前最好先派[細作](#細作)查清楚。
+**勸降**（調略 `persuade`，{c['cost']} 金）不流血就取得城池，城防與建築都保留。對象是與我方城池相鄰、沒有被第三國包圍（{RULES['harass']} 人以上）的城。他國的城要民忠低於 {c['loyalty']}、沒有駐軍、而且不是居城才可能答應，不符合時費用照扣。
 
 ```text
-成功率 = {c['chance']} + 威信（見上，他國的城再扣掉對方威信的影響）+ 我軍兵臨城下（城內有 {RULES['occupy']} 人以上）{c['siege']} + 城內存糧耗盡 {c['hungry']}
+成功率 = {c['chance']} + 威信（見上，他國的城再扣掉對方威信的影響）+ 我軍兵臨城下（城內有 {RULES['harass']} 人以上）{c['siege']} + 城內存糧耗盡 {c['hungry']}
          +（{c['loyalty']} − 民忠）× 0.01（他國的城）+ 技術、家風、外交僧 − 奉行所的防備
 ```"""
 
@@ -379,26 +384,28 @@ def blockade_text():
 
 def works_text():
     w, f, m = RULES["works"], REALM["flood"], REALM["mine"]
-    return f"""- **築陣**（`pace: "fortify"`）：在原地挖壕立柵，每天完成 {w['daily']:.0%}（土木普請與黑鍬眾加快），部隊的 `works` 是完成的比例，有新的人加入時依人數平均。完成時受到傷害 -{w['shield']:.0%}，敵人第 2、3 倍人力的圍攻效率 -{w['gap']:.0%}。移動就作廢；主動 `attack` 時得不到陣地的保護；在自己的城裡已經有城牆，不再加成。適合圍城時防備援軍、在路上據守要衝，或在山道上立砦。
-- **坑道**（攻城方式 `mine`，要研究攻城術）：只有黑鍬眾出力，攻城力 ×{m['power']}，守軍只能擋下平常的一半，但每天坍方損失 {m['collapse']:.0%} 的黑鍬眾。水城與濕地不能挖。
-- **水攻**（攻城方式 `flood`，要研究土木普請）：只能用在水城，或地形為 `river`、`marsh` 的城；結冰（0°C 以下）時停工。每國每天花 {f['cost']} 金，堤防每天的進度 = 人數 ÷ {f['scale']} ÷（城防上限 + {f['base']}），黑鍬眾一人抵三人，雨天 ×{f['rain']}，每天最多 {f['most']:.0%}；進度在城的 `dam`，沒人維持就逐漸崩壞。**淹水後**守軍再強也擋不住：城防每天 -{f['defense']:.0%}、存糧每天多減 {f['stores']} 天、補給斷絕、守軍士氣每天 -{f['morale']}。
-- **支城**：建築「支城」的地侍會替你守城，效果相當於少量守軍，可以拖住小股敵軍，不必每座城都駐軍。"""
+    return f"""- **築陣**（`pace: "fortify"`）：在原地挖壕立柵，每天完成 {w['daily']:.0%}（土木普請與黑鍬眾加快），部隊的 `works` 是完成的比例，有新的人加入時依人數平均。完成時受到傷害 -{w['shield']:.0%}，敵人第 2、3 倍人力的圍攻效率 -{w['gap']:.0%}。移動就作廢；主動 `attack` 時得不到陣地的保護；在自己的城裡已經有城牆，不再加成。
+- **坑道**（攻城方式 `mine`，要研究攻城術）：只有黑鍬眾出力，攻城力 ×{m['power']}，守軍最多擋下一半；每天最多挖垮城防上限的 {m['most']:.0%}，坍方損失 {m['collapse']:.0%} 的黑鍬眾。守方有黑鍬眾就會對挖，一人抵銷一人。水城與濕地不能挖。
+- **水攻**（攻城方式 `flood`，要研究土木普請）：只能用在水城，或地形為 `river`、`marsh` 的城；結冰（0°C 以下）時停工。每國每天花 {f['cost']} 金，堤防（城的 `dam`）每天的進度 = 人力 ÷ {f['scale']} ÷（城防上限 + {f['base']}），黑鍬眾一人抵三人、農兵抵兩人，雨天 ×{f['rain']}，每天最多 {f['most']:.0%}；沒人維持就逐漸崩壞。
+  - 完成那天：守軍淹死 {f['drown']:.0%}、存糧泡爛 {f['spoil']:.0%}。
+  - 之後每天：城防 -{f['defense']:.0%}、存糧多減 {f['stores']} 天、守軍士氣 -{f['morale']}、補給斷絕；城內的部隊**出不了城、不能主動出擊也不能避戰**（只有水軍眾組成的部隊能乘船進出），當天趕到的援軍要自己打。
+- **支城**：建築「支城」的地侍會替你守城，效果相當於少量守軍。"""
 
 
 def night_text():
     n = RULES["night"]
-    return f"""`engage()` 回傳 `"night"` 就是夜襲：和 `attack` 一樣開戰，但是賭一把。
+    return f"""`engage()` 回傳 `"night"` 就是夜襲：和 `attack` 一樣開戰，但有成敗之分。
 
 ```text
-成功率 = {n['base']} + 全隊隱密 {n['stealth']} + 霧天 {n['fog']} + 夜討名手 0.15 + 忍術、諜報的加成 + 城內有我方細作 {REALM['intel']['spy']['inside']['night']}
-         − 對方有智將 {n['cunning']} − 對方已築陣 {n['works']} − 守方城內有櫓或奉行所 {n['watch']}      （限制在 {n['min']}~{n['max']}）
+成功率 = {n['base']} + 全隊隱密 {n['stealth']} + 霧天 {n['fog']} + 夜討名手 0.15 + 忍術、諜報的加成 + 城內有我方細作策反 {MISSIONS['gate']['effects']['night']}
+         − 對方有智將 {n['cunning']} − 對方已築陣 {n['works']} − 守方城內有櫓或奉行所 {n['watch']} − 敵情不明 {n['blind']}      （限制在 {n['min']}~{n['max']}）
 ```
 
 - **得手**：對方遭到奇襲（開戰先失去士氣、第 1 回合受傷加重）；攻城時城牆的保護只剩 {n['wall']:.0%}。
 - **被識破**：反過來是自己中伏，遭到奇襲。
-- 不論成敗都是夜戰：{say.mods_text(NIGHT)}，追擊損失 ×{n['pursuit']}。適合兵力較少、怕對方弓鐵砲的一方；海上沒有夜襲。
+- 不論成敗都是夜戰：{say.mods_text(NIGHT)}，追擊損失 ×{n['pursuit']}。海上沒有夜襲。
 
-`state["night_chance"]` 是對每個國家的成功率。"""
+`state["night_chance"]` 是對每個國家的成功率，看不出來的事（例如遠望時對方有沒有智將）不會算進去。"""
 
 
 def duel_text():
@@ -422,7 +429,7 @@ def sight_text():
     return f"""- 看得到我方城池與鄰城，以及我軍所在城池與鄰城；在路上的部隊只看得到道路兩端的城。烽火台與斥候各讓視野多 1 城；部隊所在地起霧時少 1 城。同盟國共享視野，盟友的部隊與城池一律看得清楚。
 - **斥候**：部隊裡有 {i['scouts']} 人以上的早馬或忍者就算帶了斥候，除了看得更遠，鄰城與相連道路上的敵軍也能**偵知**。
 - 道路上的他國部隊，只要道路任一端在視野內就看得到。
-- **守在城裡的部隊看不見**：躲在自己（或盟國）城牆後的守軍，從遠處連有沒有人都看不出來，**不會**出現在 `enemy_armies` 裡，那座城的 `garrison`（有沒有守軍）則是 `None`，意思是**不知道**，不是沒有。要有斥候在鄰城、細作在城內，或我軍已經到了那座城，才看得到守軍，`garrison` 也才會是 `True` 或 `False`。走在路上的部隊看得見，所以昨天看著一支大軍走進城，今天就該猜到他在裡面。
+- **守在城裡的部隊看不見**：躲在自己（或盟國）城牆後的守軍，從遠處連有沒有人都看不出來，**不會**出現在 `enemy_armies` 裡，那座城的 `garrison`（有沒有守軍）則是 `None`，意思是**不知道**，不是沒有。要有斥候在鄰城、細作在城內，或我軍已經到了那座城，才看得到守軍，`garrison` 也才會是 `True` 或 `False`。走在路上的部隊看得見。
 - 全隊都是忍者的部隊、以及在掩蔽 {HIDING} 以上的地方**埋伏**且當天沒移動的部隊，遠處看不見；在城內時只有城主、同城的國家與城內的細作看得見。海上無處可躲。
 
 看得到不代表看得清楚。每支他國部隊都附上 `detail`：
@@ -434,7 +441,17 @@ def sight_text():
 | 3 | 內情 | 城內有我方細作、或同城的我軍全隊都是忍者；盟友的部隊 | 再加上士氣、練度、兵糧與**目的地** |
 
 城池也分成兩半：**城外**看得到的（歸屬、城防、水攻堤防）只要在視野內就會更新；**城內**的情況（徵兵、民忠、收入、農產、存糧、建築）要有細作或全隊忍者的部隊在城內才會更新，我方與盟友的城則一直都知道。
-沒有新消息時，`cities` 停在**上次所知**的樣子：`seen` 是城外情況的日期，`probed` 是城內情況的日期（0 是開戰前人人皆知的狀況）。你不知道的城可能早就換了主人。"""
+沒有新消息時，`cities` 停在**上次所知**的樣子：`seen` 是城外情況的日期，`probed` 是城內情況的日期。你不知道的城可能早就換了主人。
+**開局只知道自己的城**：地圖上的資料（位置、地形、城格、特產、港口、道路）人人都有，但別的城是誰的、城防多少、城內如何，都要看到或探到才知道；在那之前這些欄位（從 `owner` 到 `project`）與 `seen`、`probed` 都是 `None`，計算前要先判斷。
+
+**遇敵**：兩軍碰頭時，前線大將在 `engage()` 看到的敵軍也有 `detail`，`powers`、`enemy_power` 與 `night_chance` 都以他看到的為準：
+
+- **內情（3）**：我軍斥候沒有被驅離，或城內有我方細作接應。斥候人數不到對方斥候的 {i['screen']:.0%} 就會被驅離，等於沒有斥候。
+- **偵知（2）**：在我方或盟國的城，或我軍當天沒有移動。
+- **遠望（1）**：其餘情況，也就是行軍途中突然撞上。人數與戰力只是估計，虛實也會影響。這時如果對方看得清我方，開戰後就是[敵情不明](#傷害與士氣)的一方。
+- **識破埋伏**：看得到內情的一方，有 {i['spot']:.0%} 機率發現埋伏的敵軍，不會遭到奇襲；全隊都是忍者的部隊除外。
+
+**探明**：{i['fresh']} 天內知道過城內情況（`day - probed` 不超過 {i['fresh']}）的城才算探明。沒有探明的他國城池，我方攻城力 -{i['unknown']['siege']:.0%}、調略成功率 -{i['unknown']['plot']:.0%}；中立城不受影響。"""
 
 
 def courier_text():
@@ -443,36 +460,42 @@ def courier_text():
 
 - **報告**：`cities`、`my_armies`、`enemy_armies` 與 `events` 都是使番送來的，內容是出發那天早上的樣子，日期寫在 `seen`（事件是 `day`）。遠方的部隊可能已經走到別處，甚至已經覆沒。
 - **軍令**：{'、'.join(f'`{k}`' for k in DISPATCHED)} 這些對部隊下的指令，等使番到了才執行，路上的寫在 `me["couriers"]`。之後下的同類軍令如果先到，舊的就作廢。送達時情勢已變而無法執行，會收到 `undelivered` 事件，不算錯誤。
-- **當天就生效的**：對城池與國政的指令（組建新軍、建築、造船、研究、稅率、買賣、外交、調略、細作），由各地奉行照預定的方針處理。`engage()` 與 `battle()` 是前線大將當場的判斷，看到的是眼前的敵軍，不受影響。
+- **當天就生效的**：對城池與國政的指令（組建新軍、建築、造船、研究、稅率、買賣、外交、調略、細作），由各地奉行照預定的方針處理。`engage()` 與 `battle()` 是前線大將當場的判斷，不必等使番。
 - **加快**：研究傳馬制 +{TECHS['denma']['effects']['courier']:.0%}；有{beacon}的我方城池早 1 天。
 - **音訊斷絕**：我方的城被切斷補給後，除非城內有全隊忍者的部隊，否則往來都要 {i['max_delay']} 天，這些城列在 `me["silent"]`。居城被包圍時，所有訊息再晚 {i['siege']} 天。
-- **截獲**：移動的軍令每經過一座敵國的城，有 {i['intercept']:.0%} 機率被截獲（最多 {i['intercept_max']:.0%}）。對方會收到 `intercept` 事件，得知是哪支部隊、多少人、要去哪裡；你不會知道，只會發現軍令晚了一天。
-- **外交**：提議與遣使也要等使者走完兩國居城之間的路，金米同樣到了才入帳。每天最多向同一國遣使 {REALM['envoys']} 次。
+- **截獲**：移動的軍令每經過一座敵國的城，有 {i['intercept']:.0%} 機率被截獲（最多 {i['intercept_max']:.0%}）。對方會收到 `intercept` 事件（`source` 是 `courier`），得知是哪支部隊、多少人、要去哪裡；你不會知道，只會發現軍令晚了一天。
+- **外交**：提議與遣使也要等使者走完兩國居城之間的路，金米同樣到了才入帳。
 
-**居城可以遷移**：`{{"type": "home", "city": "kiyosu"}}`，{i['move']['cost']} 金，要是民忠 {i['move']['loyalty']} 以上的我方城池，{i['move']['days']} 天內只能遷一次，走到新居城（至少一天）之後才生效。領地擴大後，把居城往前線搬才指揮得動。居城失守時會自動退往最近的我方城池，並損失威信。"""
+**居城可以遷移**：`{{"type": "home", "city": "kiyosu"}}`，{i['move']['cost']} 金，要是民忠 {i['move']['loyalty']} 以上的我方城池，{i['move']['days']} 天內只能遷一次，走到新居城（至少一天）之後才生效。居城失守時會自動退往最近的我方城池，並損失威信。"""
 
 
 def spy_text():
-    s = REALM["intel"]["spy"]
-    return f"""`{{"type": "spy", "city": "kofu", "act": "scout"}}` 派細作去任何一座不屬於自己的城。同時最多 {s['limit']} 人（忍術 +{TECHS['ninjutsu']['effects']['spies']}、家風「諜報」 +{DOCTRINES['shadow']['effects']['spies']}），從最近的我方城池出發，一天走 {s['speed']} 路程，抵達後的報告再由使番送回。
+    s, watch = REALM["intel"]["spy"], MISSIONS["guard"]["effects"]["watch"]
+    words = {"siege": "攻城力 +{:.0%}", "night": "夜襲守軍的成功率 +{:.0%}", "gate": "攻城會戰時城牆的保護 -{:.0%}", "calm": "攻下後民忠多 {:g}",
+             "leak": "每道軍令探得的機率 {:.0%}", "stores": "存糧每天 -{:g} 天", "defense": "城防每天 -{:.0%}", "delay": "工程每天有 {:.0%} 機率延誤一天",
+             "loyalty": "民忠每天 -{:g}", "morale": "守軍士氣每天 -{:g}", "watch": "警戒 +{:g}"}
+    rows = table(["`act`", "名稱", "費用", "風險", "作用", "效果"], [
+        [f"`{k}`", m["name"], m["cost"], f"×{m['risk']:g}" if m["risk"] else "—", m["desc"],
+         "、".join(words[e].format(v) for e, v in m["effects"].items()) or "—"] for k, m in MISSIONS.items()])
+    return f"""`{{"type": "spy", "city": "kofu", "act": "gate"}}` 派細作去一座城執行任務。同時最多 {s['limit']} 人（每有 {s['per']} 座城 +1、忍術 +{TECHS['ninjutsu']['effects']['spies']}、家風「諜報」 +{DOCTRINES['shadow']['effects']['spies']}），從最近的我方城池出發，一天走 {s['speed']} 路程。除了目付，都只能派去不屬於自己的城。
 
-| `act` | 費用 | 效果 |
-|---|---|---|
-| `scout` 探查 | {s['scout']} | 抵達當天看清城內與城裡的所有部隊（`detail` 3），然後回來 |
-| `stay` 潛伏 | {s['stay']} | 抵達後每天都看得一清二楚，直到被發現或召回 |
-| `recall` 召回 | — | 召回潛伏或途中的細作，空出名額 |
+{rows}
 
-- **探得國情**：在他國的**居城**，還能知道該國的金、米、總兵力與技術（`factions` 裡的 `gold`、`rice`、`soldiers`、`techs`，日期是 `spied`）。
-- **內應**：細作在城內時可以裡應外合：我方對這座城的調略成功率 +{s['inside']['plot']:.0%}、夜襲守軍的成功率 +{s['inside']['night']:.0%}、攻城力 +{s['inside']['siege']:.0%}。細作若已被收買，這些加成全部**反過來變成扣減**。
-- **被捕**：潛入他國城池的成功率 = {s['chance']} + 調略加成 − 警戒；潛伏中每天有 {s['risk']:.1%} + 警戒 × {s['alert']} 的機率被發現。警戒 = 奉行所 {BUILDINGS['office']['effects']['guard']} + 城內有該國忍者部隊 {s['ninja']} + 忍術、諜報各 {TECHS['ninjutsu']['effects']['watch']}。去中立城不會失手。
-- **反間**：被捕的細作有 {s['turn']:.0%}（再加忍術、諜報的加成）機率被收買，你**不會收到任何通知**，只會繼續收到假報告：部隊人數、存糧與民忠都變成實際的 {s['lie'][0]:g} 倍或 {s['lie'][1]:g} 倍。數字和戰場上看到的對不起來時，就該召回重派。"""
+- **看得一清二楚**：除了目付，細作在城內時每天都看得到城內情況與城裡的所有部隊（`detail` 3），報告由使番送回。在他國的**居城**，還能知道該國的金、米、總兵力與技術（`factions` 裡的 `gold`、`rice`、`soldiers`、`techs`，日期是 `spied`）。
+- **經營**：任務效果隨日子增強，滿 {s['roots']} 天時加倍（從 `since` 算起）。對這座城的調略成功率另外 +{s['plot']:.0%}，同樣會加倍。
+- **換任務**：對已經在城內的細作再下一次 `spy`，付新任務的費用就能改做別的，但要重新經營。
+- **召回**：`"act": "recall"` 召回細作，空出名額。
+- **被捕**：潛入他國城池的成功率 = {s['chance']} + 調略加成 − 警戒；在城內每天有（{s['risk']:.1%} + 警戒 × {s['alert']}）× 任務風險的機率被發現。警戒 = 奉行所 {BUILDINGS['office']['effects']['guard']} + 城內有該國忍者部隊 {s['ninja']} + 忍術、諜報各 {TECHS['ninjutsu']['effects']['watch']} + 目付 {watch}（經營後加倍）。去中立城不會失手。捕獲細作的一方會問出派遣國的國情，寫進 `factions`。
+- **痕跡**：破壞與離間每天有 {s['trace']:.0%} 機率讓城主察覺有人搞鬼（`trace` 事件），但不知道是誰。
+- **反間**：被捕的細作有 {s['turn']:.0%}（再加忍術、諜報的加成）機率被收買。派出者**不會收到任何通知**，只會繼續收到假報告：部隊人數、存糧與民忠都變成實際的 {s['lie'][0]:g} 倍或 {s['lie'][1]:g} 倍，探得的軍令去向是假的，遇敵時前線大將看到的敵軍也是假的，任務效果全部**反過來變成扣減**（破壞與離間則是不動手）。把他召回來時才會查明；收買他的一方丟了那座城，他就恢復原樣。
+- **操控反間**：你收買來的細作列在 `me["turned"]`。`{{"type": "feed", "city": "gifu", "from": "F2", "as": "small", "to": "kofu"}}` 決定他送回什麼：`as` 是把人數誇大（`large`）還是縮小（`small`），`to` 是我方部隊的假去向；省略的維持原樣（一開始都是隨機的）。"""
 
 
 def deceit_text():
     i, forge = REALM["intel"], PLOTS["forge"]
     rows = table(["`as`", "名稱", "作法", "遠望的人數", "行軍速度"], [
         [f"`{k}`", g["name"], g["desc"], f"×{g['seems']:g}", f"×{g['speed']:g}"] for k, g in GUISES.items()])
-    return f"""**虛實**：`{{"type": "guise", "army": "F1-1", "as": "large"}}` 改變敵人從遠處估計你的人數，會記住。對方派斥候、細作，或在同一座城碰面時就看得出來。
+    return f"""**虛實**：`{{"type": "guise", "army": "F1-1", "as": "large"}}` 改變敵人從遠處估計你的人數，會記住。對方[看得清楚](#視野與詳細程度)（`detail` 2 以上）時就看得出來。
 
 {rows}
 
@@ -483,6 +506,8 @@ def deceit_text():
 ```
 
 `men` 是虛報的人數（{i['forge']['men'][0]}~{i['forge']['men'][1]}），`as` 嫁禍給另一國，省略則是自己。對方在那附近有斥候或細作時會立刻識破，並知道是誰造的謠（`exposed` 事件）。
+
+**假軍令**：`{{"type": "decoy", "army": "F1-1", "to": "kofu"}}`，{i['decoy']} 金。部隊不會動，但這道軍令和真的一樣可能被截獲或被細作探得，對方分不出真假。
 
 **匿名**：其他調略得手時，受害者只知道出了事（事件的 `faction` 是 `None`）；失手才會被查出是誰做的。"""
 
@@ -535,27 +560,30 @@ class Recorder:
         return self.player.call(fn, state)
 
 
-def sample_input(root):
-    """在練習地圖跑一場真實對局，為每個函式各挑一筆有代表性的輸入。"""
-    bots = [os.path.join(root, "bots", name) for name in ("oda.py", "takeda.py", "hojo.py")]
-    players = [PlayerProcess(path, i) for i, path in enumerate([os.path.join(root, "examples", "my_strategy.py"), *bots])]
-    try:
-        recorder = Recorder(players[0])
-        Match([recorder, *players[1:]], 1, "chubu", max_days=100).play()
-    finally:
-        for player in players:
-            player.close()
+TYPICAL = {         # 每個函式的範例輸入要符合的條件，讓各種欄位都有內容可看
+    "build": lambda s: True,
+    "command": lambda s: s["enemy_armies"] and any(a["road"] for a in s["my_armies"])
+    and any(a["city"] for a in s["my_armies"]) and any("winners" in e and e["mine"] for e in s["events"]),
+    "engage": lambda s: s["defending"],
+    "battle": lambda s: s["round"] == 2 and len(s["my_squads"]) > 1,
+}
 
-    def pick(fn, good):
-        states = [s for f, s in recorder.inputs if f == fn]
-        return next((s for s in states if good(s)), states[0])
-    return {
-        "build": pick("build", lambda s: True),
-        "command": pick("command", lambda s: s["enemy_armies"] and any(a["road"] for a in s["my_armies"])
-                        and any(a["city"] for a in s["my_armies"]) and any("winners" in e and e["mine"] for e in s["events"])),
-        "engage": pick("engage", lambda s: s["defending"]),
-        "battle": pick("battle", lambda s: s["round"] == 2 and len(s["my_squads"]) > 1),
-    }
+
+def sample_input(root):
+    """在練習地圖跑真實對局，為每個函式各挑一筆有代表性的輸入；這一場挑不齊就換下一個種子。"""
+    paths = [os.path.join(root, "examples", "my_strategy.py"), *(os.path.join(root, "bots", name) for name in ("oda.py", "takeda.py", "hojo.py"))]
+    for seed in range(1, 30):
+        players = [PlayerProcess(path, i) for i, path in enumerate(paths)]
+        try:
+            recorder = Recorder(players[0])
+            Match([recorder, *players[1:]], seed, "chubu", max_days=100).play()
+        finally:
+            for player in players:
+                player.close()
+        found = {fn: next((s for f, s in recorder.inputs if f == fn and good(s)), None) for fn, good in TYPICAL.items()}
+        if all(found.values()):
+            return found
+    raise RuntimeError("找不到合適的範例輸入")
 
 
 def compact(value, depth=0):

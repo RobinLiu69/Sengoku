@@ -6,8 +6,8 @@ from dataclasses import replace
 from .battle import Battle, Lazy, Site, afloat
 from .catalog import RULES, WEATHER
 from .model import LIVE, OUTSIDE, check_unlocked, short
-from .realm import BUILDINGS, ENCIRCLE_DECAY, RAID, REALM, ROUTES, SHIPS, SIEGES
-from .sight import DEEP, NEAR, SEEN, glimpse, relation
+from .realm import BUILDINGS, ENCIRCLE_DECAY, MISSIONS, RAID, REALM, ROUTES, SHIPS, SIEGES
+from .sight import DEEP, FAR, NEAR, PROBED, SEEN, glimpse, relation
 
 STANCES = ("attack", "night", "hold", "avoid")
 
@@ -44,6 +44,9 @@ class Campaign:
             if army.city:
                 if not army.destination or army.destination == army.city or army.pace in ("ambush", "fortify"):
                     return
+                if self.marooned(army):
+                    self.event("marooned", f"{self.cities[army.city].name}四面是水，「{army.name}」出不了城", [army.side], army=army.id, city=army.city)
+                    return
                 here, nxt = self.cities[army.city], self.paths[army.route][1][army.city][army.destination]
                 road = {"from": here.id, "to": nxt, "done": 0.0, "length": here.neighbors[nxt], "kind": here.roads[nxt]}
                 if road["kind"] == "sea" and not self.embark(army):
@@ -72,9 +75,9 @@ class Campaign:
             army.destination = None
 
     def stops_at(self, army):
-        """只有在沒有被他國部隊占住的我方或盟國城池可以不停留、直接通過；敗退的部隊一律停下。"""
+        """只有在沒有被他國部隊控制的我方或盟國城池可以不停留、直接通過；敗退的部隊一律停下。"""
         retreated, army.retreating = army.retreating, False
-        return retreated or not self.shelter(army) or self.strangers(army.city, army.side)
+        return retreated or not self.shelter(army) or self.besieged(army.city, army.side)
 
     # ---------------------------------------------------------------- 船隊
     def embark(self, army):
@@ -138,7 +141,7 @@ class Campaign:
         self.garrison[here.id][fid].remove(army)
         if not self.garrison[here.id][fid]:
             del self.garrison[here.id][fid]
-        options = [c for c in here.neighbors if not self.strangers(c, fid)]
+        options = self.ways_out(army)
         by_land = [c for c in options if here.roads[c] != "sea"]
         if not by_land and options:
             options = options if self.embark(army) else []
@@ -249,27 +252,38 @@ class Campaign:
         city = site.city                # 昨天就在城內的守軍，知道城裡還有誰
         aware = {fid for fid in sides if city and city.owner and (fid == city.owner or self.allied(fid, city.owner))
                  and not all(a.moved for a in present[fid])}
-        known = {fid: [o for o in rivals[fid] if fid in aware or o not in lurking] for fid in sides}
+        sight = {fid: {o: self.discern(fid, present[fid], present[o], city) for o in rivals[fid]} for fid in sides}
+        spotted = {fid: self.spot(sight[fid], lurking, present) for fid in sides}
+        known = {fid: [o for o in rivals[fid] if fid in aware or o not in lurking or o in spotted[fid]] for fid in sides}
         power = {fid: round(sum(a.power for a in present[fid]), 1) for fid in sides}
         views = {fid: [a.view() for a in present[fid]] for fid in sides}
-        close = {fid: DEEP if any(a.scouts for a in present[fid]) or (city and self.planted(fid, city.id)) else NEAR for fid in sides}
+        seen = {fid: {o: [self.appearance(fid, view, self.day, *self.lens(fid, sight[fid][o], city)) for view in views[o]] for o in known[fid]} for fid in sides}
+        believed = {fid: {o: round(sum([view["power"] for view in seen[fid][o]]), 1) for o in known[fid]} for fid in sides}
 
         def state_for(fid):
             return {
                 **self.calendar(), "place": site.name, "terrain": site.terrain, "local_weather": site.weather,
-                "city_id": city.id if city else None, "road": site.road, "defending": bool(city) and city.owner == fid, "wall": round(site.wall, 3),
+                "city_id": city.id if city else None, "road": site.road, "defending": bool(city) and city.owner == fid,
+                "wall": round(site.wall * (1 - abs(self.insider(fid, city.id, "gate")) if city else 1), 3),
                 "city": self.city_view(city, fid) if city else None,
-                "my_armies": [dict(glimpse(view, DEEP), seen=self.day) for view in views[fid]], "enemy_armies": [dict(glimpse(view, close[fid]), faction=o, seen=self.day) for o in known[fid] for view in views[o]],
+                "my_armies": [dict(glimpse(view, DEEP), seen=self.day) for view in views[fid]], "enemy_armies": [dict(view, faction=o, seen=self.day) for o in known[fid] for view in seen[fid][o]],
                 "trapped": bool(city) and city.id in self.ringed and city.owner == fid,
-                "night_chance": {o: round(self.night_chance(fid, present[fid], present[o], site), 2) for o in known[fid]},
-                "my_power": power[fid], "enemy_power": round(sum([power[o] for o in known[fid]]), 1),
-                "powers": {o: power[o] for o in known[fid]},
+                "night_chance": {o: round(self.night_chance(fid, present[fid], present[o], site, self.lens(fid, sight[fid][o], city)[0], guess=True), 2) for o in known[fid]},
+                "my_power": power[fid], "enemy_power": round(sum(believed[fid].values()), 1),
+                "powers": dict(believed[fid]),
             }
         asked = [fid for fid in sides if known[fid]]
         answers = self.ask("engage", Lazy(asked, state_for))
-        stance = {fid: self.stances(fid, answers.get(fid), power, known[fid], bool(city) and city.owner == fid) if fid in asked else {} for fid in sides}
+        stance = {fid: self.stances(fid, answers.get(fid), power[fid], believed[fid], known[fid], bool(city) and city.owner == fid) if fid in asked else {} for fid in sides}
         nightly = {fid: {o for o, s in row.items() if s == "night"} for fid, row in stance.items()}
         stance = {fid: {o: "attack" if s == "night" else s for o, s in row.items()} for fid, row in stance.items()}
+        for fid in sides if city and city.dam >= 1 else ():         # 被水圍住的部隊只能守：出不了城，也避不了戰
+            free = [a for a in present[fid] if not self.marooned(a)]
+            if len(free) < len(present[fid]):
+                if free and "attack" in stance[fid].values() and not any(row.get(fid) == "attack" for row in stance.values()):
+                    present = {**present, fid: free}                # 剛趕到的援軍自己打
+                else:
+                    stance[fid] = dict.fromkeys(stance[fid], "hold")
         where = {"city": city.id} if city else {"road": site.road["ends"]}
         if all(s != "attack" for row in stance.values() for s in row.values()):
             if city and any(rivals.values()):
@@ -296,35 +310,61 @@ class Campaign:
             if len(group) > 1:
                 group.sort(key=sides.index)
                 enemies = {a: {b for b in group if b != a and hostile(a, b)} for a in group}
-                ambush = {a: enemies[a] & lurking for a in group if a not in lurking and a not in aware}
+                ambush = {a: {b for b in enemies[a] & lurking if b not in spotted[a]} for a in group if a not in lurking and a not in aware}
                 tricked = {a: self.impact(present, foes, a) for a, foes in ambush.items() if foes}      # {中伏的國家: 程度}
                 field = site
                 if site.wall and "attack" in stance.get(site.defender, {}).values():       # 出城迎戰：得不到城牆的保護
                     field = replace(field, wall=0.0)
+                if field.wall:                                  # 內應開了城門；細作若已被收買，則是中了對方的計
+                    keys = [self.insider(a, city.id, "gate") for a in group if site.defender in enemies[a]]
+                    field = replace(field, wall=min(0.95, field.wall * (1 - max(keys, key=abs, default=0))))
                 raiders = {a: nightly[a] & enemies[a] for a in group if nightly[a] & enemies[a]}
                 if raiders and site.terrain != "sea":
-                    field = self.night_raid(field, raiders, present, tricked, where)
+                    field = self.night_raid(field, raiders, present, tricked, where, sight)
                 works = {a.id: a.works for fid in group if "attack" not in stance[fid].values() for a in present[fid]
                          if a.works and not a.moved}
-                self.fight(field, {fid: present[fid] for fid in group}, enemies, tricked, halt, works)
+                blind = {a for a in group if any(sight[a][b] == FAR and sight[b][a] != FAR for b in enemies[a])}
+                self.fight(field, {fid: present[fid] for fid in group}, enemies, tricked, halt, works, blind)
 
-    def night_chance(self, fid, raiders, targets, site):
-        """夜襲得手的機率。"""
+    def discern(self, fid, mine, foes, city):
+        """遇敵時看得多清楚。斥候沒被對方驅離，或城內有細作接應：瞭若指掌；在自家城下，或早已在這裡等著：看得清楚；
+        其餘是行軍途中突然撞上，只看得到遠處的旗號。"""
+        rule = REALM["intel"]
+        ours, theirs = [sum([a.lookouts for a in group]) for group in (mine, foes)]
+        if ours >= max(rule["scouts"], rule["screen"] * theirs) or city and self.planted(fid, city.id):
+            return DEEP
+        home = city and city.owner and (city.owner == fid or self.allied(fid, city.owner))
+        return NEAR if home or any([not a.moved for a in mine]) else FAR
+
+    def spot(self, sight, lurking, present):
+        """斥候識破的伏兵；忍者則無從察覺。"""
+        found = [o for o, detail in sight.items() if o in lurking and detail == DEEP and not all(a.stealth for a in present[o])]
+        return found if found and self.rng.random() < REALM["intel"]["spot"] else []
+
+    def lens(self, fid, detail, city):
+        """城內的細作若已被收買，前線大將看到的是假情報。回傳（詳細程度, 假情報的倍率）。"""
+        spy = city and self.factions[fid].spies.get(city.id)
+        return (DEEP, spy["lie"]) if detail == FAR and spy and spy["inside"] and spy["lie"] else (detail, None)
+
+    def night_chance(self, fid, raiders, targets, site, detail=NEAR, guess=False):
+        """夜襲得手的機率。detail：看得多清楚；guess：給玩家看的估計，不透露看不出來的事（包括細作已經被收買）。"""
         rule, bonus = RULES["night"], self.factions[fid].bonus
         chance = rule["base"] + bonus.get("night", 0) + max([a.leader.trait("night") for a in raiders if a.leader], default=0)
         chance += rule["stealth"] * all(a.stealth for a in raiders) + rule["fog"] * (site.weather == "fog")
-        chance -= rule["cunning"] * any(a.leader and a.leader.data.get("cunning") for a in targets)
+        chance -= rule["blind"] * (detail == FAR)
+        chance -= rule["cunning"] * any(a.leader and a.leader.data.get("cunning") for a in targets if detail > FAR or not guess)
         chance -= rule["works"] * any(a.works >= 0.5 for a in targets)
         if site.city and any(a.side == site.defender for a in targets):
             chance -= rule["watch"] * bool({"yagura", "office"} & set(site.city.buildings))
-            chance += self.insider(fid, site.city.id, "night")
+            inside = self.insider(fid, site.city.id, "night")
+            chance += abs(inside) if guess else inside
         return min(rule["max"], max(rule["min"], chance))
 
-    def night_raid(self, site, raiders, present, tricked, where):
+    def night_raid(self, site, raiders, present, tricked, where, sight):
         """夜襲：得手時對方遭到奇襲（攻城時城牆也擋不太住），被識破則是自己中伏。回傳夜間的交戰地點。"""
         for fid, targets in raiders.items():
             foes = [a for o in targets for a in present[o]]
-            done = self.rng.random() < self.night_chance(fid, present[fid], foes, site)
+            done = self.rng.random() < self.night_chance(fid, present[fid], foes, site, min(sight[fid][o] for o in targets))
             for safe in {fid} if done else targets:
                 tricked.pop(safe, None)
             for prey, hunters in [(t, {fid}) for t in targets] if done else [(fid, targets)]:
@@ -351,15 +391,24 @@ class Campaign:
     def planted(self, fid, cid):
         """城內有我方尚未被收買的細作。"""
         spy = self.factions[fid].spies.get(cid)
-        return bool(spy and spy["inside"] and not spy["lie"])
+        return bool(spy and spy["inside"] and not spy["lie"] and spy["act"] != "guard")
 
     def insider(self, fid, cid, kind):
-        """細作在城內接應的加成；細作已被收買時反而害事。"""
+        """城內的細作對某件事（MISSIONS 的 effects）的影響，經營越久越大；細作已被收買時反而害事。"""
         spy = self.factions[fid].spies.get(cid)
         if not spy or not spy["inside"]:
             return 0.0
-        gain = REALM["intel"]["spy"]["inside"][kind]
+        rule = REALM["intel"]["spy"]
+        gain = MISSIONS[spy["act"]]["effects"].get(kind, 0) if kind != "plot" else rule["plot"]
+        gain *= 1 + min(1.0, (self.day - spy["since"]) / rule["roots"])
         return -gain if spy["lie"] else gain
+
+    def informed(self, faction, city):
+        """是否探明了這座城的虛實：不久前知道過城內的情況。中立城沒有人守著祕密。"""
+        if not city.owner or not faction.book or faction.spies.get(city.id, {}).get("inside"):
+            return True
+        probed = faction.book[city.id][PROBED]
+        return probed is not None and self.day - probed <= REALM["intel"]["fresh"]
 
     def city_view(self, city, fid):
         """engage() 收到的城池資料，欄位與 command() 的 cities 相同；城內的情況仍是上次探知的。"""
@@ -373,10 +422,10 @@ class Campaign:
                 "delay": self.rides(faction)[0][city.id], "visible": True,
                 "garrison": any([a.side == fid or not self.hidden(a) for a in self.guards(city)])}
 
-    def stances(self, fid, answer, power, rivals, home):
+    def stances(self, fid, answer, power, foes, rivals, home):
         """解讀 engage() 的回傳：一個字串套用到所有對手，或用 dict 分別指定。home：在自己的城內，沒把握就不出城。"""
         def default(other):
-            return "attack" if power[fid] >= power[other] * (1.3 if home else 0.9) else "hold"
+            return "attack" if power >= foes[other] * (1.3 if home else 0.9) else "hold"
 
         def read(value, other):
             if isinstance(value, bool):
@@ -398,7 +447,7 @@ class Campaign:
             chance += rule["stealth"] if army.stealth else 0
             chance += rule["fog"] if site.weather == "fog" else 0
             chance *= 0.5 if site.city and site.city.id in self.ringed else 1.0     # 被圍得水洩不通
-            free = site.city is None or any(not self.strangers(c, fid) for c in site.city.neighbors)
+            free = site.city is None or self.ways_out(army)
             involved = [fid, *chasers]
             if free and self.rng.random() < min(rule["max"], max(rule["min"], chance)):
                 lost = self.stragglers(army, pace)
@@ -430,7 +479,7 @@ class Campaign:
         """會戰占去一天的多少：對手越弱，越只需要分兵應付。"""
         return min(1.0, rounds / RULES["battle_rounds"] * min(1.0, 2 * foes / max(1, power)))
 
-    def fight(self, site, armies, hostile, surprised, halt, works=None):
+    def fight(self, site, armies, hostile, surprised, halt, works=None, blind=()):
         armies = {fid: list(group) for fid, group in armies.items()}
         if halt:
             for group in armies.values():
@@ -448,13 +497,14 @@ class Campaign:
                         ask=lambda states: self.ask("battle", Lazy(states, lambda f: dict(states[f], day=today))),
                         note=self.problem, bonuses={fid: self.factions[fid].bonus for fid in armies},
                         surprised=surprised, permits=permits,
-                        works=works, trap={site.defender: RULES["trapped"]} if site.city and site.city.id in self.ringed else None)
+                        works=works, blind=blind, trap={site.defender: RULES["trapped"]} if site.city and site.city.id in self.ringed else None)
         report = battle.run()
         sides, sea = report["sides"], site.terrain == "sea"
         kind = "sea" if sea else "city" if site.city else "field"
         for fid, side in sides.items():
             stats = self.factions[fid].stats
-            stats["lost"] += side["before"] - side["after"]
+            behind = side.get("spare", (0, 0))
+            stats["lost"] += side["before"] - side["after"] + behind[0] - behind[1]
             stats["killed"] += side["kills"]
             stats["hunted"] += side["hunted"]
             stats[{"win": "wins", "lose": "losses"}.get(side["result"], "draws")] += 1
@@ -466,7 +516,8 @@ class Campaign:
             side["prestige"] = self.renown(fid, sides, hostile, total)
         winners = [f for f, s in sides.items() if s["result"] == "win"]
         losers = [f for f, s in sides.items() if s["result"] == "lose"]
-        count = "，".join(f"{self.name(f)} {s['before']}→{s['after']}" for f, s in sides.items())
+        count = "，".join(f"{self.name(f)} {s['before']}→{s['after']}" + (f"，另有 {s['spare'][0]} 人擠不上戰場" if "spare" in s else "")
+                         for f, s in sides.items())
         if winners:
             head = f"{'、'.join(map(self.name, winners))}擊敗{'、'.join(map(self.name, losers)) or '敵軍'}"
         else:
@@ -480,7 +531,7 @@ class Campaign:
             report, city=site.city.id if site.city else None, road=site.road, place=site.name, kind=kind, day=self.day,
             terrain=site.terrain, weather=site.weather, temperature=site.temperature, owner=site.defender,
             wall=round(site.wall, 3), defense=round(site.city.defense) if site.city else 0, text=text,
-            surprised=sorted(surprised), armies=squads, formations={a.id: a.formation for a in everyone}))
+            surprised=sorted(surprised), blind=sorted(blind), armies=squads, formations={a.id: a.formation for a in everyone}))
         self.aftermath(site, armies, sides, sea)
         self.locate()
 
@@ -599,29 +650,33 @@ class Campaign:
         held = self.holding(city, guard_power, sum(a.power * time[a.id] for armies in present.values() for a in armies))
         effort = {}
         crews = sum(a.siege_mode == "flood" for armies in present.values() for a in armies)
-        looters = sum(a.soldiers for armies in present.values() for a in armies if a.siege_mode == "raid")
+        raiders = [min(1.0, a.soldiers / RAID["scale"]) for armies in present.values() for a in armies if a.siege_mode == "raid"]
+        spoils = 1 / max(1.0, sum(raiders))             # 一座城一天只有這麼多東西可搶，來再多部隊也是大家分
         for army in guards if drowned else ():
             for squad in army.squads:
                 squad.morale = max(1.0, squad.morale - REALM["flood"]["morale"])
         for fid, armies in present.items():
             bonus = self.factions[fid].bonus
             guide = 1 + bonus.get("siege", 0) + self.insider(fid, city.id, "siege")
+            guide -= 0 if self.informed(self.factions[fid], city) else REALM["intel"]["unknown"]["siege"]
             for army in armies:
                 mode, share = army.siege_mode, time[army.id] * (1 - held)
                 if mode == "raid":
                     if share > 0.05:
-                        self.raid(army, city, share, looters)
+                        self.raid(army, city, share, spoils)
                     continue
                 if mode == "flood" and drowned:
                     effort[fid] = effort.get(fid, 0) + city.max_defense * REALM["flood"]["defense"] / crews
                     continue
                 if mode == "mine":
-                    effort[fid] = effort.get(fid, 0) + self.undermine(army, city, guide, held, time[army.id])
                     continue
                 power = army.siege(city.kind["cannon"]) * guide * SIEGES[mode]["power"] * share
                 if power > 0:
                     effort[fid] = effort.get(fid, 0) + power * (1 - city.fx.get("resist", 0))
                 self.under_fire(army, city, bonus, held, time[army.id])
+            dug = self.undermine([a for a in armies if a.siege_mode == "mine"], city, guide, time)
+            if dug:
+                effort[fid] = effort.get(fid, 0) + dug * (1 - held / 2)
         if cut_off and city.stores <= 0:
             city.defense -= city.max_defense * ENCIRCLE_DECAY * (1 - held)
         for fid in present:
@@ -644,6 +699,12 @@ class Campaign:
         best = max(effort.values())
         self.capture(city, self.rng.choice([f for f, power in effort.items() if power == best]), involved)
 
+    def marooned(self, army):
+        """被水圍在城裡：水攻的堤防完成後，昨天就在城內的守軍與盟軍困在城中，只有水軍眾組成的部隊能乘船進出。"""
+        city = self.cities.get(army.city)
+        return (city is not None and city.dam >= 1 and city.owner is not None and not army.moved
+                and (army.side == city.owner or self.allied(army.side, city.owner)) and any(s.unit != "suigun" for s in army.squads))
+
     @staticmethod
     def floodable(city):
         return city.castle == "water" or city.terrain in ("river", "marsh")
@@ -657,30 +718,39 @@ class Campaign:
             if not crew or not self.floodable(city) or self.climate.temperature[city.region] <= 0 or faction.gold < rule["cost"]:
                 continue
             self.pay(faction, rule["cost"])
-            men = sum(s.soldiers * (3 if s.unit == "engineer" else 1) * time[a.id] for a in crew for s in a.squads)
+            men = sum(a.diggers * time[a.id] for a in crew)
             work += men / (rule["scale"] * (city.max_defense + rule["base"])) * (1 + faction.bonus.get("works", 0))
         if not work:
             city.dam = max(0.0, city.dam - 0.25)
             return False
         wet = self.climate.weather[city.region] in ("rain", "storm")
-        city.dam = min(1.0, city.dam + min(rule["most"], work * (rule["rain"] if wet else 1)))
+        before, city.dam = city.dam, min(1.0, city.dam + min(rule["most"], work * (rule["rain"] if wet else 1)))
         if city.dam < 1:
             return False
+        if before < 1:
+            city.stores *= 1 - rule["spoil"]
+            drowned = 0
+            for army in self.guards(city):
+                lost = sum(s.lose(rule["drown"]) for s in army.squads)
+                self.factions[army.side].stats["lost"] += lost
+                drowned += lost
+            self.event("deluge", f"堤防完成，洪水灌進{city.name}：守軍淹死 {drowned} 人，存糧泡爛一半，城內的部隊動彈不得",
+                       [*present, *([city.owner] if city.owner else [])], city=city.id, lost=drowned)
         city.stores = max(0.0, city.stores - rule["stores"])
         return True
 
-    def undermine(self, army, city, guide, held, time):
-        """坑道：只有黑鍬眾出力，守軍只能擋下一半；每天有人被坍方掩埋。"""
-        if city.castle == "water" or city.terrain == "marsh":
+    def undermine(self, armies, city, guide, time):
+        """坑道：只有黑鍬眾出力，守方的黑鍬眾一人抵銷一人；每天有人被坍方掩埋。回傳守軍不干擾時挖垮的城防。"""
+        crew = [(a, s) for a in armies for s in a.squads if s.unit == "engineer"]
+        if not crew or city.castle == "water" or city.terrain == "marsh":
             return 0.0
-        power, lost, rule = 0.0, 0, REALM["mine"]
-        for squad in army.squads:
-            if squad.unit == "engineer":
-                power += squad.soldiers * squad.kit.siege * rule["power"]
-                lost += squad.lose(rule["collapse"] * time)
-        self.factions[army.side].stats["stormed"] += lost
-        leader = 1 + (army.leader.trait("siege") if army.leader else 0)
-        return power * leader * guide * time * (1 - held / 2)
+        rule, power, men = REALM["mine"], 0.0, 0
+        foes = sum(s.soldiers for a in self.guards(city) for s in a.squads if s.unit == "engineer")
+        for army, squad in crew:
+            men += squad.soldiers
+            power += squad.soldiers * squad.kit.siege * (1 + (army.leader.trait("siege") if army.leader else 0)) * time[army.id]
+            self.factions[army.side].stats["stormed"] += squad.lose(rule["collapse"] * time[army.id])
+        return min(power * rule["power"] * guide * max(0.0, 1 - foes / men), city.max_defense * rule["most"])
 
     def break_out(self, army, city):
         """落城：守軍損失一部分後突圍，往鄰城敗走。"""
@@ -708,9 +778,9 @@ class Campaign:
             lost = sum(s.lose(rate * time) for s in army.squads)
             self.factions[army.side].stats["stormed"] += lost
 
-    def raid(self, army, city, part, looters):
-        """掠奪：奪取金錢與米、補充兵糧，並降低民忠。looters：今天在這座城掠奪的總人數，所有人合起來只能搶一份。"""
-        share = part * army.soldiers / max(RAID["scale"], looters) * (0.4 + city.loyalty / 170)
+    def raid(self, army, city, part=1.0, spoils=1.0):
+        """掠奪：奪取金錢與米、補充兵糧，並降低民忠。spoils：多支部隊同時掠奪時，每支分到的比例。"""
+        share = part * spoils * min(1.0, army.soldiers / RAID["scale"]) * (0.4 + city.loyalty / 170)
         gold, rice = round(city.base_income * RAID["gold"] * share), round(city.base_farm * RAID["rice"] * share)
         victim, faction = self.factions.get(city.owner), self.factions[army.side]
         if victim:
@@ -742,7 +812,8 @@ class Campaign:
         if city.buildings and previous:
             burnt = self.rng.choice(city.buildings)
             city.buildings.remove(burnt)
-        self.hand_over(city, victor, REALM["loyalty"]["captured"] if previous else REALM["loyalty"]["neutral"])
+        welcome = self.insider(victor, city.id, "calm") if previous else 0      # 內應事先收買了豪族
+        self.hand_over(city, victor, REALM["loyalty"]["captured"] + welcome if previous else REALM["loyalty"]["neutral"])
         faction.stats["taken"] += 1
         self.event("captured", f"{self.name(victor)}攻下{city.name}" + (f"（原屬{self.name(previous)}）" if previous else "")
                    + (f"，{BUILDINGS[burnt]['name']}焚毀" if burnt else ""),

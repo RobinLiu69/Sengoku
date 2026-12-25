@@ -33,7 +33,8 @@ def condense(issues):
             for text, days in groups.items()]
 
 
-SECRETS = ("envoy", "spy", "intercept", "exposed", "plot")       # 只有當事國知道、但回放會公開的事件
+MAX_ISSUES = 5000               # 每國最多記錄幾筆執行問題
+SECRETS = ("envoy", "spy", "intercept", "exposed", "trace", "plot")       # 只有當事國知道、但回放會公開的事件
 
 
 class Match(Vision, Intel, Orders, Campaign, Domestic):
@@ -87,6 +88,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         self.issues = {fid: [] for fid in self.factions}      # 給主辦者與玩家看的完整問題清單
         self.day_events, self.day_battles = [], []
         self.frames = []
+        self.confessions = {}           # 今天捕獲的細作招出的國情，見 sight.Page
         self.insight = []               # 各國每天早上所知的情況，見 sight.chronicle()
         self.drawn = {}                 # 紀錄用：每支部隊、每座城上次寫進回放的內容
         self.history = {fid: [] for fid in self.factions}     # 每日國力，欄位見 HISTORY
@@ -108,7 +110,8 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
 
     def problem(self, fid, text, detail=""):
         """detail 只給玩家程式看；戰報用不含編號的 text，同類問題才能合併。"""
-        self.issues[fid].append(f"第 {self.day} 天：{text}")
+        if len(self.issues[fid]) < MAX_ISSUES:
+            self.issues[fid].append(f"第 {self.day} 天：{text}")
         errors = self.factions[fid].errors
         if len(errors) < 30:
             errors.append(f"{text}（{detail}）" if detail else text)
@@ -129,16 +132,35 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         return self.garrison.get(city, {}).get(fid, [])
 
     def strangers(self, city, fid):
-        """城內是否有其他國家的部隊占住這座城；與 fid 訂有盟約的不算，合計人數太少也不算。"""
+        """城內是否有其他國家的部隊；與 fid 訂有盟約的不算。"""
         present = self.garrison.get(city)
         if not present or (len(present) == 1 and fid in present):
             return False
-        return self.occupied([a for other, armies in present.items() if other != fid and not self.friendly(fid, other) for a in armies])
+        return any([other != fid and not self.friendly(fid, other) for other in present])
 
     @staticmethod
     def occupied(armies):
-        """這些部隊的人數足以占住一座城。"""
-        return sum([a.soldiers for a in armies]) >= RULES["occupy"]
+        """這些部隊的人數是否足以控制一座城，而不只是騷擾。"""
+        return sum([a.soldiers for a in armies]) >= RULES["harass"]
+
+    def intruders(self, city, fid):
+        """城內對 fid 有敵意的他國部隊共有多少人。"""
+        return sum([a.soldiers for other, group in self.garrison.get(city, {}).items() if other != fid and not self.friendly(fid, other)
+                    for a in group])
+
+    def ways_out(self, army):
+        """部隊能退往哪些鄰城：小股敵軍攔不住大軍。"""
+        return [c for c in self.cities[army.city].neighbors if self.intruders(c, army.side) <= army.soldiers * RULES["cordon"]]
+
+    def besieged(self, city, fid):
+        """城的出入是否被他國部隊控制。敵軍太少時只是騷擾，城主照常收稅、徵兵；中立城沒有人主持，有部隊來就算。"""
+        return self.strangers(city, fid) and (not fid or self.intruders(city, fid) >= RULES["harass"])
+
+    def set_command(self, owned):
+        """各國指揮得動的部隊數，依城數決定；已經超過的部隊不會解散，但不能再增加。"""
+        rule = RULES["command"]
+        for faction in self.factions.values():
+            faction.army_limit = min(RULES["max_armies"], rule["base"] + rule["city"] * len(owned[faction.id]))
 
     def ask(self, fn, states):
         """同時呼叫多位玩家的函式；沒寫或出錯的玩家不會出現在結果裡。states 可用 Lazy，輪到該玩家時才準備資料。"""
@@ -322,7 +344,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
                 (fid, "realm"), [f.tax, dict(f.ships), {o: [p["kind"], p["until"]] for o, p in f.pacts.items()}, f.queue[:3]]))},
             "events": [{"type": e["type"], "text": e["text"], "city": e.get("city"), "road": e.get("road"),
                         "who": [f for f in self.factions if f in e["involved"]], "by": e.get("faction"),
-                        "from": e.get("from"), "tech": e.get("tech"), "act": e.get("act")}
+                        "from": e.get("from"), "tech": e.get("tech"), "act": e.get("act"), "fake": e.get("fake", False)}
                        for e in self.day_events if not e.get("private") or e["type"] in SECRETS],
             "battles": self.day_battles,
         })

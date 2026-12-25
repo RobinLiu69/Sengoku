@@ -4,22 +4,27 @@ import json
 import os
 import random
 import re
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 import zipfile
 import zlib
 
-from helpers import BOTS, BOW, EXAMPLE, ROOT, SPEAR, give, place, ready
+from helpers import BOTS, BOW, EXAMPLE, ROOT, SPEAR, agent, give, place, ready
 
-from sengoku_engine import catalog, docs, realm, sandbox
+from sengoku import sparring
+from sengoku_engine import catalog, docs, lockdown, realm, sandbox, worldmap
 from sengoku_engine.catalog import RULES
+from sengoku_engine.lanes import LANES
 from sengoku_engine.match import Match
 from sengoku_engine.orders import Orders
 from sengoku_engine.replay import ARMY_FIELDS, Packer
 from sengoku_engine.report import Report
 from sengoku_engine.sandbox import MAX_CRASHES, LoadError, LocalPlayer, PlayerProcess
-from sengoku_engine.war import enlist, find_players, play_war, run_wars
+from sengoku_engine.war import enlist, find_players, fresh_seed, play_war, private_seed, run_wars
 
 
 class Chaos:
@@ -131,6 +136,7 @@ class RobustnessTest(unittest.TestCase):
                 self.assertLessEqual(faction.soldiers - before, faction.stats["raised"] - raised)
             match.apply_orders = order
 
+
             def record(match=match, base=base):
                 owners = {c.owner for c in match.cities.values()}
                 for faction in match.factions.values():
@@ -241,6 +247,41 @@ class WarTest(unittest.TestCase):
                 checked += 1
         self.assertGreater(checked, 500)
 
+    def test_replay_keeps_every_siege_and_secret(self):
+        """攻城的逐日經過要和引擎的紀錄一致；只有當事國知道的事要標記，回放才不會洩漏給別國。"""
+        raw, _ = play_war(self.entries, 5, "chubu", max_days=90)
+        data = json.loads(json.dumps(Packer(raw).pack()))
+        names, nations = [c["name"] for c in data["map"]["cities"]], [n["name"] for n in data["nations"]]
+        logged = {(siege[2] + i, siege[0], code) for siege in data["sieges"] for i, code in enumerate(siege[3]) if code != "-"}
+        fought = 0
+        for day, frame in enumerate(raw["frames"]):
+            for e in frame["events"]:
+                if e["type"] in ("siege", "captured"):
+                    codes = {code for d, city, code in logged if d == day and city == list(raw["map"]["cities"]).index(e["city"])}
+                    self.assertEqual(len(codes), 1, (day, e["text"]))
+                    self.assertTrue(e["type"] == "siege" or codes == {"!"}, (day, e["text"]))
+                    fought += 1
+        self.assertGreater(fought, 20)
+        for city, owner, _, code, foes, winner in data["sieges"]:
+            self.assertNotIn(owner, foes, names[city])
+            self.assertEqual("!" in code, winner >= 0, names[city])
+        kinds = {}
+        for _, kind, text, _, who, by, _, hush in data["events"]:
+            kinds.setdefault(kind, set()).add(type(hush).__name__ if isinstance(hush, str) else hush)
+            if isinstance(hush, str):
+                self.assertIn(nations[by], text)
+                self.assertNotIn(nations[by], hush)
+        for kind in ("envoy", "spy"):
+            self.assertLessEqual(kinds.get(kind, {1}), {1})
+        self.assertEqual(kinds["battle"] | kinds["captured"], {0})
+
+    def test_ships_sail_around_the_coast(self):
+        """回放畫的海路要繞過陸地；改了地圖之後要重新執行 tools/draw_lanes.py。"""
+        roads = {frozenset(r[:2]): r[3:4] for r in worldmap.ROADS}
+        drawn = {frozenset(pair) for pair in LANES}
+        self.assertLessEqual(drawn, set(roads))
+        self.assertEqual({pair for pair, kind in roads.items() if kind == ("sea",)} - drawn, set())
+
     def test_reports_cover_every_section(self):
         for entry in self.entries:
             text = self.read(f"report_{entry['tag']}_1.md")
@@ -264,13 +305,76 @@ def engage(state): return "attack"
         text = Report(match.replay(), "F1").render({"issues": [], "printed": ""}, 1)
         self.assertIn("**後排無法出手**：打刀", text)
 
+    def test_tied_formations_keep_the_order_of_use(self):
+        shapes = list(catalog.FORMATIONS)[:6]
+        armies = [f"F1-{i}" for i in range(1, 7)]
+        report = Report.__new__(Report)
+        report.fid = "F1"
+        report.battles = [{"armies": [[a] for a in armies], "formations": dict(zip(armies, shapes)), "sides": {"F1": {"result": "win"}}}]
+        self.assertEqual(report.formations(), "；".join(f"{catalog.FORMATIONS[s]['name']} 1/1" for s in shapes))
+
     def test_same_seed_reproduces_the_same_war(self):
         first, second = (play_war(self.entries, 9, "chubu", max_days=60)[0] for _ in range(2))
         self.assertEqual(json.dumps(first), json.dumps(second))
 
+    def test_hash_seed_changes_nothing(self):
+        """Python 每次執行的字串雜湊都不同；玩家收到的內容、回放與戰報不可以跟著改變。"""
+        code = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from sengoku_engine import docs
+from sengoku_engine.report import Report
+from sengoku_engine.war import play_war
+replay, notes = play_war(json.loads(sys.argv[2]), 9, "chubu", max_days=100)
+reports = [Report(replay, fid).render(note, 1) for fid, note in zip(replay["factions"], notes)]
+print(json.dumps([docs.sample_input(sys.argv[1]), replay, reports]))
+"""
+        runs = [subprocess.Popen([sys.executable, "-c", code, ROOT, json.dumps(self.entries)], stdout=subprocess.PIPE,
+                                 env=dict(os.environ, PYTHONHASHSEED=str(seed))) for seed in (1, 2, 3)]
+        outputs = [run.communicate()[0] for run in runs]
+        self.assertEqual([run.returncode for run in runs], [0, 0, 0])
+        for other in outputs[1:]:
+            for name, one, two in zip(("sample_input", "replay", "reports"), json.loads(outputs[0]), json.loads(other)):
+                self.assertTrue(json.dumps(one) == json.dumps(two), f"{name} 會隨雜湊種子改變")       # 內容太長，不列出差異
+
     def test_example_and_bots_run_without_program_errors(self):
         _, notes = play_war(self.entries, 3, "chubu")
-        for entry, note in zip(self.entries, notes):
+        self.no_program_errors(self.entries, notes)
+
+    def test_elite_bots_join_the_war(self):
+        self.assertEqual(len(sparring("mixed")), len(sparring("normal")) + len(sparring("elite")))
+        entries, _ = enlist([], sparring("mixed"), 8, 1, progress=lambda *_: None)
+        self.assertEqual({e["author"].partition("・")[0] for e in entries}, {"陪練", "精銳陪練"})
+        _, notes = play_war(entries, 4, "chubu", max_days=90)
+        self.no_program_errors(entries, notes)
+
+    def test_the_defensive_bot_stops_expanding_once_content(self):
+        for path in (os.path.join(BOTS, "hojo.py"), os.path.join(BOTS, "elite", "hojo.py")):
+            bot = {"__name__": "bot"}
+            with open(path, encoding="utf-8") as file:
+                exec(compile(file.read(), path, "exec"), bot)
+            owners = ["me"] * 10 + ["F2"] * 8 + ["F3"] * 2 + ["F4"] * 5 + ["neutral"] * 5
+            state = {"day": 50, "events": [], "cities": {f"c{i}": {"owner": owner} for i, owner in enumerate(owners)},
+                     "factions": {f"F{i}": {"alive": True, "cities": owners.count(f"F{i}")} for i in range(2, 7)}}
+            mine = [c for c, city in state["cities"].items() if city["owner"] == "me"]
+            self.assertIsNone(bot["restraint"](state, mine[:4]))                                # 城還不夠：不設限
+            self.assertEqual(bot["restraint"](state, mine), {*mine, "c18", "c19"})              # 停手後只打遠不如自己的國家
+            state["cities"]["c9"]["owner"] = "F2"
+            self.assertIn("c9", bot["restraint"](state, mine[:9]))                              # 失地要收復
+            state["events"] = [{"type": "battle", "city": "c0", "sides": {"me": {"result": "win"}, "F4": {"result": "lose"}}}]
+            self.assertIn("c20", bot["restraint"](state, mine[:9]))                             # 來犯的敗軍之國可以反擊
+            for faction in ("F5", "F6"):
+                state["factions"][faction]["alive"] = False
+            self.assertIsNone(bot["restraint"](state, mine[:9]))                                # 天下只剩四國：出來決戰
+
+    def test_nobody_can_borrow_a_name_or_guess_the_dice(self):
+        entries, _ = enlist([EXAMPLE, EXAMPLE], [], 0, 1, progress=lambda *_: None)
+        self.assertEqual(len({e["name"] for e in entries}), 2)
+        self.assertNotEqual(fresh_seed(), fresh_seed())
+        self.assertEqual(len({private_seed(s, i) for s in range(20) for i in range(20)}), 400)
+
+    def no_program_errors(self, entries, notes):
+        for entry, note in zip(entries, notes):
             self.assertFalse([n for n in note["issues"] if "執行失敗" in n or "編成" in n or "必須" in n or "不存在" in n], entry["tag"])
 
 
@@ -289,36 +393,110 @@ class SandboxTest(unittest.TestCase):
     def test_forbidden_code_is_rejected(self):
         for code in ("import os", "from subprocess import run", "open('x')", "x = ().__class__", "eval('1')",
                      "import dataclasses\ndataclasses.sys.exit()", "getattr((), '__cl' + 'ass__')",
-                     "import random\nrandom._os.getcwd()", "from random import _os",
+                     "import random\nrandom._os.getcwd()", "from random import _os", "from functools import __dict__ as d",
                      "import typing\ntyping.get_type_hints", "print(__builtins__)",
-                     "def g(): yield\ng().gi_frame", "syntax error here",
-                     "match len:\n case object(__self__=x): pass", "match 1:\n case int(x): pass", "from functools import __dict__",
-                     "import enum\nenum.Enum._convert_('X', 'os', len)", "import enum\nenum.global_enum",
-                     "import string\nstring.Formatter", "import functools\nfunctools.update_wrapper(len, len, ('__self__',))",
-                     "from dataclasses import dataclass\ndataclass(type('X', (), {'__annotations__': {'a()': int}}))"):
+                     "def g(): yield\ng().gi_frame", "syntax error here"):
             with self.assertRaises(LoadError, msg=code):
                 self.player(self.BASE + code)
         with self.assertRaises(LoadError):
             self.player("def build(info): return {}")       # 缺少 command
 
-    def test_even_the_real_modules_cannot_touch_anything(self):
-        """假設前幾道檢查都被繞過，玩家行程本身也沒有開檔與操作其他行程的能力。"""
-        with open(sandbox.WORKER, encoding="utf-8") as file:
-            source = file.read()
-        hook = '    safe["__import__"] = guarded_import\n'
-        self.assertEqual(source.count(hook), 1)
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        leaky = os.path.join(folder.name, "leaky.py")
-        with open(leaky, "w", encoding="utf-8") as file:
-            file.write(source.replace(hook, hook + '    safe["REAL"] = (os, io)\n'))
-        attempts = ["io.open(path)", "io.FileIO(path)", "os.open(path, 0)", "os.listdir('.')", "os.kill(os.getppid(), 0)", "os.system('exit')"]
-        code = self.BASE + "def engage(state):\n    path, (os, io), found = state['path'], REAL, []\n" + "".join(
-            f"    try:\n        {a}\n        found.append({a!r})\n    except PermissionError: pass\n" for a in attempts) + "    return found\n"
-        sandbox.Nursery.shutdown()
-        self.addCleanup(sandbox.Nursery.shutdown)
-        with unittest.mock.patch.object(sandbox, "WORKER", leaky):
-            self.assertEqual(self.player(code).call("engage", {"path": leaky}), ([], None))
+    def test_known_escapes_are_blocked(self):
+        """能通往 __globals__、檔案或原始收發管道的標準函式庫寫法。"""
+        for body in ("credits._Printer__filenames", "credits", "license", "help",
+                     "'{0.__class__.__init__.__globals__}'.format(math.inf)", "'{0.__class__}'.format_map({'0': 1})",
+                     "getattr('{0.__class__}', 'format')(1)", "str.format('{0.__class__}', 1)", "string.Formatter().format('{0.__class__}', 1)",
+                     "functools.update_wrapper(P(), build, ('__globals__',), ()).__globals__['__builtins__']",
+                     "functools.singledispatch", "functools.partial(json.dumps).func.__globals__",
+                     "enum._convert_", "typing.ForwardRef('open')._evaluate({}, {})", "typing.sys", "json.JSONEncoder", "json.decoder", "re._compiler",
+                     "random._urandom(3)", "collections._sys", "statistics.sys", "copy._deepcopy_dispatch", "dataclasses.inspect"):
+            try:
+                result, error = self.player(f"import {', '.join(self.LIBS)}\nclass P: pass\n{self.BASE}def engage(state):\n    return str({body})\n").call("engage", {})
+            except LoadError:
+                continue
+            self.assertIsNotNone(error, (body, result))
+        with self.assertRaises(LoadError):
+            self.player(self.BASE + "def engage(state):\n    match state:\n        case object(__class__=c): return str(c)\n")
+        with self.assertRaises(LoadError):
+            self.player(self.BASE + "class P: __match_args__ = ('__globals__',)\ndef engage(state):\n    match build:\n        case P(g): return str(g)\n")
+    LIBS = ("collections", "copy", "dataclasses", "enum", "functools", "json", "math", "random", "re", "statistics", "string", "typing")
+
+    def test_replies_are_not_trusted(self):
+        self.assertEqual(sandbox.decode(b'[1]')["ok"], False)
+        self.assertEqual(sandbox.decode(b'{"ok": true, "result": ' + b"[" * 99999 + b"]" * 99999 + b"}")["ok"], False)
+        self.assertEqual(sandbox.decode(b'{"ok": 1, "error": [], "log": {}, "cpu": "x"}'),
+                         {"ok": False, "error": "", "log": "", "cpu": None, "result": None})
+        self.assertEqual(sandbox.decode(b'{"ok": true, "result": [1e999, NaN, ' + b"9" * 5000 + b"]}")["result"],
+                         [float(sandbox.HUGE), None, sandbox.HUGE])
+        player = self.player(self.BASE + "def engage(state):\n    print('x' * 10 ** state['n'])\n    return 'y' * 10 ** state['n']\n")
+        for size in (3, 8):
+            result, error = player.call("engage", {"n": size})
+            self.assertEqual((result is None, error is None), (size == 8, size == 3))
+        self.assertLessEqual(sum(map(len, player.printed)), sandbox.MAX_LOG)
+
+    def test_a_player_who_stops_listening_does_not_freeze_the_host(self):
+        player = self.player(self.BASE + """
+class Trap:
+    def __del__(self):
+        while True: pass
+def engage(state):
+    global trap
+    trap = Trap()
+    return 'hold'
+def battle(state):
+    global trap
+    trap = None
+""")
+        player.timeout = 0.3
+        start = time.monotonic()
+        player.call("engage", {})
+        for fn in ("battle", "battle", "engage"):
+            player.call(fn, {"x": "y" * 3_000_000})
+        self.assertLess(time.monotonic() - start, 15)
+
+    def test_enemies_cannot_cost_you_your_orders(self):
+        """會戰的計算量由對手決定，拖垮它不能連帶讓國政停擺。"""
+        player = self.player(self.BASE + "def engage(state):\n    while True: pass\n")
+        player.timeout = 0.2
+        for _ in range(MAX_CRASHES):
+            player.call("engage", {})
+        self.assertEqual((player.has("engage"), player.has("command")), (False, True))
+        self.assertEqual(player.call("command", {}), ([], None))
+
+    def test_thinking_time_is_measured_by_the_host(self):
+        player = self.player(self.BASE + "def engage(state):\n    return sum(i * i for i in range(3_000_000))\n")
+        player.call("engage", {})
+        self.assertGreater(player.thinking, 0.02)
+        if sandbox.cpu_clock(player.process.pid) is not None:
+            self.assertLess(player.settle(999.0), 0.1)                  # 玩家行程謊報沒有用
+
+    def test_the_operating_system_locks_the_door(self):
+        """就算語言層的檢查全被繞過，鎖住之後仍然不能開檔、連網、產生行程、碰別的行程。"""
+        script = """
+import ctypes, json, os, socket, subprocess, sys
+import lockdown
+level, results = lockdown.lockdown(), {}
+libc = ctypes.pythonapi
+for name, act in {"read": lambda: open("/etc/hostname"), "write": lambda: open("x.tmp", "w"), "list": lambda: os.listdir("/"),
+                  "socket": lambda: socket.socket(), "fork": os.fork, "kill": lambda: os.kill(os.getppid(), 0),
+                  "run": lambda: subprocess.run(["true"])}.items():
+    try:
+        act()
+        results[name] = "escaped"
+    except BaseException as error:
+        results[name] = "blocked"
+sys.stdout.write(json.dumps([level, results, sum(range(10))]))
+sys.stdout.flush()
+"""
+        done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20,
+                              env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "sengoku_engine")})
+        if not done.stdout and not sys.platform.startswith("linux"):
+            self.skipTest("這個系統沒有核心層級的隔離")
+        level, results, total = json.loads(done.stdout)
+        if level != "kernel":
+            self.skipTest("這個系統沒有核心層級的隔離")
+        self.assertEqual((set(results.values()), total), ({"blocked"}, 45), results)
+        self.assertEqual(self.player(self.BASE).guard, "kernel")
 
     def test_odd_characters_never_break_the_reports(self):
         player = self.player(self.BASE + "def engage(s):\n    print('\\ud800')\n    raise ValueError('\\ud800')\n")
@@ -470,6 +648,8 @@ class DocumentTest(unittest.TestCase):
     def test_handwritten_numbers_match_engine(self):
         self.assertIn(f"累計 {MAX_CRASHES} 次", self.readme)
         self.assertIn(f"舊裝備 × {RULES['equip_refund']}", self.readme)
+        self.assertIn(f"合計不到 {RULES['harass']} 人的除外", self.readme)
+        self.assertIn(f"{lockdown.MEMORY >> 20} MB", self.readme)
         from sengoku_engine import worker
         listed = re.search(r"可用模組：(.*)。", self.readme)[1]
         self.assertEqual(set(re.findall(r"`(\w+)`", listed)), set(worker.ALLOWED_MODULES) - {"__future__"})
@@ -513,6 +693,8 @@ class DocumentTest(unittest.TestCase):
                 match.cities["gifu"].buildings.append(order["building"])
             if order["type"] == "break":
                 one.pacts["F2"] = two.pacts["F1"] = {"kind": "truce", "until": 50}
+            if order["type"] == "feed":
+                two.spies[order["city"]] = agent("stay", lie=1.8, by="F1")
             if order["type"] == "plot":
                 give(match, "F2", order["city"])
                 place(match, one.armies[1], order["city"])

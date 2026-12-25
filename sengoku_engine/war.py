@@ -7,6 +7,7 @@ import json
 import os
 import random
 import re
+import secrets
 
 from .match import Match, condense
 from .replay import write_index, write_replay
@@ -41,6 +42,16 @@ def safe_filename(text):
     return re.sub(r"[^\w\-]+", "_", text, flags=re.UNICODE).strip("_") or "player"
 
 
+def fresh_seed():
+    """正式比賽的種子要猜不到：規則與亂數都是公開的，知道種子就能預知天候與每次擲骰。"""
+    return secrets.randbits(48)
+
+
+def private_seed(seed, index):
+    """玩家程式拿到的種子；由雜湊產生，看不出比賽本身的種子。"""
+    return int.from_bytes(hashlib.sha256(f"{seed}/{index}".encode()).digest()[:6], "big")
+
+
 def capacity(map_id):
     return len(load_map(map_id)["cities"]) // CITIES_PER_FACTION
 
@@ -63,7 +74,10 @@ def enlist(paths, bots=(), total=0, seed=0, progress=print):
         count = 2
         while tag in [e["tag"] for e in entries]:
             tag, count = f"{base}_{count}", count + 1
-        entries.append({"path": os.path.abspath(path), "tag": tag, "name": name or player.name,
+        title, count = name or player.name, 2
+        while title in [e["name"] for e in entries]:        # 不能冒用別人的名號
+            title, count = f"{name or player.name}（{count}）", count + 1
+        entries.append({"path": os.path.abspath(path), "tag": tag, "name": title, "guard": player.guard,
                         "author": player.author if author is None else author, "bot": name is not None})
 
     for path in paths:
@@ -76,7 +90,8 @@ def enlist(paths, bots=(), total=0, seed=0, progress=print):
     random.Random(seed).shuffle(names)
     for index in range(max(0, total - len(entries)) if bots else 0):
         path = bots[index % len(bots)]
-        add(path, names[index % len(names)], f"陪練・{os.path.splitext(os.path.basename(path))[0]}")
+        rank = "精銳陪練" if os.path.basename(os.path.dirname(path)) == "elite" else "陪練"
+        add(path, names[index % len(names)], f"{rank}・{os.path.splitext(os.path.basename(path))[0]}")
     return entries, failed
 
 
@@ -89,35 +104,16 @@ def seats(count, rounds, turn, seed, map_id):
     return [homes[(chair + shift) % count] for chair in chairs]
 
 
-def blend(*parts):
-    """由任意內容得到一個大整數，當作亂數種子。"""
-    return int.from_bytes(hashlib.sha256("\n".join(map(str, parts)).encode()).digest()[:16], "big")
-
-
-def secret(entries, seed):
-    """實際使用的亂數種子：混入所有玩家檔案的內容。
-
-    種子通常是很小的數字，直接使用的話，玩家程式可以逐一試出來並預知之後的天候與成敗。相同種子與名單仍能完全重現。
-    """
-    prints = []
-    for entry in entries:
-        with open(entry["path"], "rb") as file:
-            prints.append(hashlib.sha256(file.read()).hexdigest())
-    return blend(seed, *prints)
-
-
 def play_war(entries, seed=0, map_id="japan", homes=None, max_days=None):
     """進行一場大戰，回傳（回放資料, [每位玩家的 {"issues", "printed"}]）。"""
     players = []
     try:
-        core = secret(entries, seed)
-        players = load_players([(entry["path"], blend("player", core, index)) for index, entry in enumerate(entries)])
+        players = load_players([(entry["path"], private_seed(seed, index)) for index, entry in enumerate(entries)])
         for player, entry in zip(players, entries):
             if isinstance(player, Exception):
                 raise player
             player.name, player.author = entry["name"], entry["author"]
-        match = Match(players, core, map_id, homes, max_days)
-        match.seed = seed
+        match = Match(players, seed, map_id, homes, max_days)
         match.play()
         notes = [{"issues": condense(match.issues[fid]), "printed": "".join(match.players[fid].printed)}
                  for fid in match.factions]
@@ -153,8 +149,7 @@ def run_wars(entries, folder, rounds=1, seed=1, map_id="japan", max_days=None, f
     if not 2 <= len(entries) <= limit:
         raise LoadError(f"此地圖需要 2~{limit} 個國家，目前 {len(entries)} 個")
     os.makedirs(folder, exist_ok=True)
-    core = secret(entries, seed)
-    jobs = [(turn + 1, entries, seed + turn, map_id, seats(len(entries), rounds, turn, core, map_id), max_days, folder)
+    jobs = [(turn + 1, entries, seed + turn, map_id, seats(len(entries), rounds, turn, seed, map_id), max_days, folder)
             for turn in range(rounds)]
     progress(f"{len(entries)} 國，共 {rounds} 場")
     wars = []

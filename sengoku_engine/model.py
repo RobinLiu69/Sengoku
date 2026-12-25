@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 
 from .catalog import (ARMORS, EFFECTS, FORMATIONS, GEARS, MELEE_CLASSES, ROWS, RULES, TERRAIN, UNITS, WEAPON_CLASSES,
@@ -28,12 +29,23 @@ def as_int(value, what):
 def as_text(value, default, limit=24):
     if not isinstance(value, str):
         return default
-    text = "".join(ch for ch in value if ch.isprintable()).strip()
+    text = "".join(ch for ch in value[:20 * limit] if ch.isprintable()).strip()
     return text[:limit] or default
 
 
+def trim(value, level=3):
+    """只留下開頭的內容；玩家可能傳來很大的資料，寫錯誤訊息時不必整份處理。"""
+    if isinstance(value, str):
+        return value[:60]
+    if isinstance(value, (dict, list)) and not level:
+        return "…"
+    if isinstance(value, dict):
+        return {key: trim(value[key], level - 1) for key in itertools.islice(value, 12)}
+    return [trim(x, level - 1) for x in value[:12]] if isinstance(value, list) else value
+
+
 def short(value):
-    text = repr(value)
+    text = repr(trim(value))
     return text if len(text) <= 60 else text[:57] + "..."
 
 
@@ -338,6 +350,11 @@ class Army:
         return sum([s.soldiers for s in self.squads])
 
     @property
+    def diggers(self):
+        """築陣、築堤時的人力：黑鍬眾與農兵一人抵數人。"""
+        return sum([s.soldiers * s.fx.get("digger", 1) for s in self.squads])
+
+    @property
     def at_sea(self):
         return bool(self.road) and self.road["kind"] == "sea"
 
@@ -387,8 +404,12 @@ class Army:
     @property
     def scouts(self):
         """有足夠的早馬或忍者外出偵察時為 1。"""
-        men = sum([s.soldiers for s in self.squads if "army_scout" in s.fx])
-        return int(men >= REALM["intel"]["scouts"])
+        return int(self.lookouts >= REALM["intel"]["scouts"])
+
+    @property
+    def lookouts(self):
+        """擔任斥候的人數。"""
+        return sum([s.soldiers for s in self.squads if "army_scout" in s.fx])
 
     def aura(self, effect, neutral):
         """「全部隊」效果：不疊加，且攜帶者達到一定比例才有全額，避免只帶幾個人就讓大軍受惠。"""
@@ -548,6 +569,7 @@ class Faction:
         self.pacts = {}             # {國家: {"kind", "until"}}
         self.offers = {}            # 我方提議中的盟約 {國家: {"kind", "days", "until"}}
         self.armies = []
+        self.army_limit = RULES["command"]["base"] + RULES["command"]["city"]      # 每天依城數更新
         self.next_army = 1
         self.alive = True
         self.fallen_day = None
@@ -555,7 +577,7 @@ class Faction:
         self.rank = None
         self.traded = 0             # 今天已買賣的米
         self.plotted = 0            # 今天已進行的調略次數
-        self.envoys = {}            # 今天向各國遣使的次數
+        self.visited = set()        # 今天已經遣使的國家
         self.errors = []            # 上一天被拒絕的指令，會回報給玩家
         self.events = []            # 上一天看得到的事件
         self.stats = dict.fromkeys(("raised", "lost", "killed", "spent", "wins", "losses", "draws", "starved", "frozen", "stormed",
@@ -629,9 +651,12 @@ class Faction:
                     return army, squad
         raise RuleError(f"找不到我方小隊 {short(sid)}")
 
+    def check_room(self):
+        if len(self.armies) >= self.army_limit:
+            raise RuleError(f"部隊數已達上限 {self.army_limit}，請先用 merge 合併")
+
     def new_army(self, name, formation, city):
-        if len(self.armies) >= RULES["max_armies"]:
-            raise RuleError(f"部隊數已達上限 {RULES['max_armies']}，請先用 merge 合併")
+        self.check_room()
         army = Army(f"{self.id}-{self.next_army}", self.id, as_text(name, f"第{self.next_army}隊", 12), formation, city)
         self.next_army += 1
         self.armies.append(army)
@@ -690,6 +715,11 @@ def parse_army(data, faction, city):
     return data.get("name"), formation, specs, leader, warnings
 
 
+def levied(unit, soldiers):
+    """徵募這些人占用多少徵兵上限。"""
+    return math.ceil(soldiers * UNITS[unit]["effects"].get("levy", 1))
+
+
 def afford(faction, city, specs, room=None):
     """依序付款，資金或徵兵上限不夠時減員；減到不足最少人數的小隊剔除。回傳（買到的規格, 警告）。"""
     bought, notes = [], []
@@ -698,8 +728,8 @@ def afford(faction, city, specs, room=None):
         price = unit_price(spec["unit"], spec["weapon"], spec["armor"], spec["gear"], faction, city)
         soldiers = min(spec["soldiers"], int(faction.gold / price + 1e-9))
         why = "資金"
-        if room is not None and room < soldiers:
-            soldiers, why = room, "徵兵上限"
+        if room is not None and room < levied(spec["unit"], soldiers):
+            soldiers, why = int(room / UNITS[spec["unit"]]["effects"].get("levy", 1)), "徵兵上限"
         if soldiers < RULES["squad_min"]:
             notes.append(f"{why}不足，未徵得{name} {spec['soldiers']} 人")
             continue
@@ -710,7 +740,7 @@ def afford(faction, city, specs, room=None):
         faction.stats["spent"] += cost
         faction.stats["raised"] += soldiers
         if room is not None:
-            room -= soldiers
+            room -= levied(spec["unit"], soldiers)
         bought.append(dict(spec, soldiers=soldiers))
     return bought, notes
 
@@ -744,9 +774,9 @@ def muster(faction, city, build, appoint):
             warnings += notes
     if not isinstance(armies, list):
         return [*warnings, "build() 必須回傳 {\"armies\": [...]}，本場以零部隊開局"]
-    if len(armies) > RULES["max_armies"]:
-        warnings.append(f"最多 {RULES['max_armies']} 支部隊，多出的已忽略")
-    for index, data in enumerate(armies[:RULES["max_armies"]], 1):
+    if len(armies) > faction.army_limit:
+        warnings.append(f"最多 {faction.army_limit} 支部隊，多出的已忽略")
+    for index, data in enumerate(armies[:faction.army_limit], 1):
         try:
             name, formation, specs, leader, notes = parse_army(data, faction, city)
         except RuleError as err:

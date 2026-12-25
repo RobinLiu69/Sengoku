@@ -4,7 +4,7 @@ from __future__ import annotations
 from .catalog import (ARMORS, EFFECTS, FORMATION_EFFECTS, FORMATIONS, GEARS, KINDS, STYLES, TERRAIN, UNITS, WEAPON_CLASSES,
                       WEAPONS, WEATHER)
 from .model import explain
-from .realm import (BONUSES, BUILDING_EFFECTS, BUILDINGS, CASTLES, DOCTRINES, LEADERS, PACES, PACTS, PLOTS, ROUTES, SHIPS,
+from .realm import (BONUSES, BUILDING_EFFECTS, BUILDINGS, CASTLES, DOCTRINES, LEADERS, MISSIONS, PACES, PACTS, PLOTS, ROUTES, SHIPS,
                     SIEGES, TECHS, TRAITS)
 
 EMPTY = "—"
@@ -119,4 +119,5 @@ def glossary():
         "tech": book(TECHS, tech_text), "doctrine": book(DOCTRINES, doctrine_text), "leader": book(LEADERS, lambda k: LEADERS[k]["desc"]),
         "ship": book(SHIPS, ship_text), "pace": book(PACES, lambda k: PACES[k]["desc"]), "siege": book(SIEGES, lambda k: SIEGES[k]["desc"]),
         "route": book(ROUTES, lambda k: ""), "pact": book(PACTS, lambda k: PACTS[k]["desc"]), "plot": book(PLOTS, lambda k: PLOTS[k]["desc"]),
+        "mission": book(MISSIONS, lambda k: MISSIONS[k]["desc"]),
     }

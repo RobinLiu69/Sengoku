@@ -79,7 +79,7 @@ class Report:
             lines.append(f"- 第 {me['fallen_day']} 天滅亡{by}")
         lines.append(f"- 全場結果：第 {days} 天，{self.replay['result']['reason']}")
         lines.append(f"- 居城：{self.city(me['home'])}；最盛時 {self.history[peak][CITY]} 城（第 {peak} 天）")
-        lines.append(f"- 家風：{DOCTRINES[me['doctrine']]['name'] if me['doctrine'] else '未選（build() 可以選一種，免費的優勢）'}")
+        lines.append(f"- 家風：{DOCTRINES[me['doctrine']]['name'] if me['doctrine'] else '未選'}")
         lines.append("- 研究順序：" + ("、".join(TECHS[t]["name"] for t in me["techs"]) or "沒有完成任何研究"))
         return lines
 
@@ -163,7 +163,7 @@ class Report:
              f"{len(self.factions[self.rival]['techs'])} / {top['built']}"],
             ["一揆／調略得手／奇襲", f"{s['revolts']} / {s['plots']} / {s['ambushes']}",
              f"{top['revolts']} / {top['plots']} / {top['ambushes']}"],
-            ["派出細作／捕獲敵諜／截獲使番／誤信偽報", f"{s['spies']} / {s['caught']} / {s['intercepts']} / {s['fooled']}",
+            ["派出細作／捕獲敵諜／探得軍令／誤信假消息", f"{s['spies']} / {s['caught']} / {s['intercepts']} / {s['fooled']}",
              f"{top['spies']} / {top['caught']} / {top['intercepts']} / {top['fooled']}"],
             ["勸降／夜襲得手／一騎討", f"{s['persuaded']} / {s['nights']} / {s['duels']}",
              f"{top['persuaded']} / {top['nights']} / {top['duels']}"]])
@@ -185,6 +185,7 @@ class Report:
             land = f"{WEATHER[b['weather']]['name']}／{TERRAIN[b['terrain']]['name']}"
             role = "守城" if b["owner"] == self.fid else {"city": "攻城", "sea": "海戰"}.get(b["kind"], "野戰")
             trick = "，遭夜襲" if b["night"] and self.fid in b["surprised"] else "，夜襲" if b["night"] else "，遭奇襲" if self.fid in b["surprised"] else "，奇襲" if b["surprised"] else ""
+            trick += "，敵情不明" if self.fid in b["blind"] else ""
             rows.append([b["day"], f"{b['place']}（{role}，{land}{trick}）", "、".join(map(self.name, foes)),
                          f"{mine['power']}：{power}", RESULT[mine["result"]], f"{mine['before']}→{mine['after']}" + (f"（追擊 -{mine['hunted']}）" if mine["hunted"] else ""),
                          composition(mine["roster"]), composition([r for f in foes for r in b["sides"][f]["roster"]])])
@@ -217,68 +218,60 @@ class Report:
         return lines
 
     def diagnosis(self, issues):
-        """依固定規則列出可能的問題，按影響的先後排列：程式錯誤、開局、錢、會戰、補給、防守。"""
+        """依固定規則列出異常的數據，按影響的先後排列。只說現象，不教打法：對策要玩家自己想。"""
         s, notes = self.me["stats"], []
         serious = [i for i in issues if "執行失敗" in i or "編成：" in i or "必須" in i or "不存在" in i
                    or int((re.search(r"起共 (\d+) 次", i) or [0, 0])[1]) >= 5]
         if serious:
-            notes.append(f"**程式有 {len(serious)} 類需要處理的問題**，見下方「執行問題」，請先修正這些再談戰術。")
+            notes.append(f"**程式有 {len(serious)} 類需要處理的問題**，見下方「執行問題」。")
         mine, middle, best = self.early
         if mine < middle or mine <= best * 0.5:
-            notes.append(f"**開局擴張偏慢**：第 30 天 {mine} 城，中位 {middle}、最高 {best}。考慮開局多分幾支小部隊收中立城、加入攻城配件。")
+            notes.append(f"**開局擴張偏慢**：第 30 天 {mine} 城，中位 {middle}、最高 {best}。")
         if self.idle_days > 2.5 and self.idle_days > 1.5 * self.top_idle:
-            notes.append(f"**資金閒置**：平均庫存相當於 {self.idle_days:.1f} 天的收入（{self.name(self.rival)} {self.top_idle:.1f} 天）。"
-                         "考慮降低徵兵門檻、同一天在多座城徵兵。")
+            notes.append(f"**資金閒置**：平均庫存相當於 {self.idle_days:.1f} 天的收入（{self.name(self.rival)} {self.top_idle:.1f} 天）。")
         tried = [(sum(b["sides"][f]["power"] for f in self.foe_side(b)), b["sides"][self.fid]) for b in self.battles]
         rash = [m for p, m in tried if m["power"] < 0.8 * p and m["result"] in ("lose", "collapse")]
         waste = [m for p, m in tried if m["power"] > 1.2 * p and m["result"] == "lose"]
         if len(rash) >= 3 and len(rash) > 0.3 * len(tried):
-            notes.append(f"**以寡擊眾**：{len(tried)} 場會戰中有 {len(rash)} 場在戰力不到敵方 0.8 倍時戰敗。"
-                         "檢查 `engage()` 的門檻，以及部隊是否分得太散、沒有及時合併。")
+            notes.append(f"**以寡擊眾**：{len(tried)} 場會戰中有 {len(rash)} 場在戰力不到敵方 0.8 倍時戰敗。")
         if len(waste) >= 2:
-            notes.append(f"**占優勢卻輸**：{len(waste)} 場戰力高於敵方 1.2 倍仍戰敗，多半是被剋制或戰術失當，請對照上方的編成。")
+            notes.append(f"**占優勢卻輸**：{len(waste)} 場戰力高於敵方 1.2 倍仍戰敗。戰力不含相剋、天候、地形、陣形與城牆。")
         if s["hunted"] > 0.4 * s["lost"] and s["hunted"] > 0.05 * s["raised"]:
-            notes.append(f"**敗退時損失慘重**：會戰損失 {s['lost']} 人中有 {s['hunted']} 人死在追擊。沒把握的仗用 `engage()` 避開；"
-                         "真要撤就趁早，留一支小隊 `stand` 或 `hold` 殿後，別讓全軍一起轉身。")
+            notes.append(f"**敗退時損失慘重**：會戰損失 {s['lost']} 人中有 {s['hunted']} 人死在追擊。")
         low = sum(h[FAME] < 20 for h in self.history) / len(self.history)
         if low > 0.3:
-            notes.append(f"**威信低落**：有 {low:.0%} 的日子威信不到 20，民忠與士氣都會受拖累，城也容易被勸降。少打敗仗、少毀約。")
+            notes.append(f"**威信低落**：有 {low:.0%} 的日子威信不到 20，民忠、士氣上限與調略都會受影響。")
         idle, total = self.useless_rear()
         if idle and sum(idle.values()) > 0.05 * total:
-            notes.append(f"**後排無法出手**：{'、'.join(idle)}不能從後排攻擊，排在後排只能乾等。改放前排或側翼，或換成弓、鐵砲。")
+            notes.append(f"**後排無法出手**：{'、'.join(idle)}不能從後排攻擊，卻排在後排。")
         draws = s["draws"]
         if draws >= 5 and draws > 0.25 * len(tried):
-            notes.append(f"**會戰拖太久**：{draws} 場打滿回合未分勝負。考慮提高突擊與士氣打擊，或先削弱再決戰。")
+            notes.append(f"**會戰拖太久**：{draws} 場打滿回合未分勝負。")
         for k, (w, n) in self.versus.items():
             if n >= 5 and w / n < 0.3:
-                notes.append(f"**怕{k}**：面對以{k}為主的敵軍 {n} 場只勝 {w} 場。查 README 的剋制關係調整編成或目標選擇。")
+                notes.append(f"**怕{k}**：面對以{k}為主的敵軍 {n} 場只勝 {w} 場。")
         if s["starved"] > 0.05 * max(1, s["raised"]):
             hungry = sum(h[RICE] < h[MEN] * 0.1 for h in self.history) / len(self.history)
             notes.append(f"**補給不足**：斷糧損失 {s['starved']} 人，占徵兵的 {s['starved'] / max(1, s['raised']):.0%}。" + (
-                f"有 {hungry:.0%} 的日子國庫存米不夠全軍吃一天，問題在米不夠：多蓋新田、秋收前少徵兵，或用 trade 買米。" if hungry > 0.1
-                else "國庫有米，問題在部隊離開領地太久：兵糧剩 3 天就回城，或帶兵糧袋。"))
+                f"有 {hungry:.0%} 的日子國庫存米不夠全軍吃一天。" if hungry > 0.1
+                else "國庫多半有米，斷糧的是在外的部隊。"))
         if s["deserted"] > 0.1 * max(1, s["raised"]):
-            notes.append(f"**養不起軍隊**：付不出軍餉而逃散 {s['deserted']} 人。徵兵前先比較 `upkeep` 與 `income`，"
-                         "收入撐不住時先搶城、別再擴軍。")
+            notes.append(f"**養不起軍隊**：付不出軍餉而逃散 {s['deserted']} 人。")
         if s["frozen"] > 0.03 * max(1, s["raised"]):
-            notes.append(f"**冬天在外受凍**：凍死 {s['frozen']} 人。氣溫 -3°C 以下時讓部隊留在我方城內，或替小隊配蓑衣。")
+            notes.append(f"**冬天在外受凍**：凍死 {s['frozen']} 人。")
         if s["stormed"] > 0.12 * max(1, s["raised"]):
-            notes.append(f"**強攻代價太高**：攻城折損 {s['stormed']} 人，占徵兵的 {s['stormed'] / max(1, s['raised']):.0%}。"
-                         "山城與要塞改用圍攻或包圍，強攻留給平城與館。")
+            notes.append(f"**強攻代價太高**：攻城折損 {s['stormed']} 人，占徵兵的 {s['stormed'] / max(1, s['raised']):.0%}。")
         if s["revolts"] >= 3:
-            notes.append(f"**民心不穩**：發生 {s['revolts']} 次一揆。停用重稅、在新占的城留守軍，或蓋寺社與奉行所。")
+            notes.append(f"**民心不穩**：發生 {s['revolts']} 次一揆。")
         days = len(self.history)
         if days > 90 and len(self.me["techs"]) < days / 60:
-            notes.append(f"**研究太少**：{days - 1} 天只完成 {len(self.me['techs'])} 項技術。用 research 指令排好順序，並蓋學問所。")
+            notes.append(f"**研究偏少**：{days - 1} 天完成 {len(self.me['techs'])} 項技術（{self.name(self.rival)} {len(self.factions[self.rival]['techs'])} 項）。")
         lost, empty = self.undefended()
         if lost >= 5 and empty > 0.75 * lost:
-            notes.append(f"**城池沒有人守**：失去的 {lost} 座城裡，有 {empty} 座失守前三天內沒有我軍應戰。"
-                         "考慮在邊境留守軍，或看到敵軍接近時回防。")
-        if days > 90 and s["spies"] < days / 60:
-            notes.append(f"**很少派細作**：{days - 1} 天只派出 {s['spies']} 人。敵城的守軍、民忠與敵國的家底要靠細作才看得到，見 README「情報」一章。")
+            notes.append(f"**城池沒有人守**：失去的 {lost} 座城裡，有 {empty} 座失守前三天內沒有我軍應戰。")
         if self.trade < 0.7 and s["lost"] > 200:
-            notes.append(f"**交換比偏低**：每損失 1 人只殺傷 {self.trade:.2f} 人。檢查裝備性價比與 `battle()` 的目標選擇。")
-        return [f"{i}. {n}" for i, n in enumerate(notes, 1)] or ["沒有偵測到明顯問題。請從轉捩點與重要會戰找靈感。"]
+            notes.append(f"**交換比偏低**：每損失 1 人只殺傷 {self.trade:.2f} 人。")
+        return [f"{i}. {n}" for i, n in enumerate(notes, 1)] or ["沒有偵測到明顯問題。"]
 
     def useless_rear(self):
         """排在後排、武器卻不能從後排攻擊的人次（{武器名稱: 人次}），以及全部出戰人次。"""
@@ -306,7 +299,7 @@ class Report:
         """各陣形的使用次數與勝率。"""
         used = {}
         for b in self.battles:
-            for shape in {b["formations"][a[0]] for a in b["armies"] if a[0].startswith(self.fid + "-")}:
+            for shape in dict.fromkeys(b["formations"][a[0]] for a in b["armies"] if a[0].startswith(self.fid + "-")):
                 row = used.setdefault(shape, [0, 0])
                 row[0] += b["sides"][self.fid]["result"] == "win"
                 row[1] += 1
@@ -320,9 +313,9 @@ class Report:
         parts = [
             [f"# 戰報：{self.me['name']}{author}第 {turn} 場", "",
              f"地圖 {self.replay['map']['name']}，{self.count} 國，亂數種子 {self.replay['seed']}。",
-             "這份戰報可以整份貼給你的 AI，搭配 README 的「教學」章節一起檢討。"],
+             "這份戰報可以整份貼給你的 AI，搭配 README 一起檢討。"],
             ["## 結果", "", *self.result()],
-            ["## 自動診斷", "", "依固定規則從數據推測，僅供參考；越前面的越早影響戰局。", "", *self.diagnosis(issues)],
+            ["## 自動診斷", "", "依固定規則找出的異常數據，越前面的越早影響戰局。原因與對策請自己判斷。", "", *self.diagnosis(issues)],
             ["## 國力走勢", "", *self.timeline()],
             ["## 轉捩點", "", *self.turning_points()],
             ["## 關鍵數字", "", *numbers],

@@ -11,7 +11,8 @@ from .battle import CODES
 from .catalog import ACTIONS, ROWS, RULES
 from .coastline import COASTLINE
 from .describe import glossary
-from .realm import BRANCHES, REALM, SEASONS, TECHS
+from .lanes import LANES
+from .realm import BRANCHES, BUILDINGS, DOCTRINES, PLOTS, REALM, SEASONS, TECHS
 from .worldmap import REGIONS
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "replay_template.html")
@@ -67,6 +68,8 @@ CITY_FIELDS = ("defense", "max_defense", "loyalty", "income", "farm", "recruit",
 ARMY_FIELDS = ("name", "formation", "pace", "siege_mode", "leader", "max_food", "goal", "ships", "hired", "siege", "speed", "record",
                "works")
 SKIPPED = ("caught",)                   # 避戰失敗之後就是會戰，不必重複記
+SECRET = ("envoy", "spy", "intercept", "exposed", "trace")       # 只有當事國知道的事件；暗中失敗或匿名的調略另外判斷
+VERBS = ("攻打", "包圍", "圍攻", "水攻")    # 攻城每日的代碼：a + 3 ×（方式）+（0 沒人抵抗、1 抵抗、2 死守）
 
 
 class Packer:
@@ -117,8 +120,53 @@ class Packer:
                 "place": b["place"], "kind": b["kind"], "terrain": b["terrain"], "weather": b["weather"], "temp": b["temperature"],
                 "owner": self.who[b["owner"]], "wall": b["wall"], "defense": b["defense"], "text": b["text"], "rounds": b["rounds"],
                 "night": b["night"], "duels": [[turn, self.army.get(a, -1), self.army.get(o, -1), *rest] for turn, a, o, *rest in b["duels"]],
-                "surprised": [self.who[f] for f in b["surprised"]], "hostile": [[self.who[x], self.who[y]] for x, y in b["hostile"]],
+                "surprised": [self.who[f] for f in b["surprised"]], "blind": [self.who[f] for f in b["blind"]], "hostile": [[self.who[x], self.who[y]] for x, y in b["hostile"]],
                 "armies": [[self.army.get(a[0], -1), *a[1:], b["formations"][a[0]]] for a in b["armies"]], "sides": sides}
+
+    def secrecy(self, e):
+        """事件對旁人的保密程度：0 看得到當地就知道、1 只有當事國知道，或是一段文字（得知此事、但不知道是誰做的）。"""
+        if e["type"] != "plot" or e["act"] == "persuade":
+            return int(e["type"] in SECRET)
+        if len(e["who"]) == 1:
+            return 1
+        victim = next(f for f in e["who"] if f != e["by"])
+        done = e["text"].endswith("得手")
+        return f"{self.factions[victim]['name']}的{self.cities[e['city']]['name']}遭人{PLOTS[e['act']]['name']}" if done else 0
+
+    def sieges(self):
+        """把逐日的攻城紀錄接成一次次的攻城：[城, 守方, 首日, 每日代碼, 各攻方, 攻下的國家]。
+
+        每日代碼見 VERBS；- 是當天沒有攻城，= 是洪水灌城，! 是城破。
+        """
+        found, going, owners = [], {}, [None] * len(self.cities)
+        for day, frame in enumerate(self.replay["frames"]):
+            for e in frame["events"]:
+                if e["type"] not in ("siege", "captured", "deluge"):
+                    continue
+                i = self.city[e["city"]]
+                siege = going.get(i)
+                if siege is None or siege[2] + len(siege[3]) < day - 2 or siege[5] >= 0 or siege[1] != self.who[owners[i]]:
+                    siege = going[i] = [i, self.who[owners[i]], day, "", [], -1]
+                    found.append(siege)
+                siege[3] += "-" * (day - siege[2] - len(siege[3]))
+                if e["type"] == "siege":
+                    verb = next(n for n in (3, 2, 1, 0) if VERBS[n] in e["text"])
+                    code = chr(97 + 3 * verb + (2 if "守軍死守" in e["text"] else "守軍抵抗" in e["text"]))
+                else:
+                    code = "!" if e["type"] == "captured" else "="
+                if len(siege[3]) > day - siege[2]:          # 同一天淹城之後還有攻城的紀錄
+                    code, siege[3] = code if code == "!" else siege[3][-1], siege[3][:-1]
+                siege[3] += code
+                siege[4] += [self.who[f] for f in e["who"] if f != owners[i] and self.who[f] not in siege[4]]
+                if code == "!":
+                    siege[5] = self.who[e["by"]]
+            owners = frame["owners"]
+        return found
+
+    def road(self, a, b, length, kind, name):
+        """[城, 城, 路程, 種類, 地名, 途中各點]；直線的路沒有途中各點。"""
+        points = LANES.get((a, b)) or " ".join(reversed(LANES.get((b, a), "").split()))
+        return [self.city[a], self.city[b], length, kind, name, [int(v) for v in points.replace(",", " ").split()]]
 
     def insight(self):
         """各國每天所知的情況：{國家: {"city", "army", "court", "ghosts"}}，數字的編碼見範本裡的「視角」一節。"""
@@ -164,7 +212,8 @@ class Packer:
                     if not fresh:
                         continue
                 events.append([day, e["type"], e["text"], self.city[e["city"]], [self.who[f] for f in e["who"]],
-                               self.who[e["by"]] if e["by"] in self.who else -1, [self.city[c] for c in e["road"]] if e["road"] else 0])
+                               self.who[e["by"]] if e["by"] in self.who else -1, [self.city[c] for c in e["road"]] if e["road"] else 0,
+                               self.secrecy(e), *([1] if e["fake"] else [])])
             battles += [self.battle(day, b) for b in frame["battles"]]
         colors, eyes = paint(self.factions, self.cities), self.insight()
         regions = list(frames[0]["weather"])
@@ -177,16 +226,21 @@ class Packer:
         return {
             "map": {"name": replay["map"]["name"], "coast": COASTLINE,
                     "cities": [{key: c[key] for key in fixed} for c in self.cities.values()],
-                    "roads": [[self.city[a], self.city[b], n, kind, name] for a, b, n, kind, name in replay["map"]["roads"]]},
+                    "roads": [self.road(*road) for road in replay["map"]["roads"]]},
             "nations": nations, "result": dict(replay["result"], winner=self.who[replay["result"]["winner"]]), "seed": replay["seed"],
             "last": len(frames) - 1, "season_days": RULES["season_days"],
             "seasons": [[key, s["name"]] for key, s in SEASONS.items()],
             **{key: {r: self.series(frames, key, r) for r in regions} for key in ("weather", "snow", "swell")},
             "temperature": {r: steps([f["temperature"][r] for f in frames]) for r in regions}, "cities": cities, "armies": self.armies,
-            "events": events, "battles": battles, "kits": [list(k) for k in self.kits],
+            "events": events, "battles": battles, "sieges": self.sieges(), "kits": [list(k) for k in self.kits],
             "book": glossary(), "region": REGIONS, "actions": {CODES[a]: name for a, name in ACTIONS.items()},
             "rows": ROWS, "tree": {key: [t["branch"], t["cost"], t["needs"]] for key, t in TECHS.items()}, "branches": BRANCHES,
             "taxes": {key: t["name"] for key, t in REALM["tax"].items()},
+            "lag": REALM["intel"]["max_delay"], "typical": REALM["intel"]["typical"],
+            # 算出使番從各城到居城要幾天，才知道某國在哪一天得知某件事
+            "ride": [REALM["intel"]["courier"], REALM["intel"]["siege"],
+                     {key: t["effects"]["courier"] for table in (TECHS, DOCTRINES) for key, t in table.items() if "courier" in t["effects"]},
+                     [key for key, b in BUILDINGS.items() if "vision" in b["effects"]]],
         }
 
     @staticmethod

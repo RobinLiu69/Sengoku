@@ -20,11 +20,13 @@ from sengoku_engine.catalog import ARMORS, FORMATIONS, GEARS, ROWS, RULES, UNITS
 from sengoku_engine.match import Match  # noqa: E402
 from sengoku_engine.realm import DOCTRINES, REALM, TECHS  # noqa: E402
 from sengoku_engine.sandbox import LoadError, LocalPlayer, PlayerProcess  # noqa: E402
-from sengoku_engine.war import capacity, enlist, find_players, run_wars  # noqa: E402
+from sengoku_engine.war import capacity, enlist, find_players, fresh_seed, run_wars  # noqa: E402
 from sengoku_engine.worldmap import MAPS, load_map  # noqa: E402
 
 OUTPUT = os.path.join(ROOT, "output")
 BOTS = os.path.join(ROOT, "bots")
+ELITE = os.path.join(BOTS, "elite")
+LEVELS = {"normal": "一般陪練", "elite": "精銳陪練", "mixed": "一般與精銳各半的陪練"}
 CHECK_MAP, CHECK_ROUNDS = "chubu", 4
 
 
@@ -33,6 +35,15 @@ def pad(text, width, right=False):
     text = str(text)
     space = " " * max(0, width - sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text))
     return space + text if right else text + space
+
+
+def sparring(level):
+    """陪練名單：normal 一般、elite 精銳、mixed 各半（輪流出場）。"""
+    normal, elite = find_players([BOTS]), find_players([ELITE])
+    if level == "mixed":
+        half = len(normal) // 2         # 錯開流派，國數少時也看得到不同的家風
+        return [bot for pair in zip(normal, elite[half:] + elite[:half]) for bot in pair]
+    return elite if level == "elite" else normal
 
 
 def clean(folder):
@@ -75,7 +86,7 @@ def show_build(path):
     idle = {WEAPONS[s.weapon]["name"] for a in faction.armies for s in a.squads
             if s.row == "rear" and not WEAPONS[s.weapon]["rear_power"]}
     if idle:
-        print(f"  [提醒] {'、'.join(sorted(idle))}不能從後排攻擊，請改放前排或側翼")
+        print(f"  [提醒] {'、'.join(sorted(idle))}不能從後排攻擊，卻排在後排")
     for line in match.issues["F1"]:
         print("  [警告]", line)
     return True
@@ -88,14 +99,20 @@ def show_standings(standings, limit=None):
               f"{'、'.join(map(str, r['ranks']))}{'' if r['bot'] else '  ←玩家'}")
 
 
+def warn_isolation(entries):
+    """作業系統沒有把關時提醒主辦者。"""
+    if any(e["guard"] != "kernel" for e in entries):
+        print("[提醒] 這台電腦不支援核心層級的隔離，只執行你信任的人交來的檔案；要公開徵件請在 Linux 上執行")
+
+
 def cmd_check(args):
     if not show_build(args.player):
         return 1
     folder = os.path.join(OUTPUT, "check")
     clean(folder)
-    bots = find_players([BOTS])
+    bots = sparring(args.bots)
     entries, _ = enlist([args.player], bots, min(len(bots) + 1, capacity(CHECK_MAP)), args.seed)
-    print(f"\n在{MAPS[CHECK_MAP]['name']}與陪練試打：", end="")
+    print(f"\n在{MAPS[CHECK_MAP]['name']}與{LEVELS[args.bots]}試打：", end="")
     standings, _ = run_wars(entries, folder, CHECK_ROUNDS, args.seed, CHECK_MAP)
     show_standings(standings)
     row = next(r for r in standings if not r["bot"])
@@ -116,11 +133,13 @@ def cmd_war(args):
     if total > limit:
         print(f"{MAPS[args.map]['name']}最多 {limit} 國")
         return 1
-    entries, failed = enlist(paths, find_players([BOTS]), total, args.seed)
+    seed = fresh_seed() if args.seed is None else args.seed
+    entries, failed = enlist(paths, sparring(args.bots), total, seed)
+    warn_isolation(entries)
     clean(folder)
-    standings, _ = run_wars(entries, folder, args.rounds, args.seed, args.map, args.days, failed)
+    standings, _ = run_wars(entries, folder, args.rounds, seed, args.map, args.days, failed)
     show_standings(standings)
-    print(f"\n結果頁：{os.path.join(folder, 'index.html')}（含回放與每位玩家的戰報）")
+    print(f"\n結果頁：{os.path.join(folder, 'index.html')}（含回放與每位玩家的戰報）｜重現這場：--seed {seed}")
     return 0
 
 
@@ -152,6 +171,7 @@ def main():
     sub = commands.add_parser("check", help="檢查玩家檔案")
     sub.add_argument("player")
     sub.add_argument("--seed", type=int, default=1)
+    sub.add_argument("--bots", choices=LEVELS, default="normal", help="、".join(f"{k}={v}" for k, v in LEVELS.items()))
     sub.set_defaults(run=cmd_check)
     sub = commands.add_parser("war", help="所有玩家同場爭天下")
     sub.add_argument("players", nargs="*")
@@ -159,7 +179,8 @@ def main():
     sub.add_argument("--nations", type=int, help="總國數；玩家不足時由陪練補滿，0 表示不加陪練（預設為城數的 1/6，日本全圖 24 國）")
     sub.add_argument("--map", choices=MAPS, default="japan",
                      help="、".join(f"{k}={m['name']}（最多 {capacity(k)} 國）" for k, m in MAPS.items()))
-    sub.add_argument("--seed", type=int, default=1, help="亂數種子；相同種子可重現同一場")
+    sub.add_argument("--seed", type=int, help="亂數種子；相同種子可重現同一場。預設隨機產生並印出，正式比賽請用預設")
+    sub.add_argument("--bots", choices=LEVELS, default="normal", help="、".join(f"{k}={v}" for k, v in LEVELS.items()))
     sub.add_argument("--days", type=positive, help=f"天數上限（預設 {RULES['max_days']}）")
     sub.set_defaults(run=cmd_war)
     commands.add_parser("kit", help="產生玩家包").set_defaults(run=cmd_kit)

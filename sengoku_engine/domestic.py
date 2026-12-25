@@ -107,6 +107,7 @@ class Domestic:
         chance -= 0.2 if any(a.stealth for a in self.armies_in(city.id, victim.id)) else 0
         chance += 0.15 if any(a.stealth for a in self.armies_in(city.id, faction.id)) else 0
         chance += self.insider(faction.id, city.id, "plot")
+        chance -= 0 if self.informed(faction, city) else REALM["intel"]["unknown"]["plot"]
         done = self.rng.random() < min(0.95, max(0.05, chance))
         if done:
             faction.stats["plots"] += 1
@@ -131,7 +132,7 @@ class Domestic:
 
     # ---------------------------------------------------------------- 歲入
     def domains(self):
-        """一次掃過全國，回傳（{國家: [城池 id]}, {國家: 每日收入}, {國家: 今日農產}）；城內有敵軍時沒有收入。"""
+        """一次掃過全國，回傳（{國家: [城池 id]}, {國家: 每日收入}, {國家: 今日農產}）；城被敵軍控制時沒有收入。"""
         owned = {fid: [] for fid in self.factions}
         income, farm = dict.fromkeys(self.factions, 0), dict.fromkeys(self.factions, 0.0)
         season, climate = SEASONS[date(self.day)[1]]["farm"], self.climate
@@ -141,7 +142,7 @@ class Domestic:
             owner = city.owner
             if owner:
                 owned[owner].append(city.id)
-                if not self.strangers(city.id, owner):
+                if not self.besieged(city.id, owner):
                     income[owner] += city.income
                     if city.id in blockades:
                         rule = REALM["blockade"]
@@ -211,7 +212,8 @@ class Domestic:
         self.collect_tolls()
         for faction in self.alive():
             self.uphold(faction)
-            faction.traded, faction.plotted, faction.envoys = 0, 0, {}
+            faction.traded = faction.plotted = 0
+            faction.visited.clear()
             faction.gold += income[faction.id]
             faction.rice += farm[faction.id]
             due = self.upkeep(faction)
@@ -234,7 +236,7 @@ class Domestic:
         """記錄海上封鎖抽得的帆別錢；金額已計入 domains() 的收入。"""
         for cid, row in self.blockades().items():
             city, rule = self.cities[cid], REALM["blockade"]
-            if self.strangers(cid, city.owner):
+            if self.besieged(cid, city.owner):
                 continue
             for fid, share in row.items():
                 toll = round(city.base_income * rule["toll"] * share)
@@ -259,7 +261,7 @@ class Domestic:
         if army.moved:
             army.works = 0.0
         elif army.pace == "fortify" and not army.at_sea:
-            diggers = sum(s.soldiers for s in army.squads if s.unit == "engineer") / max(1, army.soldiers)
+            diggers = (army.diggers / max(1, army.soldiers) - 1) / 2
             army.works = min(1.0, army.works + RULES["works"]["daily"] * (1 + faction.bonus.get("works", 0) + diggers))
         home, hungry = self.shelter(army) and army.city not in self.encircled, False
         ration = army.soldiers * RULES["ration"]
@@ -309,7 +311,7 @@ class Domestic:
         """一座城過一天：民忠、一揆、徵兵上限、修復、建築進度、存糧與歲入。"""
         rule = REALM["loyalty"]
         faction = self.factions.get(city.owner)
-        besieged = self.strangers(city.id, city.owner)
+        besieged = self.besieged(city.id, city.owner)
         if faction:
             change = rule["recover"] if city.loyalty < rule["goal"] else 0.0
             change += REALM["tax"][faction.tax]["loyalty"] + unrest - 0.5 * besieged

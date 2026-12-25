@@ -1,8 +1,8 @@
 """玩家指令：command() 回傳的每一種指令的檢查與執行。"""
 from __future__ import annotations
 
-from .catalog import ARMORS, FORMATIONS, GEARS, ROWS, RULES, WEAPONS
-from .model import (SLOTS, Leader, RuleError, Squad, afford, as_int, as_text, check_loadout, check_unlocked, form_army, lookup,
+from .catalog import ARMORS, FORMATIONS, GEARS, ROWS, RULES, UNITS, WEAPONS
+from .model import (SLOTS, Leader, RuleError, Squad, afford, as_int, as_text, check_loadout, check_unlocked, form_army, levied, lookup,
                     parse_army, parse_queue, parse_squad, short, total_price, unit_price)
 from .intel import DISPATCHED
 from .realm import (BUILDINGS, GIVENS, LEADERS, PACES, PACTS, PLOTS, REALM, SHIPS, SIEGES, SURNAMES, TECHS, TRAITS)
@@ -14,7 +14,7 @@ class Orders:
     """Match 的一部分：指令的入口是 apply_orders()，每種指令對應一個 order_ 開頭的方法。"""
 
     KINDS = ("move", "pace", "siege", "formation", "row", "guise", "recruit", "reinforce", "raise", "equip", "transfer", "merge",
-             "appoint", "build", "demolish", "ship", "research", "tax", "trade", "plot", "spy", "home", "pact", "break", "envoy")
+             "appoint", "build", "demolish", "ship", "research", "tax", "trade", "plot", "spy", "feed", "decoy", "home", "pact", "break", "envoy")
 
     def apply_orders(self, faction, orders):
         if orders is None:
@@ -34,6 +34,8 @@ class Orders:
                     raise RuleError(f"指令類型 {short(kind)} 不存在，可用：{', '.join(self.KINDS)}")
                 if kind not in DISPATCHED or not self.dispatch(faction, order):
                     getattr(self, "order_" + kind)(faction, order)
+                if kind == "move":
+                    self.overheard(faction, order)
             except RuleError as err:
                 if known and self.outdated(faction, order):
                     about = next((order[k] for k in ("army", "squad", "city") if isinstance(order.get(k), str)), None)
@@ -97,14 +99,14 @@ class Orders:
 
     # ---------------------------------------------------------------- 徵兵與裝備
     def supply_city(self, faction, cid):
-        """可徵募、補員、換裝的城池：我方城池且沒有被他國部隊占住（訂有盟約的除外）。"""
+        """可徵募、補員、換裝的城池：我方城池且沒有被他國部隊控制（訂有盟約的除外）。"""
         if cid is None:
             raise RuleError("部隊必須停在我方城池內")
         city = self.cities[cid]
         if city.owner != faction.id:
             raise RuleError("所在城池不屬於我方")
-        if self.strangers(cid, faction.id):
-            raise RuleError("城池被他國部隊占住，無法進行")
+        if self.besieged(cid, faction.id):
+            raise RuleError("城內有他國部隊，無法進行")
         return city
 
     def purchase(self, faction, city, specs):
@@ -114,7 +116,7 @@ class Orders:
         bought, notes = afford(faction, city, specs, city.recruit_left)
         if not bought:
             raise RuleError("；".join(notes) or "沒有可徵募的小隊")
-        city.recruit_left -= sum(s["soldiers"] for s in bought)
+        city.recruit_left -= sum(levied(s["unit"], s["soldiers"]) for s in bought)
         return bought
 
     def order_recruit(self, faction, order):
@@ -135,7 +137,7 @@ class Orders:
         amount = as_int(order.get("soldiers"), "人數 soldiers")
         if amount < 1:
             raise RuleError("補員人數必須大於 0")
-        amount = min(amount, city.recruit_left)
+        amount = min(amount, int(city.recruit_left / UNITS[squad.unit]["effects"].get("levy", 1)))
         if amount < 1:
             raise RuleError("該城今日徵兵上限已用完")
         # 小額補員不受最少人數限制
@@ -145,14 +147,13 @@ class Orders:
             raise RuleError("資金不足")
         self.pay(faction, total_price(price, amount))
         faction.stats["raised"] += amount
-        city.recruit_left -= amount
+        city.recruit_left -= levied(squad.unit, amount)
         army.dilute(amount)
         squad.absorb(amount, squad.max_morale, faction.training(city))
 
     def order_raise(self, faction, order):
         city = self.supply_city(faction, lookup(self.cities, order.get("city", faction.home), "城池 city"))
-        if len(faction.armies) >= RULES["max_armies"]:
-            raise RuleError(f"部隊數已達上限 {RULES['max_armies']}，請先用 merge 合併")
+        faction.check_room()
         name, formation, specs, leader, notes = parse_army(order, faction, city)
         if notes:
             raise RuleError("；".join(notes))
@@ -223,6 +224,8 @@ class Orders:
         source, target = faction.army(order.get("army")), faction.army(order.get("to"))
         if source is target:
             raise RuleError("不能併入自己")
+        if not source.squads or not target.squads:
+            raise RuleError("部隊今天已併入別的部隊")
         if not source.city or source.city != target.city:
             raise RuleError("兩支部隊必須在同一座城")
         fresh = {s.loadout for s in source.squads} - {s.loadout for s in target.squads}
@@ -398,16 +401,16 @@ class Orders:
                    faction=faction.id, by=other.id, act="break", kind=pact["kind"], until=end)
 
     def order_envoy(self, faction, order):
-        """遣使：致贈金錢、米，或傳一句話給對方；使者走到對方居城才送達。"""
+        """遣使：致贈金錢、米，或傳一句話給對方；使者走到對方居城才送達。每天對每個國家只能一次。"""
         other = self.rival(faction, order.get("to"))
+        if other.id in faction.visited:
+            raise RuleError(f"今天已經遣使到{other.name}")
         gold = as_int(order.get("gold", 0), "金額 gold")
         rice = as_int(order.get("rice", 0), "數量 rice")
         text = as_text(order.get("text"), "", 60)
         if gold < 0 or rice < 0 or not (gold or rice or text):
             raise RuleError("envoy 需要 gold、rice（不可為負）或 text")
-        if faction.envoys.get(other.id, 0) >= REALM["envoys"]:
-            raise RuleError(f"每天最多向同一國遣使 {REALM['envoys']} 次")
-        faction.envoys[other.id] = faction.envoys.get(other.id, 0) + 1
+        faction.visited.add(other.id)
         gold, rice = min(gold, faction.gold), min(rice, int(faction.rice))
         faction.gold, faction.rice = faction.gold - gold, faction.rice - rice
         if gold or rice:
