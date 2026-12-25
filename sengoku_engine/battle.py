@@ -104,6 +104,7 @@ class Fighter:
         self.burning = 0            # 還會燒幾回合
         self.exposed = 1.0          # 本回合額外的受傷倍率（變陣、奇襲）
         self.hidden = False         # 在後排且受前排掩護；由 Battle.refresh() 更新
+        self.resting = False        # 預備隊，而且前面有足夠的人擋著；由 Battle.refresh() 更新
         self.condition = 0          # 目前戰鬥條件的編號；由 Battle.refresh() 更新
 
         # 整場不變的個別倍率：練度、國家加成、城牆、有無移動、船艦
@@ -153,12 +154,12 @@ class Fighter:
 
 
 class Battle:
-    def __init__(self, site, armies, hostile, rng, ask, note, bonuses=None, surprised=(), permits=None, trap=None,
+    def __init__(self, site, armies, hostile, rng, ask, note, bonuses=None, surprised=None, permits=None, trap=None,
                  works=None):
         """armies: {國家 id: [Army]}；hostile: {國家 id: 敵對國家 id 的集合}；bonuses: {國家 id: 國家加成}
         trap：{國家 id: 追擊損失倍率}，退路被切斷時大於 1
         works：{部隊 id: 築陣完成的比例}
-        surprised：被奇襲的國家；permits（國家, 陣形）檢查能否使用該陣形，不行時丟出 RuleError
+        surprised：{被奇襲的國家: 奇襲的程度 0~1}；permits（國家, 陣形）檢查能否使用該陣形，不行時丟出 RuleError
         ask（{國家: state}） 取得各國命令，state 在查詢時才計算；note（國家, text） 回報錯誤。
         """
         self.site = site
@@ -179,15 +180,16 @@ class Battle:
         self.auras = {id(a): a.aura("army_morale", 1.0) * FORMATIONS[a.formation]["effects"].get("morale_taken", 1)
                       * (a.leader.battle("morale_taken") if a.leader else 1.0) for side in self.sides for a in armies[side]}
         self.power = {side: round(sum(f.squad.power for f in self.fighters[side])) for side in self.sides}
-        self.surprised = {side for side in surprised
+        self.surprised = {side: degree for side, degree in (surprised or {}).items()
                           if not all(a.leader and a.leader.data.get("cunning") for a in armies[side])}
         for f in self.everyone:
             if f.army.pace == "forced":
                 f.stamina = float(PACES["forced"]["stamina"])
             if f.side in self.surprised:
-                f.exposed = TACTICS["surprise_taken"]
+                degree = self.surprised[f.side]
+                f.exposed = 1 + (TACTICS["surprise_taken"] - 1) * degree
                 if not f.squad.flag("fearless"):
-                    f.squad.morale = max(1.0, f.squad.morale - TACTICS["surprise_morale"])
+                    f.squad.morale = max(1.0, f.squad.morale - TACTICS["surprise_morale"] * degree)
             f.settle()
         self.fire = WEATHER[site.weather]["fire"] * TERRAIN[site.terrain]["fire"]
         self.refresh()
@@ -199,8 +201,7 @@ class Battle:
         """重算各方在場小隊、後排是否受到掩護、側翼是否失守，以及每支小隊能打的敵人。"""
         self.actives = {}
         self.exposed = {}           # 沒有掩護、人人都打得到的小隊
-        self.reserves = {}
-        wings = {}
+        wings, ranks = {}, {}
         for side in self.sides:
             squads = self.actives[side] = [f for f in self.fighters[side] if f.status == "active"]
             men = dict.fromkeys(ROWS, 0)
@@ -211,16 +212,22 @@ class Battle:
                     if f.row == "reserve":
                         f.row = "front"
                         men["front"] += f.squad.soldiers
-            wings[side] = men["wing"]
-            covered = men["front"] > 0 and men["front"] * RULES["screen"] >= men["rear"]
+                men["reserve"] = 0
+            wings[side], ranks[side] = men["wing"], men
+        for side, men in ranks.items():
+            squads, line = self.actives[side], men["front"] + men["wing"]
+            against = sum([ranks[foe]["front"] + ranks[foe]["wing"] for foe in self.sides if foe in self.hostile[side]])
+            holding = line * RULES["screen"] >= against     # 敵軍圍上來還有剩，就會越過前面的人
+            covered = holding and men["front"] > 0 and men["front"] * RULES["screen"] >= men["rear"]
+            shielded = holding and line * RULES["screen"] >= men["reserve"]
             for f in squads:
                 f.hidden = covered and f.row == "rear"
-            self.reserves[side] = [f for f in squads if f.row == "reserve"]
-            self.exposed[side] = [f for f in squads if not f.hidden and f.row != "reserve"]
+                f.resting = shielded and f.row == "reserve"
+            self.exposed[side] = [f for f in squads if not f.hidden and not f.resting]
         self.foes, self.front_foes, self.outflanked = {}, {}, set()
         for side in self.sides:
             rivals = [foe for foe in self.sides if foe in self.hostile[side]]
-            self.foes[side] = [f for foe in rivals for f in self.actives[foe] if f.row != "reserve"]
+            self.foes[side] = [f for foe in rivals for f in self.actives[foe] if not f.resting]
             self.front_foes[side] = [f for foe in rivals for f in self.exposed[foe]]
             against = sum([wings[foe] for foe in rivals])
             if against and wings[side] * RULES["wing_screen"] < against:
@@ -255,7 +262,7 @@ class Battle:
 
 
     def targets(self, att, do):
-        """打得到的敵人；前排全滅或人數太少時，後排視同前排。"""
+        """打得到的敵人；前排全滅或人數太少時，後排與預備隊視同前排。"""
         if do == "flank":
             return self.foes[att.side]
         if att.hidden and not att.squad.w["rear_power"]:
@@ -270,17 +277,18 @@ class Battle:
     def per_man(self, att, tgt, do, estimate=False):
         """每名攻擊者的期望殺傷。estimate=True 時不洩漏敵方本回合命令。"""
         theirs = None if estimate else tgt.do
-        blocked = do == "flank" and not estimate and tgt.hidden and self.screened(tgt.side)
         around = tgt.hidden and att.row == "wing" and tgt.side in self.outflanked
-        key = (att.condition, tgt.condition, do, theirs, blocked, around)
+        key = (att.condition, tgt.condition, do, theirs, around)
         rate = self.rates.get(key)
         if rate is None:
             if len(self.rates) >= MAX_RATES:
                 self.rates.clear()
-            rate = self.rates[key] = self.base_rate(att, tgt, do, theirs, blocked, around)
+            rate = self.rates[key] = self.base_rate(att, tgt, do, theirs, around)
+        if do == "flank" and not estimate and tgt.hidden:
+            rate *= 1 - (1 - TACTICS["flank_blocked"]) * self.screen(tgt.side)
         return rate * att.force * tgt.frail
 
-    def base_rate(self, att, tgt, do, theirs, blocked, around):
+    def base_rate(self, att, tgt, do, theirs, around):
         """與個別小隊狀況（練度、體力、混亂、城牆…）無關的傷害；theirs 是守方本回合動作，未知則為 None。
 
         結果會依 per_man() 的 key 快取：這裡若用到新的條件，key 也要跟著加。
@@ -326,8 +334,6 @@ class Battle:
         elif do == "flank":
             m *= TACTICS["flank"] * fx.get("flank", 1) * mine.get("flank_dealt", 1)
             m *= foes.get("flank_taken", 1) * tx.get("flank_taken", 1)
-            if blocked:
-                m *= TACTICS["flank_blocked"]
         elif do == "volley":
             m *= TACTICS["volley"] * fx.get("volley", 1)
         elif do in ("guard", "skirmish", "fire", "stand"):
@@ -366,8 +372,11 @@ class Battle:
         size = tgt.squad.soldiers
         return min(size, crowd(att.squad.soldiers, size, tgt.width) * self.per_man(att, tgt, do, estimate))
 
-    def screened(self, side):
-        return any([f.do == "guard" for f in self.exposed[side]])
+    def screen(self, side):
+        """前面堅守的人替後排擋住迂迴的程度（0~1）：人數比照前排掩護後排。"""
+        guards = sum([f.squad.soldiers for f in self.exposed[side] if f.do == "guard" and f.row != "reserve"])
+        rear = sum([f.squad.soldiers for f in self.actives[side] if f.row == "rear"])
+        return min(1.0, guards * RULES["screen"] / max(1, rear))
 
     def fire_chance(self, f):
         leader = f.army.leader
@@ -522,7 +531,7 @@ class Battle:
         kit = f.kit
         if f.row == "reserve":
             front = sum(x.squad.soldiers for x in self.actives[f.side] if x.row == "front")
-            thin = front < 0.6 * self.fronts[f.side] or self.round >= RULES["battle_rounds"] // 2
+            thin = not f.resting or front < 0.6 * self.fronts[f.side] or self.round >= RULES["battle_rounds"] // 2
             return ("shift", "front", True) if thin else ("guard", None, False)
         if f.hidden and not f.squad.w["rear_power"] and not kit.agile:
             squads = self.actives[f.side]
@@ -691,7 +700,10 @@ class Battle:
         """還在場、有大將的部隊。"""
         return [a for a in {id(f.army): f.army for f in self.actives[side]}.values() if a.leader]
 
-    def cheer(self, army, amount):
+    def cheer(self, army, amount, other):
+        """單挑的結果影響整支部隊的士氣；對方只是小部隊時，依人數比例減少。"""
+        men = [sum([f.squad.soldiers for f in self.actives[a.side] if f.army is a]) for a in (army, other)]
+        amount *= min(1.0, men[1] / max(1, men[0]))
         for f in self.actives[army.side]:
             if f.army is army:
                 f.squad.morale = max(1.0, min(f.squad.max_morale, f.squad.morale + amount))
@@ -702,14 +714,14 @@ class Battle:
         self.dueled.add(ours.id)
         names = [ours.leader.name, foe.leader.name]
         if not (willing or foe.leader.valor > ours.leader.valor or self.rng.random() < rule["accept"]):
-            self.cheer(foe, -rule["refuse"])
+            self.cheer(foe, -rule["refuse"], ours)
             self.duels.append([self.round, ours.id, foe.id, *names, "refused", False])
             return
         self.dueled.add(foe.id)
         gap = ours.leader.valor - foe.leader.valor + self.rng.uniform(-rule["luck"], rule["luck"])
         winner, loser = (ours, foe) if gap >= 0 else (foe, ours)
-        self.cheer(winner, rule["win"])
-        self.cheer(loser, -rule["lose"])
+        self.cheer(winner, rule["win"], loser)
+        self.cheer(loser, -rule["lose"], winner)
         dead = self.rng.random() < rule["death"]
         winner.leader.learn(rule["exp"])
         if dead:
@@ -727,7 +739,7 @@ class Battle:
 
     def react(self, blows):
         """守方動作對攻方的反制：槍衾反擊突擊、佯退誘敵、火計延燒。會把反擊加進 blows。"""
-        fooled, charging = {}, {}
+        upset, charging = {}, {}            # upset：{小隊: 陣腳大亂的人數}
         for _, tgt, do, men, _ in blows:
             if do == "charge":
                 charging[tgt] = charging.get(tgt, 0) + men
@@ -736,16 +748,17 @@ class Battle:
             if do == "charge" and tgt.do == "guard" and tgt.kit.braced:
                 guards = min(size, charging[tgt]) * men / charging[tgt]     # 每人每回合只反擊一次，依人數分給各隊突擊者
                 blows.append((tgt, att, "counter", guards, guards * self.counter(tgt, att)))
-                att.stumbled = True
+                upset[att] = upset.get(att, 0) + men
             elif tgt.do == "feint" and att.kit.melee and do in ("attack", "charge", "flank"):
-                fooled[att] = fooled.get(att, 0) + men
+                leader = att.army.leader
+                if not (leader and leader.data.get("cunning")):
+                    upset[att] = upset.get(att, 0) + men
             elif do == "fire":
                 chance = self.fire_chance(att) * min(1.0, men / size / TACTICS["shock_size"]) * (1 - tgt.fireproof)
                 if self.rng.random() < chance:
                     tgt.burning = TACTICS["burn_rounds"]
-        for att, men in fooled.items():             # 追擊佯退者的人太多，陣形就散了
-            leader = att.army.leader
-            if men >= 0.3 * att.squad.soldiers and not (leader and leader.data.get("cunning")):
+        for att, men in upset.items():              # 撞上槍陣或追擊佯退者的人太多，陣形就散了
+            if men >= TACTICS["stumble"] * att.squad.soldiers:
                 att.stumbled = True
 
     def resolve(self, blows, plans):
@@ -799,7 +812,7 @@ class Battle:
                 mate.squad.morale = min(mate.squad.max_morale, mate.squad.morale + gain)
                 mate.disordered = False
         for f in plans:
-            if f.row == "reserve" and f.do not in ("shift", "rally") and f.squad.morale > 0:
+            if f.resting and f.do not in ("shift", "rally") and f.squad.morale > 0:
                 f.stamina = min(FULL_STAMINA, f.stamina + TACTICS["reserve_rest"])
                 f.squad.morale = min(f.squad.max_morale, f.squad.morale + TACTICS["reserve_morale"])
         for f in plans:
@@ -842,7 +855,8 @@ class Battle:
         press = sum([f.squad.soldiers * f.squad.fx.get("hunter", 1) * f.kit.speed ** 2 * (0.5 + 0.5 * f.stamina / FULL_STAMINA)
                      for f in hunters])
         press /= max(1, sum([f.squad.soldiers for f in runners]))
-        wing = TACTICS["pursuit_wing"] if any([f.row == "wing" for f in hunters]) else 1.0
+        wing = sum([f.squad.soldiers for f in hunters if f.row == "wing"]) / max(1, sum([f.squad.soldiers for f in hunters]))
+        wing = 1 + (TACTICS["pursuit_wing"] - 1) * min(1.0, wing / RULES["aura_share"])
         ground = wing * TERRAIN[self.site.terrain]["pursuit"] * WEATHER[self.site.weather]["pursuit"] * self.trap.get(side, 1.0)
         return press, ground * (RULES["night"]["pursuit"] if self.site.night else 1.0) * (1 + self.bonuses.get(side, {}).get("retreat", 0))
 

@@ -129,11 +129,16 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         return self.garrison.get(city, {}).get(fid, [])
 
     def strangers(self, city, fid):
-        """城內是否有其他國家的部隊；與 fid 訂有盟約的不算。"""
+        """城內是否有其他國家的部隊占住這座城；與 fid 訂有盟約的不算，合計人數太少也不算。"""
         present = self.garrison.get(city)
         if not present or (len(present) == 1 and fid in present):
             return False
-        return any([other != fid and not self.friendly(fid, other) for other in present])
+        return self.occupied([a for other, armies in present.items() if other != fid and not self.friendly(fid, other) for a in armies])
+
+    @staticmethod
+    def occupied(armies):
+        """這些部隊的人數足以占住一座城。"""
+        return sum([a.soldiers for a in armies]) >= RULES["occupy"]
 
     def ask(self, fn, states):
         """同時呼叫多位玩家的函式；沒寫或出錯的玩家不會出現在結果裡。states 可用 Lazy，輪到該玩家時才準備資料。"""

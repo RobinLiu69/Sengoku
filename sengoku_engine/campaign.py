@@ -72,7 +72,7 @@ class Campaign:
             army.destination = None
 
     def stops_at(self, army):
-        """只有在沒有他國部隊的我方或盟國城池可以不停留、直接通過；敗退的部隊一律停下。"""
+        """只有在沒有被他國部隊占住的我方或盟國城池可以不停留、直接通過；敗退的部隊一律停下。"""
         retreated, army.retreating = army.retreating, False
         return retreated or not self.shelter(army) or self.strangers(army.city, army.side)
 
@@ -296,7 +296,8 @@ class Campaign:
             if len(group) > 1:
                 group.sort(key=sides.index)
                 enemies = {a: {b for b in group if b != a and hostile(a, b)} for a in group}
-                tricked = {a for a in group if a not in lurking and a not in aware and any(b in lurking for b in enemies[a])}
+                ambush = {a: enemies[a] & lurking for a in group if a not in lurking and a not in aware}
+                tricked = {a: self.impact(present, foes, a) for a, foes in ambush.items() if foes}      # {中伏的國家: 程度}
                 field = site
                 if site.wall and "attack" in stance.get(site.defender, {}).values():       # 出城迎戰：得不到城牆的保護
                     field = replace(field, wall=0.0)
@@ -324,14 +325,22 @@ class Campaign:
         for fid, targets in raiders.items():
             foes = [a for o in targets for a in present[o]]
             done = self.rng.random() < self.night_chance(fid, present[fid], foes, site)
-            tricked.difference_update({fid} if done else targets)
-            tricked |= targets if done else {fid}
+            for safe in {fid} if done else targets:
+                tricked.pop(safe, None)
+            for prey, hunters in [(t, {fid}) for t in targets] if done else [(fid, targets)]:
+                tricked[prey] = max(tricked.get(prey, 0.0), self.impact(present, hunters, prey))
             self.factions[fid].stats["nights"] += done
             self.event("night", f"{self.name(fid)}夜襲{'、'.join(map(self.name, sorted(targets)))}於{site.name}，"
                        f"{'對方措手不及' if done else '被識破而中伏'}", [fid, *targets], faction=fid, success=done, **where)
             if done and site.defender in targets:
-                site = replace(site, wall=site.wall * RULES["night"]["wall"])
+                site = replace(site, wall=site.wall * (1 - (1 - RULES["night"]["wall"]) * tricked[site.defender]))
         return replace(site, night=True)
+
+    @staticmethod
+    def impact(present, hunters, prey):
+        """奇襲的程度（0~1）：奇襲方的人數達到對方的一定比例才有全額，小股部隊嚇不倒大軍。"""
+        men = sum([a.soldiers for fid in hunters for a in present[fid]])
+        return min(1.0, men / max(1, sum([a.soldiers for a in present[prey]])) / RULES["aura_share"])
 
     def lurks(self, armies, site):
         """埋伏成功：全部部隊都沒被對方發現。城內要靠地形掩蔽，路上則隱密部隊也算。"""
@@ -583,7 +592,7 @@ class Campaign:
         guard_power = sum(a.power for a in guards) + city.fx.get("militia", 0) * city.loyalty / 100 * bool(city.owner)
         ringing = [a for armies in present.values() for a in armies if a.siege_mode == "encircle"]
         drowned = self.flood(city, present, time)
-        cut_off = drowned or bool(ringing) and sum(a.power for a in ringing) > guard_power
+        cut_off = drowned or self.occupied(ringing) and sum(a.power for a in ringing) > guard_power
         if cut_off:
             self.encircled.add(city.id)
             city.stores = max(0.0, city.stores - 1)

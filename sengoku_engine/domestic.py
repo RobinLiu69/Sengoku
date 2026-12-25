@@ -75,7 +75,7 @@ class Domestic:
         chance = PLOTS["persuade"]["chance"] + faction.bonus.get("persuade", 0) - city.fx.get("guard", 0)
         chance += max([a.leader.trait("persuade") for a in faction.armies if a.leader], default=0)
         chance += faction.standing * REALM["prestige"]["persuade"]
-        chance += PLOTS["persuade"]["siege"] * bool(self.armies_in(city.id, faction.id)) + PLOTS["persuade"]["hungry"] * (city.stores <= 0)
+        chance += PLOTS["persuade"]["siege"] * self.occupied(self.armies_in(city.id, faction.id)) + PLOTS["persuade"]["hungry"] * (city.stores <= 0)
         if city.owner:
             chance += (PLOTS["persuade"]["loyalty"] - city.loyalty) * 0.01
             chance -= self.factions[city.owner].standing * REALM["prestige"]["persuade"]

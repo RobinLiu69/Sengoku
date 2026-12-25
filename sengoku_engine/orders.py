@@ -97,14 +97,14 @@ class Orders:
 
     # ---------------------------------------------------------------- 徵兵與裝備
     def supply_city(self, faction, cid):
-        """可徵募、補員、換裝的城池：我方城池且城內沒有他國部隊（訂有盟約的除外）。"""
+        """可徵募、補員、換裝的城池：我方城池且沒有被他國部隊占住（訂有盟約的除外）。"""
         if cid is None:
             raise RuleError("部隊必須停在我方城池內")
         city = self.cities[cid]
         if city.owner != faction.id:
             raise RuleError("所在城池不屬於我方")
         if self.strangers(cid, faction.id):
-            raise RuleError("城內有他國部隊，無法進行")
+            raise RuleError("城池被他國部隊占住，無法進行")
         return city
 
     def purchase(self, faction, city, specs):
@@ -352,7 +352,7 @@ class Orders:
             raise RuleError("目標城不在視野內")
         if city.owner == faction.id or (city.owner is None and act != "persuade"):
             raise RuleError("只能對他國的城池調略")
-        if act == "persuade" and any(self.armies_in(city.id, other) for other in self.factions if other not in (faction.id, city.owner)):
+        if act == "persuade" and self.occupied([a for other in self.factions if other not in (faction.id, city.owner) for a in self.armies_in(city.id, other)]):
             raise RuleError(f"{city.name}已被其他國家包圍")
         if self.friendly(faction.id, city.owner):
             raise RuleError("與對方訂有盟約，不能調略")

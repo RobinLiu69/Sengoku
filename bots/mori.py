@@ -142,7 +142,7 @@ def persuasion(state, c, armies):
         return 0
     if city["owner"] != "neutral" and state["day"] - city["probed"] > 10:       # 民忠是很久以前的消息，不能當真
         return 0
-    chance = rule["chance"] + rule["siege"] * bool(mine) + rule["hungry"] * (city["stores"] <= 0) + (me["prestige"] - 50) * REALM["prestige"]["persuade"]
+    chance = rule["chance"] + rule["siege"] * (sum(a["soldiers"] for a in mine) >= RULES["occupy"]) + rule["hungry"] * (city["stores"] <= 0) + (me["prestige"] - 50) * REALM["prestige"]["persuade"]
     chance += sum(CATALOG["techs"][t]["effects"].get("persuade", 0) for t in me["techs"])
     chance += CATALOG["doctrines"][me["doctrine"]]["effects"].get("persuade", 0) if me["doctrine"] else 0
     chance += CATALOG["leaders"]["envoy"]["persuade"] * any(a["leader"] and a["leader"]["kind"] == "envoy" for a in armies)
@@ -441,7 +441,8 @@ def command(state):
             city = cities[goal]
             force = a["siege"] * 1.8
             held = inside.get(goal, 0) / max(1, claimed[goal])      # 守軍太多時攻不動，改為斷糧
-            mode = "encircle" if held > 0.25 or (city["defense"] > a["siege"] * 14 and a["food"] > city["stores"] + 6) else (
+            ring = a["soldiers"] >= RULES["occupy"]             # 人太少圍不住城
+            mode = "encircle" if ring and (held > 0.25 or (city["defense"] > a["siege"] * 14 and a["food"] > city["stores"] + 6)) else (
                 "storm" if a["siege"] < city["defense"] <= force * STORM and CATALOG["castles"][city["castle"]]["storm"] <= 0.06 else RAID if city["owner"] != "neutral" and city["defense"] > a["siege"] * 9 else "siege")
             sappers = sum(s["soldiers"] for s in a["squads"] if s["unit"] == "engineer")
             if held > 0.25 and city["defense"] > 300:                # 守軍多的堅城：水攻或挖坑道

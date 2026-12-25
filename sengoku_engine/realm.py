@@ -16,7 +16,7 @@ REALM = {
                 "revolt": 15, "chance": 0.06},                                           # 低於 revolt 時每日發生一揆的機率
     "trade": {"buy": 1.3, "sell": 0.6, "daily": 1500},       # 每單位米的買賣價（金），以及每日買賣上限
     "farm": {"base": 20, "recruit": 0.25},                    # 城的農產 = (base + 徵兵上限 × recruit) × 地形 × 城格
-    "repair": 0.05,                                           # 城內沒有他國部隊時，每日修復的城防比例
+    "repair": 0.05,                                           # 沒有被他國部隊占住時，每日修復的城防比例
     "captured_defense": 0.5,                                  # 攻下城池後剩餘的城防比例
     "max_leaders": 3,                                         # 大將人數上限（另有加成）
     "leader_cost": 400,                                       # 任命大將的費用

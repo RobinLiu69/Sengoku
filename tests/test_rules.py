@@ -1079,6 +1079,85 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual((asked, len(match.day_battles)), ([1], 1))
         self.assertEqual(match.day_battles[0]["surprised"], [])
 
+    def camp(self, *parts, siege="encircle"):
+        """F1 有幾支部隊進駐敵國的 gujo；parts 是每支的人數。"""
+        match = ready({"build": lambda info: {"armies": [{"squads": [dict(SPEAR, soldiers=n)]} for n in parts]}, **HOLD}, {**HOLD}, {**HOLD})
+        give(match, "F2", "gujo")
+        for army in match.factions["F1"].armies:
+            place(match, army, "gujo")
+            army.siege_mode = siege
+        return match, match.cities["gujo"]
+
+    def test_a_handful_of_men_cannot_hold_a_city(self):
+        least = catalog.RULES["occupy"]
+        for parts, held in (((10,), False), ((least - 10,), False), ((least,), True), ((least // 2, least // 2), True)):
+            match, city = self.camp(*parts)
+            two = match.factions["F2"]
+            whole = city.income + match.cities[two.home].income
+            self.assertEqual(match.income("F2"), whole - city.income * held, parts)
+            if held:
+                with self.assertRaisesRegex(RuleError, "占住"):
+                    match.supply_city(two, "gujo")
+            else:
+                self.assertIs(match.supply_city(two, "gujo"), city)
+            self.assertEqual(match.strangers("gujo", "F2"), held)               # 敗軍能不能退進來、行軍要不要停下也看這個
+            match.play_day()
+            self.assertEqual("gujo" in match.encircled, held)
+
+    def test_a_handful_of_men_cannot_starve_out_a_city(self):
+        taken = {}
+        for men in (10, catalog.RULES["occupy"]):
+            match, city = self.camp(men)
+            for _ in range(30):
+                for army in match.factions["F1"].armies:
+                    army.food = army.max_food
+                match.play_day()
+            taken[men] = city.owner
+        self.assertEqual(taken, {10: "F2", catalog.RULES["occupy"]: "F1"})
+
+    def test_a_handful_of_men_neither_help_nor_block_persuasion(self):
+        least, chance = catalog.RULES["occupy"], {}
+        for men in (10, least):
+            match, city = self.camp(men)
+            city.owner, city.loyalty = "F2", 20.0
+            chance[men] = match.persuasion(match.factions["F1"], city)
+            three = match.factions["F3"]
+            three.gold = 10000
+            match.cities[next(iter(city.neighbors))].owner = "F3"
+            match.vision = lambda faction: set(match.cities)
+            order = {"type": "plot", "act": "persuade", "city": "gujo"}
+            if men < least:
+                match.order_plot(three, order)
+            else:
+                with self.assertRaisesRegex(RuleError, "包圍"):
+                    match.order_plot(three, order)
+        self.assertAlmostEqual(chance[least] - chance[10], realm.PLOTS["persuade"]["siege"])
+
+    def test_small_ambushes_barely_shake_a_large_army(self):
+        """盟友派一小隊埋伏，不能讓對手整支大軍中伏。"""
+        shaken = {}
+        for men in (10, 300):
+            match = ready({"build": one_army(dict(SPEAR, soldiers=1000)), **HOLD}, {"build": one_army(dict(SPEAR, soldiers=1000)), **FIGHT},
+                          {"build": one_army(dict(SPEAR, soldiers=men)), **FIGHT})
+            prey, main, lurker = (match.factions[f].armies[0] for f in ("F1", "F2", "F3"))
+            for one, other in (("F2", "F3"), ("F3", "F2")):
+                match.factions[one].pacts[other] = {"kind": "alliance", "until": 99}
+            for army in (prey, main, lurker):
+                place(match, army, "gujo")
+            prey.moved = main.moved = True
+            lurker.pace = "ambush"
+            self.assertTrue(match.lurks([lurker], match.city_site(match.cities["gujo"])))
+            seen, fight = {}, match.fight
+
+            def watch(site, armies, hostile, surprised, *rest):
+                seen.update(surprised)
+                return fight(site, armies, hostile, surprised, *rest)
+            match.fight = watch
+            match.encounter(match.city_site(match.cities["gujo"]), match.garrison["gujo"])
+            shaken[men] = seen["F1"]
+        self.assertAlmostEqual(shaken[10], 0.04)
+        self.assertEqual(shaken[300], 1.0)
+
     def test_raiders_share_one_days_loot(self):
         looted = []
         for parts in (1, 5):
@@ -1520,7 +1599,7 @@ class CampaignTest(unittest.TestCase):
 
 class BattleTest(unittest.TestCase):
     def fight(self, one, two, orders_one=None, orders_two=None, seed=0, terrain="plain", weather="clear", owner=None, wall=0.0,
-              forms=("gyorin", "gyorin"), surprised=(), setup=None, works=None, night=False):
+              forms=("gyorin", "gyorin"), surprised=None, setup=None, works=None, night=False):
         armies = {}
         for fid, squads, form in (("F1", one, forms[0]), ("F2", two, forms[1])):
             army = Army(f"{fid}-1", fid, fid, form, "x")
@@ -1641,6 +1720,75 @@ class BattleTest(unittest.TestCase):
                        lambda s: {"all": "guard"})
             self.assertEqual("F2-1-2" not in seen[0], covered, rear)
 
+    def test_reserves_need_enough_men_in_front(self):
+        for front, safe in ((100, True), (20, False)):
+            seen, rested = [], []
+            self.fight([dict(SPEAR, soldiers=300)], [dict(SPEAR, soldiers=front), dict(SPEAR, unit="samurai", soldiers=200, row="reserve")],
+                       lambda s: seen.append(s["my_squads"][0]["targets"]) if s["round"] == 2 else {"all": "guard"},
+                       lambda s: rested.append(s["my_squads"][-1]["morale"]) or {"all": "guard"},
+                       setup=lambda armies: setattr(armies["F2"][0].squads[1], "morale", 40.0))
+            self.assertEqual("F2-1-2" not in seen[0], safe, front)
+            self.assertEqual(rested[1] >= 43, safe, front)                     # 會挨打的預備隊也沒辦法休息
+
+    def test_hiding_the_main_force_in_reserve_does_not_work(self):
+        """每回合只推十個人上前，不能讓躲在預備隊的主力毫髮無傷。"""
+        gears = [dict(SPEAR, soldiers=10, gear=g, armor=a, row="reserve") for g in ("hyoro", "nobori", "kusuribako") for a in ("none", "haraate", "domaru")]
+
+        def feed(state):
+            few = [s["id"] for s in state["my_squads"] if s["row"] == "reserve" and s["soldiers"] <= 10]
+            return {"all": "guard", **({few[0]: {"do": "shift", "row": "front"}} if few else {})}
+        report = self.fight([dict(SPEAR, soldiers=10), *gears, dict(SPEAR, soldiers=1000, row="reserve")], [dict(SPEAR, soldiers=4000)], feed)[0]
+        self.assertEqual(report["sides"]["F1"]["result"], "lose")
+        self.assertLess(report["sides"]["F1"]["after"], 500)
+
+    def test_rotating_a_thin_line_does_not_stall_a_huge_army(self):
+        """前排人數剛好夠掩護自己人，但敵軍多到圍不下時，後面的主力一樣會被打到。"""
+        gears = [dict(SPEAR, soldiers=80, gear=g, armor=a) for g in ("none", "hyoro", "nobori", "kusuribako") for a in ("none", "haraate", "domaru")]
+        for back in ("rear", "reserve"):
+            def rotate(state):
+                rest = [s for s in state["my_squads"] if s["row"] == back]
+                line = sum(s["soldiers"] for s in state["my_squads"]) - sum(s["soldiers"] for s in rest)
+                left, orders = sum(s["soldiers"] for s in rest), {"all": "guard"}
+                for squad in rest:
+                    if line * 2.25 >= left:
+                        break
+                    orders[squad["id"]] = {"do": "shift", "row": "front"}
+                    line, left = line + squad["soldiers"], left - squad["soldiers"]
+                return orders
+            squads = [dict(g, row="front" if i < 3 else back) for i, g in enumerate(gears)]
+            report = self.fight(squads, [dict(SPEAR, soldiers=5000)], rotate)[0]["sides"]["F1"]
+            self.assertEqual(report["result"], "lose", back)
+            self.assertLess(report["after"], 480, back)
+
+    def test_a_few_guards_do_not_protect_everyone(self):
+        """堅守的人能擋多少迂迴、讓多少突擊者混亂，都看人數。"""
+        def hits(guards):
+            foe = [dict(SPEAR, unit="samurai", weapon="katana", soldiers=600), dict(SPEAR, soldiers=guards), dict(BOW, soldiers=600)]
+            _, _, battle, _ = self.fight([dict(RIDER, soldiers=600)], foe, lambda s: {}, lambda s: {})
+            for f in battle.everyone:
+                f.squad.soldiers, f.status, f.do = f.start, "active", "attack"
+                f.stumbled = False
+            battle.refresh()
+            rider, (_, wall, bows) = battle.fighters["F1"][0], battle.fighters["F2"]
+            open_field = battle.per_man(rider, bows, "flank")
+            wall.do, rider.do = "guard", "charge"
+            crash = min(rider.start, 3 * wall.start)
+            battle.react([(rider, wall, "charge", crash, 0.0)])
+            return battle.per_man(rider, bows, "flank") / open_field, rider.stumbled
+        few, many = hits(10), hits(200)
+        self.assertAlmostEqual(few[0], 1 - 0.4 * 30 / 600)
+        self.assertAlmostEqual(many[0], catalog.TACTICS["flank_blocked"])
+        self.assertEqual((few[1], many[1]), (False, True))
+
+    def test_a_few_men_on_the_wing_do_not_cut_the_retreat(self):
+        def hunted(wing):
+            rows = [self.fight([dict(SPEAR, soldiers=1000 - wing)] + [dict(SPEAR, soldiers=wing, row="wing")] * bool(wing), [dict(SPEAR, soldiers=600)], seed=s)
+                    for s in range(20)]
+            return sum(r[0]["sides"]["F2"]["hunted"] for r in rows)
+        none, few, many = hunted(0), hunted(10), hunted(400)
+        self.assertLess(few, none * 1.05)
+        self.assertGreater(many, none * 1.1)
+
     def test_wings_envelop_an_unguarded_rear(self):
         riders, reached = dict(SPEAR, unit="samurai", row="wing"), {}
         for guard in (False, True):
@@ -1728,9 +1876,10 @@ class BattleTest(unittest.TestCase):
         def wise(armies):
             armies["F2"][0].leader = Leader("schemer", "智")
         plain = self.losses("F2", [SPEAR], [SPEAR])
-        caught = self.losses("F2", [SPEAR], [SPEAR], surprised={"F2"})
-        self.assertGreater(caught, plain)
-        self.assertAlmostEqual(self.losses("F2", [SPEAR], [SPEAR], surprised={"F2"}, setup=wise), plain, delta=0.02)
+        caught, startled = (self.losses("F2", [SPEAR], [SPEAR], surprised={"F2": degree}) for degree in (1.0, 0.1))
+        self.assertGreater(caught, startled)
+        self.assertAlmostEqual(startled, plain, delta=0.02)                 # 小股伏兵嚇不倒大軍
+        self.assertAlmostEqual(self.losses("F2", [SPEAR], [SPEAR], surprised={"F2": 1.0}, setup=wise), plain, delta=0.02)
 
     def test_retreat_gives_victory_to_other_side(self):
         report, armies, _, _ = self.fight([SPEAR], [SPEAR], lambda s: {"all": {"do": "retreat"}})
@@ -1852,6 +2001,22 @@ class BattleTest(unittest.TestCase):
         self.assertNotIn("refused", dared)
         notes = self.fight([SPEAR], [SPEAR], lambda s: {"duel": "F2-1"})[3]
         self.assertTrue(any("一騎討" in n for n in notes))
+
+    def test_a_tiny_squad_cannot_shake_an_army_by_dueling(self):
+        """叫陣的士氣效果看雙方部隊的人數比例。"""
+        rule, change = catalog.RULES["duel"], {}
+        for men in (10, 1000):
+            _, armies, battle, _ = self.fight([dict(SPEAR, soldiers=men)], [dict(SPEAR, soldiers=1000)], lambda s: {}, lambda s: {})
+            for f in battle.everyone:
+                f.squad.soldiers, f.squad.morale, f.status = f.start, 50.0, "active"
+            battle.refresh()
+            small, large = armies["F1"][0], armies["F2"][0]
+            battle.cheer(large, -rule["lose"], small)
+            battle.cheer(small, rule["win"], large)
+            change[men] = large.squads[0].morale - 50, small.squads[0].morale - 50
+        self.assertAlmostEqual(change[10][0], -rule["lose"] / 100)
+        self.assertAlmostEqual(change[1000][0], -rule["lose"])
+        self.assertAlmostEqual(change[10][1], rule["win"])                  # 小部隊贏了大部隊，自己照樣士氣大振
 
     def test_bandits_and_rearguard_generals_change_the_chase(self):
         band = {"unit": "nobushi", "weapon": "yari", "armor": "none", "gear": "none", "soldiers": 60, "row": "wing"}

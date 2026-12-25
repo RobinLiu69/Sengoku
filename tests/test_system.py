@@ -121,8 +121,11 @@ class RobustnessTest(unittest.TestCase):
             match = Match([Chaos(seed * 100 + i) for i in range(6)], seed, region, homes, max_days=days)
             base, apply = match.record, match.apply_orders
 
-            def order(faction, orders, apply=apply):
+            def order(faction, orders, match=match, apply=apply):
                 """下令只能靠徵兵增加士兵。"""
+                if match.day > 40 and faction.id in ("F1", "F2"):       # 亂打很少攻得下城：讓兩國門戶洞開，才測得到滅亡
+                    for city in match.owned(faction.id):
+                        city.defense = min(city.defense, 1.0)
                 before, raised = faction.soldiers, faction.stats["raised"]
                 apply(faction, orders)
                 self.assertLessEqual(faction.soldiers - before, faction.stats["raised"] - raised)
@@ -163,7 +166,7 @@ class RobustnessTest(unittest.TestCase):
             kinds |= {b["kind"] for f in match.frames for b in f["battles"]}
             fallen += sum(not f.alive for f in match.factions.values())
         self.assertGreater(battles, 60)
-        self.assertGreater(fallen, 0)
+        self.assertGreater(fallen, 5)
         self.assertEqual(kinds, {"city", "field", "sea"})
 
 
