@@ -649,6 +649,8 @@ class DocumentTest(unittest.TestCase):
         self.assertIn(f"累計 {MAX_CRASHES} 次", self.readme)
         self.assertIn(f"舊裝備 × {RULES['equip_refund']}", self.readme)
         self.assertIn(f"合計不到 {RULES['harass']} 人的除外", self.readme)
+        self.assertEqual(self.readme.count(f"合計 {RULES['harass']} 人以上"), 2)
+        self.assertIn(f"包圍方要有 {RULES['harass']} 人以上", self.readme)
         self.assertIn(f"{lockdown.MEMORY >> 20} MB", self.readme)
         from sengoku_engine import worker
         listed = re.search(r"可用模組：(.*)。", self.readme)[1]
