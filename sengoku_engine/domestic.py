@@ -147,12 +147,12 @@ class Domestic:
         income, farm = dict.fromkeys(self.factions, 0), dict.fromkeys(self.factions, 0.0)
         season, climate = SEASONS[date(self.day)[1]]["farm"], self.climate
         crop = {region: season * HARVESTS[kind]["farm"] for region, kind in climate.harvest.items()}
-        blockades = self.blockades()
+        blockades, garrison = self.blockades(), self.garrison
         for city in self.cities.values():
             owner = city.owner
             if owner:
                 owned[owner].append(city.id)
-                if not self.besieged(city.id, owner):
+                if city.id not in garrison or not self.besieged(city.id, owner):
                     income[owner] += city.income
                     if city.id in blockades:
                         rule = REALM["blockade"]
@@ -191,14 +191,18 @@ class Domestic:
         """每日軍餉：全軍（含裝備）原價的固定比例。"""
         return round(faction.value * RULES["upkeep"] * (1 + faction.bonus.get("upkeep", 0)))
 
-    def study(self, faction):
+    def realm_of(self, faction, owned=None):
+        """該國的城池。owned：已經由 domains() 算好的城池 id，不必再掃過全國。"""
+        return self.owned(faction.id) if owned is None else [self.cities[c] for c in owned]
+
+    def study(self, faction, owned=None):
         """每日研究點。"""
-        points = REALM["research"] + sum([c.research for c in self.cities.values() if c.owner == faction.id])
+        points = REALM["research"] + sum([c.research for c in self.realm_of(faction, owned)])
         return points * (1 + faction.bonus.get("research", 0))
 
-    def learn(self, faction):
+    def learn(self, faction, owned=None):
         """累積研究點，夠了就依序完成研究；前置技術會自動先研究。"""
-        faction.knowledge += self.study(faction)
+        faction.knowledge += self.study(faction, owned)
         while True:
             faction.queue = [t for t in faction.queue if t not in faction.techs]
             if not faction.queue:
@@ -217,11 +221,11 @@ class Domestic:
 
     # ---------------------------------------------------------------- 日終
     def end_of_day(self):
-        _, income, farm = self.domains()
+        owned, income, farm = self.domains()
         unrest = {}
         self.collect_tolls()
         for faction in self.alive():
-            self.uphold(faction)
+            self.uphold(faction, owned[faction.id])
             faction.traded = faction.plotted = 0
             faction.visited.clear()
             faction.gold += income[faction.id]
@@ -236,7 +240,7 @@ class Domestic:
             for army in faction.armies:
                 hungry |= self.provision(faction, army, unpaid)
             self.sweep(faction)
-            self.learn(faction)
+            self.learn(faction, owned[faction.id])
             unrest[faction.id] = -1.0 * bool(unpaid) - 1.5 * hungry
         self.locate()
         for city in self.cities.values():
@@ -254,13 +258,13 @@ class Domestic:
                 self.event("blockade", f"{self.name(fid)}封鎖{city.name}的港口，抽得帆別錢 {toll} 金", [fid, city.owner],
                            city=cid, faction=fid, by=city.owner, gold=toll)
 
-    def uphold(self, faction):
+    def uphold(self, faction, owned=None):
         """威信每日往基準值回復；領有京都時持續上升。影響士氣上限的整數部分改變時，重新計算全軍。"""
         rule = REALM["prestige"]
         goal = rule["start"] + faction.bonus.get("prestige", 0)
         gap = goal - faction.prestige
         faction.esteem(min(rule["drift"], max(-rule["drift"], gap)))
-        if any(c.trait == "capital" and c.owner == faction.id for c in self.cities.values()):
+        if any([c.trait == "capital" for c in self.realm_of(faction, owned)]):
             faction.esteem(rule["capital"])
         if round(faction.standing * rule["morale"]) != faction.uplift:
             faction.recount()
@@ -321,7 +325,7 @@ class Domestic:
         """一座城過一天：民忠、一揆、徵兵上限、修復、建築進度、存糧與歲入。"""
         rule = REALM["loyalty"]
         faction = self.factions.get(city.owner)
-        besieged = self.besieged(city.id, city.owner)
+        besieged = city.id in self.garrison and self.besieged(city.id, city.owner)
         if faction:
             change = rule["recover"] if city.loyalty < rule["goal"] else 0.0
             change += REALM["tax"][faction.tax]["loyalty"] + unrest - 0.5 * besieged

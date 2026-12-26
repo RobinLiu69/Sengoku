@@ -134,7 +134,9 @@ class Intel:
         army = next((a for a in faction.armies if a.id == aid), None)
         if not army or army.city == target:
             return
-        for other in self.alive():
+        for other in self.factions.values():
+            if not other.alive or not other.spies:
+                continue
             place = next((c for c in (faction.home, army.city) if c and other is not faction and other.spies.get(c, {}).get("inside")
                           and other.spies[c]["act"] == "listen" and other.spies[c]["heard"].get(aid) != target), None)
             if not place:

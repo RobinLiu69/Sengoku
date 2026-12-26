@@ -257,7 +257,7 @@ def write_replay(replay, path):
     raw = json.dumps(Packer(replay).pack(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     title = f"{replay['map']['name']}・{len(replay['factions'])} 國大戰"
     page = page.replace("__TITLE__", html.escape(title))
-    page = page.replace("__DATA__", base64.b64encode(zlib.compress(raw, 9)).decode("ascii"))
+    page = page.replace("__DATA__", base64.b64encode(zlib.compress(raw, 6)).decode("ascii"))
     with open(path, "w", encoding="utf-8") as file:
         file.write(page)
 

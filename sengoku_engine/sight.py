@@ -137,12 +137,16 @@ class Vision:
         self.sighted[faction.id] = (spots, spies), (levels, patrol)
         return levels, patrol
 
-    def outlook(self, faction, owned=None):
-        """視野，包含盟友分享的部分。"""
-        levels, patrol = self.own_outlook(faction, owned)
+    def glances(self, alive, owned):
+        """同一時刻各國各自的視野 {國家: own_outlook()}；盟友會互相用到，先算好就不必重算。"""
+        return {f.id: self.own_outlook(f, owned[f.id]) for f in alive}
+
+    def outlook(self, faction, owned=None, glances=None):
+        """視野，包含盟友分享的部分。glances：已經算好的 glances()。"""
+        levels, patrol = glances[faction.id] if glances else self.own_outlook(faction, owned)
         for other in faction.pacts:
             if self.allied(faction.id, other):
-                more, roads = self.own_outlook(self.factions[other])
+                more, roads = glances[other] if glances else self.own_outlook(self.factions[other])
                 levels, patrol = dict(levels), patrol | roads
                 for c, detail in more.items():
                     levels[c] = max(levels.get(c, 0), detail)
@@ -181,11 +185,16 @@ class Vision:
         page = Page(self.day)
         page.confess, self.confessions = self.confessions, {}
         page.rows = {c.id: c.live() for c in self.cities.values()}
+        before, glances = self.diary[0] if self.diary else page, self.glances(alive, owned)
         for faction in alive:
             fid = faction.id
             places = page.places[fid] = {}
             for army in faction.armies:
-                page.views[army.id] = army.view()
+                view = army.view()
+                if before.views.get(army.id) == view:       # 和昨天一模一樣：序列化好的資料也可以沿用
+                    view = before.views[army.id]
+                    page.blobs.update({key: before.blobs[key] for key in ((army.id, detail) for detail in (FAR, NEAR, DEEP)) if key in before.blobs})
+                page.views[army.id] = view
                 road = army.road
                 places[army.id] = ends = (road["from"], road["to"]) if road else (army.city, army.city)
                 if not self.hidden(army) and self.behind_walls(army):
@@ -196,7 +205,7 @@ class Vision:
                 elif army.city:
                     viewers = {self.cities[army.city].owner, *self.garrison.get(army.city, ())}
                     page.veiled.setdefault(army.city, []).append((fid, army.id, viewers))
-            page.outlook[fid] = (*self.outlook(faction, owned[fid]),
+            page.outlook[fid] = (*self.outlook(faction, glances=glances),
                                  {c: spy["lie"] for c, spy in faction.spies.items() if spy["inside"] and spy["lie"]})
             page.courts[fid] = {"gold": faction.gold, "rice": round(faction.rice), "soldiers": faction.soldiers,
                                 "techs": list(faction.techs), "home": faction.home}
@@ -226,8 +235,8 @@ class Vision:
 
     def note(self, faction, cid, row, day, inside, delay, manned):
         """把一座城的消息抄進帳本。inside：是否連城內的情況都知道；manned：有沒有守軍，None 為不知道。"""
-        book, old = faction.book, faction.book[cid]
-        owner = relation(faction.id, row[0])
+        book, owner = faction.book, relation(faction.id, row[0])
+        old = book[cid]
         if owner != old[OWNER]:
             faction.count[old[OWNER]] -= 1
             faction.count[owner] = faction.count.get(owner, 0) + 1
@@ -293,8 +302,7 @@ class Vision:
         """自己部隊的最新報告：[（部隊 id, 幾天前）]。遠方的部隊看到的是使番出發時的樣子，連覆沒的消息也會遲到。"""
         fid, delays = faction.id, self.rides(faction)[0]
         now = self.diary[0].places[fid]
-        far = [max([delays[a] for a, _ in page.places.get(fid, {}).values()], default=0) for page in self.diary]
-        if not any(far):
+        if not any([any([delays[a] for a, _ in page.places.get(fid, {}).values()]) for page in self.diary]):
             return [(aid, 0) for aid in now]
         result, gone, oldest = {}, set(), {}
         for late, page in enumerate(self.diary):
@@ -371,7 +379,7 @@ class Vision:
         """我方所知的各國情況：城數依自己的帳本計算，國情是上次探得的。"""
         return {f: {"cities": faction.count.get(f, 0), **known} for f, known in faction.dossiers.items()}
 
-    def me(self, faction, income, farm):
+    def me(self, faction, income, farm, owned=None):
         """自己的完整資料。"""
         fid = faction.id
         return {
@@ -379,7 +387,7 @@ class Vision:
             "gold": faction.gold, "income": income, "upkeep": self.upkeep(faction),
             "rice": round(faction.rice), "harvest": farm, "ration": round(faction.soldiers * RULES["ration"]),
             "doctrine": faction.doctrine, "tax": faction.tax, "prestige": round(faction.prestige, 1), "techs": list(faction.techs), "research": list(faction.queue),
-            "knowledge": round(faction.knowledge, 1), "study": round(self.study(faction), 1),
+            "knowledge": round(faction.knowledge, 1), "study": round(self.study(faction, owned), 1),
             "ships": dict(faction.ships), "leaders": len(faction.leaders), "max_leaders": faction.leader_limit, "max_armies": faction.army_limit,
             "pacts": {o: dict(p) for o, p in faction.pacts.items()},
             "offers": {f.id: {k: f.offers[fid][k] for k in ("kind", "days", "until")} for f in self.factions.values()
@@ -399,7 +407,7 @@ class Vision:
                 "snow": {r: round(d, 1) for r, d in climate.snow.items()}, "swell": {r: round(d, 1) for r, d in climate.swell.items()}}
 
     def build_state(self, fid):
-        _, income, farm = self.domains()
+        owned, income, farm = self.domains()
         faction = self.factions[fid]
         self.open_book(faction)
         known, public = self.dossiers(faction), self.nations()
@@ -408,7 +416,7 @@ class Vision:
             (realm, ("seasons", "climates", "routes", "castles", "traits", "buildings", "techs", "doctrines", "leaders", "ships",
                      "paces", "guises", "sieges", "pacts", "missions", "plots"))) for name in names}
         return {
-            "me": self.me(faction, income[fid], farm[fid]),
+            "me": self.me(faction, income[fid], farm[fid], owned[fid]),
             "factions": {f: {**public[f], **known[f]} for f in known},
             "rules": copy.deepcopy(RULES), "realm": copy.deepcopy(REALM), "catalog": tables,
             **self.calendar(), "cities": self.sight(faction),
@@ -424,20 +432,21 @@ class Vision:
                 faction.dossiers = {f: dict(d) for f, d in faction.dossiers.items()}
         self.write_page(alive, owned)
         nations, calendar = self.nations(), self.calendar()
-        errors = {f.id: f.errors for f in alive}
+        errors, self.dawn = {f.id: f.errors for f in alive}, {}
         shared = marshal.dumps(nations) if any([self.packed(f.id) for f in alive]) else None
 
         def make(fid):
             me = self.factions[fid]
             foes, mine, ghosts, known = self.read_reports(me), self.own_reports(me), self.ghosts(me), self.dossiers(me)
             pages, today = self.diary, self.day
-            self.chronicle(me, foes, mine)
+            guess = {aid: self.estimate(fid, pages[late].views[aid], today - late) for _, aid, level, late, _ in foes if level == FAR}
+            self.dawn[fid] = self.chronicle(me, foes, mine, guess)
             ids = [aid for _, aid, *_ in foes] + [g["id"] for g in ghosts]
             if self.packed(fid):
                 nation = shared
                 mine = [(pages[late].blob(aid, DEEP), today - late) for aid, late in mine]
                 foes = [(side, pages[late].blob(aid, level) if not lie else marshal.dumps(self.foe_view(fid, pages[late], side, aid, level, lie)),
-                         today - late, self.estimate(fid, pages[late].views[aid], today - late) if level == FAR else None)
+                         today - late, guess.get(aid))
                         for side, aid, level, late, lie in foes]
                 foes += [(g["faction"], marshal.dumps(g), today, None) for g in ghosts]
             else:
@@ -447,27 +456,32 @@ class Vision:
                         for side, aid, level, late, lie in foes] + [{**g, "seen": today} for g in ghosts]
             if ghosts:          # 虛報的部隊依編號排進真的部隊之間，從順序看不出真假
                 foes = [foe for _, foe in sorted(zip(ids, foes), key=lambda row: roster(row[0]))]
-            return {**calendar, "me": self.me(me, income[fid], farm[fid]), "factions": nation, **({"known": known} if nation is shared else {}),
+            return {**calendar, "me": self.me(me, income[fid], farm[fid], owned[fid]), "factions": nation, **({"known": known} if nation is shared else {}),
                     "cities": self.sight(me), "my_armies": mine, "enemy_armies": foes,
                     "events": me.events, "errors": errors[fid]}
         return Lazy([f.id for f in alive], make)
 
-    def chronicle(self, faction, foes, mine):
-        """記下某國今天早上所知的情況，供回放切換視角；早晨的報告就是前一天日終的樣子，所以寫進前一格。只記變動。
+    def chronicle(self, faction, foes, mine, guess):
+        """某國今天早上所知的情況，供回放切換視角；早晨的報告就是前一天日終的樣子，所以寫進前一格。只記變動。
 
-        foes：[（國家, 部隊 id, 詳細程度, 幾天前, 假情報倍率）]；mine：[（部隊 id, 幾天前）]。
+        foes：[（國家, 部隊 id, 詳細程度, 幾天前, 假情報倍率）]；mine：[（部隊 id, 幾天前）]；guess：{遠望到的部隊: estimate()}。
         """
         fid, today, note = faction.id, self.day, {}
-        cities = [(row[OWNER], row[DELAY] if row[VISIBLE] else -1, row[PROBED], row[GARRISON]) for row in faction.book.values()]
-        before = self.drawn.get((fid, "cities")) or [None] * len(cities)
-        # 每天都更新的城內情況只記「是否更新」，不記日期
-        cities = [(owner, late, (late >= 0 and probed == today - late) + 2 * (0 if manned is None else 1 + manned)) for owner, late, probed, manned in cities]
-        self.drawn[fid, "cities"] = cities
-        note["cities"] = [(i, *now) for i, (now, old) in enumerate(zip(cities, before)) if now != old]
+        drawn, changed = self.drawn.get((fid, "cities")), []
+        # 看得見的城每天都有新消息，所以都在 faction.fresh 裡；其餘的城和上次一樣，不必再看
+        for cid in faction.book if drawn is None else faction.fresh:
+            row = faction.book[cid]
+            late, manned = row[DELAY] if row[VISIBLE] else -1, row[GARRISON]
+            # 每天都更新的城內情況只記「是否更新」，不記日期
+            now = row[OWNER], late, (late >= 0 and row[PROBED] == today - late) + 2 * (0 if manned is None else 1 + manned)
+            if drawn is None or drawn[cid] != now:
+                changed.append((self.place[cid], cid, now))
+        self.drawn.setdefault((fid, "cities"), {}).update({cid: now for _, cid, now in changed})
+        note["cities"] = [(i, *now) for i, _, now in sorted(changed)]
         seen = {}
         for _, aid, level, late, lie in foes:
             view = self.diary[late].views[aid]
-            seen[aid] = level, late, self.estimate(fid, view, today - late)[0] if level == FAR else round(view["soldiers"] * lie) if lie else 0
+            seen[aid] = level, late, guess[aid][0] if level == FAR else round(view["soldiers"] * lie) if lie else 0
         seen.update({aid: (4, late, 0) for aid, late in mine if late})
         old = self.drawn.get((fid, "armies"), {})
         self.drawn[fid, "armies"] = seen
@@ -476,7 +490,7 @@ class Vision:
                                                       round(g["road"]["done"] / g["road"]["length"], 2)] for g in faction.ghosts])
         note["court"] = self.news((fid, "court"), [faction.home, [[c, s["act"], s["inside"], bool(s["lie"])] for c, s in faction.spies.items()],
                                                    len(faction.couriers), sorted(self.silent(faction))])
-        self.insight.append((len(self.frames) - 1, fid, note))
+        return note
 
     def events_for(self, faction, levels):
         """把當日事件轉成玩家視角：[（幾天後送達, 事件）]。
@@ -505,9 +519,9 @@ class Vision:
             result.append((late, view))
         return result
 
-    def deliver_events(self, faction, owned):
+    def deliver_events(self, faction, owned, glances=None):
         """把今天發生的事交給使番，並取出明天早上會送到的消息。"""
-        levels = self.outlook(faction, owned)[0]
+        levels = self.outlook(faction, owned, glances)[0]
         faction.mail += [(self.day + late, view) for late, view in self.events_for(faction, levels)]
         faction.events = sorted([view for day, view in faction.mail if day <= self.day], key=lambda e: (not e["mine"], e["type"] == "envoy"))[:SEEN_EVENTS]
         faction.mail = [row for row in faction.mail if row[0] > self.day]

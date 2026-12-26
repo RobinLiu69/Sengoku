@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import gc
 import marshal
 import random
 from collections import deque
@@ -43,6 +44,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
 
         homes：依玩家順序指定居城；省略時自動挑選並隨機分配。
         """
+        gc.set_threshold(50000, 20, 100)        # 回放的紀錄整場只增不減，反覆掃描只是白費時間
         self.rng = random.Random(seed)
         self.seed = seed
         self.max_days = max_days or RULES["max_days"]
@@ -59,6 +61,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
             self.landmarks[frozenset((a, b))] = landmark
         self.paths = {"any": routes(map_id), "land": routes(map_id, False)}     # {路線: （路程, 下一座城）}
         self.distance = self.paths["any"][0]
+        self.place = {cid: i for i, cid in enumerate(self.cities)}      # 每座城排第幾，回放用它代替城池 id
         self.reach = {}         # 視野快取：{（城, 半徑）: 半徑內的城池}
         self.sighted = {}       # 視野快取：{國家: （觀測點, 視野）}
         self.ridden = {}        # 使番天數快取，見 rides()
@@ -90,7 +93,8 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         self.day_events, self.day_battles = [], []
         self.frames = []
         self.confessions = {}           # 今天捕獲的細作招出的國情，見 sight.Page
-        self.insight = []               # 各國每天早上所知的情況，見 sight.chronicle()
+        self.dawn = {}                  # 今天早上各國所知的情況 {國家: sight.chronicle()}
+        self.insight = []               # 每天的 dawn：（第幾格, 國家, 內容）
         self.drawn = {}                 # 紀錄用：每支部隊、每座城上次寫進回放的內容
         self.history = {fid: [] for fid in self.factions}     # 每日國力，欄位見 HISTORY
         self.refresh_economy()
@@ -132,13 +136,6 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
     def armies_in(self, city, fid):
         return self.garrison.get(city, {}).get(fid, [])
 
-    def strangers(self, city, fid):
-        """城內是否有其他國家的部隊；與 fid 訂有盟約的不算。"""
-        present = self.garrison.get(city)
-        if not present or (len(present) == 1 and fid in present):
-            return False
-        return any([other != fid and not self.friendly(fid, other) for other in present])
-
     @staticmethod
     def occupied(armies):
         """這些部隊的人數是否足以控制一座城，而不只是騷擾。"""
@@ -155,7 +152,10 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
 
     def besieged(self, city, fid):
         """城的出入是否被他國部隊控制。敵軍太少時只是騷擾，城主照常收稅、徵兵；中立城沒有人主持，有部隊來就算。"""
-        return self.strangers(city, fid) and (not fid or self.intruders(city, fid) >= RULES["harass"])
+        present = self.garrison.get(city)
+        if not present or (len(present) == 1 and fid in present):
+            return False
+        return not fid or self.intruders(city, fid) >= RULES["harass"]
 
     def set_command(self, owned):
         """各國指揮得動的部隊數，依城數決定；已經超過的部隊不會解散，但不能再增加。"""
@@ -230,6 +230,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         for faction in alive:
             faction.errors = []
         orders = self.ask("command", states)
+        self.insight += [(len(self.frames) - 1, f.id, self.dawn[f.id]) for f in alive if f.id in self.dawn]
         for faction in alive:
             self.couriers_arrive(faction)
             self.apply_orders(faction, orders.get(faction.id))
@@ -262,9 +263,10 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         self.end_of_day()
         self.fall_of_nations()
         self.judge()
-        owned = self.domains()[0]
-        for faction in self.alive():
-            self.deliver_events(faction, owned[faction.id])
+        alive, owned = self.alive(), self.domains()[0]
+        glances = self.glances(alive, owned)
+        for faction in alive:
+            self.deliver_events(faction, owned[faction.id], glances)
         self.record()
 
     def announce_harvest(self):
@@ -326,7 +328,7 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
             if faction.alive or faction.fallen_day == self.day:
                 self.history[fid].append([
                     len(owned[fid]), faction.soldiers, faction.gold, income[fid], round(faction.value), round(faction.rice),
-                    farm[fid], round(self.study(faction), 1), len(faction.techs), round(sum([a.power for a in faction.armies])),
+                    farm[fid], round(self.study(faction, owned[fid]), 1), len(faction.techs), round(sum([a.power for a in faction.armies])),
                     sum(faction.ships.values()) + sum([sum(a.ships.values()) for a in faction.armies]), round(faction.prestige)])
         cities = {}
         for city in self.cities.values():
@@ -359,10 +361,8 @@ class Match(Vision, Intel, Orders, Campaign, Domestic):
         leader = a.leader and [a.leader.kind, a.leader.name, a.leader.level]
         head = [a.name, a.formation, a.pace, a.siege_mode, leader, a.max_food, a.destination, dict(a.ships), a.hired,
                 round(a.siege()), round(a.speed, 1), list(a.record.values()), round(a.works, 2)]
-        squads = [[s.unit, s.weapon, s.armor, s.gear, s.row, s.soldiers, round(s.morale), s.max_morale, round(s.training)]
-                  for s in a.squads]
         return [a.id, place, a.retreating + 2 * a.at_sea + 4 * self.hidden(a), a.soldiers, a.food, round(a.power),
-                self.news((a.id, "head"), head), self.news((a.id, "squads"), squads)]
+                self.news((a.id, "head"), head), self.news((a.id, "squads"), [s.brief() for s in a.squads])]
 
     def replay(self):
         for cid, city in self.cities.items():

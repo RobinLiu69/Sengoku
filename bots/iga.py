@@ -111,6 +111,8 @@ OURS = set()                                # 曾經屬於我方的城
 MOOD = {"content": False, "land": 0, "since": 0}        # 守成的國家是否已經停止擴張；領地從哪一天起沒有變動
 BEATEN = {}                                 # 上次在我方城下打敗這個國家的日子
 EMPTY = {}                                  # 上次確定沒有守軍的日子 {城: 日子}
+GUESS = {}                                  # 對沒打聽過的城的估計，見 presume()
+LANES = {"snow": None, "net": None}         # 上次算好的路網，見 lanes()
 
 
 def build(info):
@@ -204,12 +206,18 @@ def spot(army):
 
 def presume(cities):
     """還沒打聽到的城先當作一般的中立城來估算，後面的計算就不必處理 None。"""
-    for city in cities.values():
-        castle, land = CATALOG["castles"][city["castle"]], CATALOG["terrain"][city["terrain"]]
-        guess = {"owner": "neutral", "defense": 130 * castle["defense"], "max_defense": 130 * castle["defense"], "dam": 0, "recruit": 100, "recruit_left": 0,
-                 "loyalty": REALM["loyalty"]["neutral"], "income": 46 * castle["income"], "farm": 34 * castle["farm"] * land["farm"],
-                 "stores": castle["stores"], "buildings": [], "seen": -99, "probed": -99}
-        city.update({key: value for key, value in guess.items() if city[key] is None})
+    for c, city in cities.items():
+        if city["probed"] is not None:          # 連城內的情況都知道
+            continue
+        if c not in GUESS:                      # （從城外就看得到的, 要進城才知道的）；都只和城格、地形有關，整場不變
+            castle, land = CATALOG["castles"][city["castle"]], CATALOG["terrain"][city["terrain"]]
+            GUESS[c] = ({"owner": "neutral", "defense": 130 * castle["defense"], "max_defense": 130 * castle["defense"], "dam": 0, "seen": -99},
+                        {"recruit": 100, "recruit_left": 0, "loyalty": REALM["loyalty"]["neutral"], "income": 46 * castle["income"],
+                         "farm": 34 * castle["farm"] * land["farm"], "stores": castle["stores"], "probed": -99})
+        outside, inside = GUESS[c]
+        if city["seen"] is None:
+            city.update(outside)
+        city.update(inside, buildings=[])
 
 
 # ------------------------------------------------------------------ 守成
@@ -390,11 +398,24 @@ def scouts(army):
     return sum(s["soldiers"] for s in army["squads"] if CATALOG["units"][s["unit"]]["effects"].get("army_scout")) >= REALM["intel"]["scouts"]
 
 
-def reach(state, a, danger, open_road):
-    """部隊走到每座城要幾天 {城: （天數, 前一座城, 渡海人次費）}：避開有大軍擋路的城，途經別人的城要停一晚。"""
-    cities, snow = state["cities"], state["snow"]
+def lanes(state):
+    """每座城通往鄰城的路 {城: [（鄰城, 海路的天數，陸路為 0, 計入積雪的陸路路程）]}；所有部隊共用，積雪改變時才重算。"""
+    if LANES["snow"] != state["snow"]:
+        cities, sail = state["cities"], REALM["sea_speed"]
+        drag = {c: 1 + 0.06 * state["snow"][city["region"]] for c, city in cities.items()}
+        LANES.update(snow=state["snow"], net={c: [
+            (n, length / sail, 0) if city["roads"][n] == "sea" else (n, 0, length * 1.08 * drag[n]) for n, length in city["neighbors"].items()]
+            for c, city in cities.items()})
+    return LANES["net"]
+
+
+def reach(net, a, danger, open_road, goals):
+    """部隊走到 goals 裡每座城要幾天 {城: （天數, 前一座城, 渡海人次費）}：避開有大軍擋路的城，途經別人的城要停一晚。
+
+    net 是 lanes() 的結果。goals 都算出來就停，所以其他的城可能沒有列出，或不是最短的天數。
+    """
     speed, legs = max(1, a["speed"]) / (1.5 if a["pace"] == "forced" else 1), {}
-    fee = a["soldiers"] * REALM["hire"]
+    fee, brave, ceil, push, pop = a["soldiers"] * REALM["hire"], 0.6 * a["power"], math.ceil, heapq.heappush, heapq.heappop
     if a["city"]:
         todo, legs = [(0.0, a["city"])], {a["city"]: (0.0, None, 0)}
     else:
@@ -404,21 +425,26 @@ def reach(state, a, danger, open_road):
             legs[c] = rest / pace, None, 0
             todo.append((rest / pace, c))
         heapq.heapify(todo)
-    done = set()
+    done, left = set(), len(goals)
     while todo:
-        time, c = heapq.heappop(todo)
+        time, c = pop(todo)
         if c in done:
             continue
         done.add(c)
+        if c in goals:
+            left -= 1
+            if not left:
+                break
         cost = legs[c][2]
         if time and c not in open_road:
-            time = math.ceil(time - 0.05) + (9 if danger.get(c, 0) > 0.6 * a["power"] else 0)
-        for n, length in cities[c]["neighbors"].items():
-            sea = cities[c]["roads"][n] == "sea"
-            days = length / REALM["sea_speed"] if sea else length * 1.08 * (1 + 0.06 * snow[cities[n]["region"]]) / speed
-            if n not in legs or time + days < legs[n][0] - 1e-9:
-                legs[n] = time + days, c, cost + fee * sea
-                heapq.heappush(todo, (time + days, n))
+            time = ceil(time - 0.05) + (9 if danger.get(c, 0) > brave else 0)
+        for n, sail, length in net[c]:
+            if n in done:
+                continue
+            there = time + (sail or length / speed)
+            if n not in legs or there < legs[n][0] - 1e-9:
+                legs[n] = there, c, cost + fee if sail else cost
+                push(todo, (there, n))
     return legs
 
 
@@ -455,7 +481,8 @@ def deploy(state, armies, mine, border, danger, inside, unknown, friends, gold, 
     purse = [gold - 200]                    # 還付得起的船資
     open_road = {c for c in cities if cities[c]["owner"] == "me" or cities[c]["owner"] in friends}
     open_road -= {c for c in open_road if inside.get(c)}
-    legs = {a["id"]: reach(state, a, danger, open_road) for a in armies}
+    net, goals = lanes(state), border.union(mine)
+    legs = {a["id"]: reach(net, a, danger, open_road, goals) for a in armies}
     ferry = sum(CATALOG["ships"][s]["crew"] * n for s, n in state["me"]["ships"].items()) * REALM["hire"]
 
     def march(a, goal):
