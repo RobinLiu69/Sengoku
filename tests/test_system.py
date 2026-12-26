@@ -317,6 +317,35 @@ def engage(state): return "attack"
         first, second = (play_war(self.entries, 9, "chubu", max_days=60)[0] for _ in range(2))
         self.assertEqual(json.dumps(first), json.dumps(second))
 
+    def test_file_names_do_not_decide_the_seats(self):
+        """同一個種子下，改檔名、改交件順序或交新版本都不能換到別的居城；沒填 NAME 的檔案也一樣。"""
+        with open(EXAMPLE, encoding="utf-8") as file:
+            source = file.read()
+        titles = ["甲", "乙", "丙", "丁"]
+        named = [source.replace('NAME = "範例家"', f'NAME = "{title}"') for title in titles]
+        unnamed = [source.replace('NAME = "範例家"', f"# {title}") for title in titles]
+
+        def drawn(sources, files, seed):
+            """回傳每份策略抽到第幾個位子，依 sources 的順序。"""
+            with tempfile.TemporaryDirectory() as folder:
+                for name, text in zip(files, sources):
+                    with open(os.path.join(folder, name), "w", encoding="utf-8") as file:
+                        file.write(text)
+                entries, failed = enlist(find_players([folder]), find_players([BOTS]), 6, seed, progress=lambda *_: None)
+            self.assertEqual((failed, [e["bot"] for e in entries]), ([], [False] * 4 + [True] * 2))
+            order = [os.path.basename(e["path"]) for e in entries]
+            return [order.index(name) for name in files]
+
+        files, renamed = ["a.py", "b.py", "c.py", "d.py"], ["z.py", "m.py", "b.py", "a.py"]
+        for sources in (named, unnamed):
+            seen = set()
+            for seed in range(4):
+                before = drawn(sources, files, seed)
+                self.assertEqual(before, drawn(sources, renamed, seed))
+                seen.add(tuple(before))
+            self.assertGreater(len(seen), 1)            # 換了種子就重新抽籤
+        self.assertEqual(drawn(named, files, 1), drawn([text + "\n# 新版本" for text in named], files, 1))
+
     def test_hash_seed_changes_nothing(self):
         """Python 每次執行的字串雜湊都不同；玩家收到的內容、回放與戰報不可以跟著改變。"""
         code = """

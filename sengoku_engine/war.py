@@ -56,8 +56,19 @@ def capacity(map_id):
     return len(load_map(map_id)["cities"]) // CITIES_PER_FACTION
 
 
+def draw_lot(seed, player):
+    """玩家抽到的籤，用來排參賽順序；居城、國家編號與玩家程式的種子都依順序分配。
+
+    籤由比賽種子、NAME 與 AUTHOR 決定，和檔名、交件順序無關，改版後也不變；都相同（或都沒填）時才比檔案內容。
+    """
+    with open(player.path, "rb") as file:
+        content = hashlib.sha256(file.read()).hexdigest()
+    return [hashlib.sha256(json.dumps([seed, *part]).encode()).digest()
+            for part in ((player.declared, player.author), (content,))]
+
+
 def enlist(paths, bots=(), total=0, seed=0, progress=print):
-    """載入所有玩家，人數不足 total 時以陪練補滿。回傳（參賽名單, [（檔案, 無法載入的原因）]）。"""
+    """載入所有玩家並抽籤排順序，人數不足 total 時以陪練補滿。回傳（參賽名單, [（檔案, 無法載入的原因）]）。"""
     entries, failed = [], []
     bots = bots[:max(0, total)]
     loaded = {}                 # 同一個陪練檔案只需載入一次
@@ -81,11 +92,12 @@ def enlist(paths, bots=(), total=0, seed=0, progress=print):
                         "author": player.author if author is None else author, "bot": name is not None})
 
     for path in paths:
-        try:
-            add(path)
-        except (LoadError, OSError) as err:
-            failed.append((path, str(err)))
-            progress(f"[略過] {path}：{err}")
+        if isinstance(loaded[path], Exception):
+            failed.append((path, str(loaded[path])))
+            progress(f"[略過] {path}：{loaded[path]}")
+    ready = [path for path in paths if not isinstance(loaded[path], Exception)]
+    for path in sorted(ready, key=lambda path: draw_lot(seed, loaded[path])):
+        add(path)
     names = [n for n in DAIMYO if n not in [e["name"] for e in entries]]
     random.Random(seed).shuffle(names)
     for index in range(max(0, total - len(entries)) if bots else 0):

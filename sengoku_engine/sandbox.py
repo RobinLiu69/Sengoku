@@ -306,7 +306,8 @@ class PlayerProcess:
         hello = self.greet()
         self.guard = hello.get("guard") if hello.get("guard") in ("kernel", "limits") else "none"     # 隔離等級，見 lockdown.py
         stem = os.path.splitext(os.path.basename(self.path))[0]
-        self.name = as_text(hello.get("name"), stem, 16)
+        self.declared = as_text(hello.get("name"), "", 16)      # 檔案裡填的 NAME；沒填時顯示名稱改用檔名
+        self.name = self.declared or stem
         self.author = as_text(hello.get("author"), "", 24)
         hooks = hello.get("hooks")
         self.hooks = {h for h in HOOKS if isinstance(hooks, list) and h in hooks}
