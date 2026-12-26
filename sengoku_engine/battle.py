@@ -432,7 +432,7 @@ class Battle:
         def common(f):
             """敵我雙方都看得到的欄位，以及未四捨五入的戰力；同一回合只算一次。"""
             if f not in self.views:
-                view = f.squad.view()
+                view = dict(f.squad.view())
                 view.update(army=f.army.id, formation=f.army.formation, row=f.row, start_soldiers=f.start,
                             last_order=f.last, vowed=f.vowed, stamina=round(f.stamina), disordered=f.disordered, burning=f.burning > 0)
                 self.views[f] = view, f.squad.power

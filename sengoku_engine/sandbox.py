@@ -9,6 +9,7 @@ import json
 import marshal
 import os
 import queue
+import re
 import select
 import socket
 import subprocess
@@ -44,6 +45,8 @@ def tidy_float(text):
 
 
 DECODER = json.JSONDecoder(parse_int=tidy_int, parse_float=tidy_float, parse_constant=lambda _: None)
+PLAIN = json.JSONDecoder(parse_constant=lambda _: None)     # 沒有大數字時用，不必逐一檢查每個數字，快得多
+LONG = re.compile(rb"[0-9]{16}|[0-9][eE]")                  # 可能超過 HUGE 的數字：16 位以上，或有指數
 
 
 def too_deep(value):
@@ -58,7 +61,7 @@ def too_deep(value):
 def decode(line):
     """解讀玩家行程的一則回覆，回傳欄位與型別都確定的 dict。"""
     try:
-        data = DECODER.decode(line.decode("ascii"))
+        data = (DECODER if LONG.search(line) else PLAIN).decode(line.decode("ascii"))
         if not isinstance(data, dict) or too_deep(data):
             raise ValueError
     except (ValueError, RecursionError):
@@ -288,6 +291,7 @@ class PlayerProcess:
         self.timeout = timeout
         self.failures = {"國政": 0, "戰場": 0}          # 逾時/當機的次數
         self.spent = {"國政": 0.0, "戰場": 0.0}         # 累計的運算秒數
+        self.latest = {}        # {函式名: 上一次呼叫的運算秒數}
         self.meter = 0.0        # 上次結算時，目前這個子行程用掉的 CPU 秒數
         self.static = None      # 整場不變的地圖資料，重新啟動時要再送一次
         self.known = None       # 子行程目前記得的城池狀態（Sight）
@@ -394,7 +398,7 @@ class PlayerProcess:
 
     def send(self, fn, state):
         """送出一次呼叫；state["cities"] 若是 Sight，只傳與子行程所知不同的城池。"""
-        self.calling = self.phase(fn)
+        self.calling = fn
         try:
             if self.process is None:
                 self.launch()
@@ -412,9 +416,10 @@ class PlayerProcess:
 
     def collect(self):
         """取回 send() 的結果，回傳（結果, 錯誤訊息）。"""
-        phase = self.calling
+        phase = self.phase(self.calling)
         reply = self.receive() if self.process else None
-        self.spent[phase] += self.settle(reply and reply["cpu"])
+        self.latest[self.calling] = used = self.settle(reply and reply["cpu"])
+        self.spent[phase] += used
         after = "之後會戰一律改用預設行為" if phase == "戰場" else "之後不再呼叫 command()"
         if reply is None:
             self.failures[phase] += 1
@@ -454,6 +459,7 @@ def call_many(jobs, width=max(1, (os.cpu_count() or 2))):
     """jobs：[（玩家, 函式名, 產生 state 的函式）]，結果依序回傳。
 
     獨立行程的玩家同時運算，最多 width 位；有人算完就立刻補上下一位，準備 state 時前面的玩家也不必等。
+    上次算得久的先開始，免得最後只剩他一個人在算；所以各國 state 的準備順序不固定，不可以影響比賽結果。
     """
     results, running = [None] * len(jobs), {}
 
@@ -466,7 +472,8 @@ def call_many(jobs, width=max(1, (os.cpu_count() or 2))):
         for player in ready:
             results[running.pop(player)] = player.collect()
 
-    for index, (player, fn, make) in enumerate(jobs):
+    for index in sorted(range(len(jobs)), key=lambda i: -getattr(jobs[i][0], "latest", {}).get(jobs[i][1], 0.0)):
+        player, fn, make = jobs[index]
         state = make()
         if not hasattr(player, "send"):
             results[index] = player.call(fn, state)

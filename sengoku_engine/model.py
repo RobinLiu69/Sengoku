@@ -198,6 +198,7 @@ class Squad:
         self.row = row
         self.training = float(RULES["training"]["start"] if training is None else training)     # 練度 0~100
         self.pride = pride          # 國家加成的士氣上限
+        self.shown = (None, None, None)     # 上次算好的 view() 與 brief()，見 faces()
         self.refresh()
         self.morale = float(self.max_morale)
 
@@ -238,15 +239,27 @@ class Squad:
     def value(self):
         return self.soldiers * self.price
 
+    def faces(self):
+        """（目前的狀況, view(), brief()）；狀況沒有改變就沿用上次的結果，多數小隊每天都一樣。"""
+        now = self.soldiers, self.morale, self.training, self.max_morale, self.row, self.kit, self.id
+        if self.shown[0] != now:
+            kit, morale, training = self.kit, self.morale, self.training
+            self.shown = now, {
+                "id": self.id, "unit": self.unit, "weapon": self.weapon, "armor": self.armor, "gear": self.gear,
+                "soldiers": self.soldiers, "row": self.row,
+                "morale": round(morale, 1), "max_morale": self.max_morale, "training": round(training, 1),
+                "kind": kit.kind, "mounted": kit.mounted, "ranged": not kit.melee, "weapon_class": kit.weapon_class,
+                "price": self.price, "power": round(self.power, 1),
+            }, [self.unit, self.weapon, self.armor, self.gear, self.row, self.soldiers, round(morale), self.max_morale, round(training)]
+        return self.shown
+
     def view(self):
-        kit = self.kit
-        return {
-            "id": self.id, "unit": self.unit, "weapon": self.weapon, "armor": self.armor, "gear": self.gear,
-            "soldiers": self.soldiers, "row": self.row,
-            "morale": round(self.morale, 1), "max_morale": self.max_morale, "training": round(self.training, 1),
-            "kind": kit.kind, "mounted": kit.mounted, "ranged": not kit.melee, "weapon_class": kit.weapon_class,
-            "price": self.price, "power": round(self.power, 1),
-        }
+        """給玩家看的資料。同一份會重複使用，要修改請先複製。"""
+        return self.faces()[1]
+
+    def brief(self):
+        """寫進回放的資料。同一份會重複使用，不可修改。"""
+        return self.faces()[2]
 
 
 class Leader:
@@ -484,6 +497,7 @@ class City:
         self.recruit = round(self.base_recruit * (1 + fx.get("recruit", 0) + bonus.get("recruit", 0)))
         self.max_stores = float(self.kind["stores"] + fx.get("stores", 0) + bonus.get("stores", 0))
         self.wall = self.kind["wall"] + fx.get("wall", 0)
+        self.research = fx.get("research", 0) + self.kind.get("research", 0) + TRAITS[self.trait].get("research", 0)     # 每日研究點
         self.stores = min(self.stores, self.max_stores)
         if hasattr(self, "defense"):
             self.defense = min(self.defense, float(self.max_defense))
@@ -500,10 +514,6 @@ class City:
             extra += bonus.get("mine_income", 0)
         self.income = round(self.base_income * (1 + extra) * rate)
         self.farm = round(self.base_farm * (1 + fx.get("farm", 0) + bonus.get("farm", 0)) * rate)
-
-    @property
-    def research(self):
-        return self.fx.get("research", 0) + self.kind.get("research", 0) + TRAITS[self.trait].get("research", 0)
 
     @property
     def rest(self):
