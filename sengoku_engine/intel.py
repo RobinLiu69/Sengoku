@@ -292,6 +292,9 @@ class Intel:
             raise RuleError("自己的城只能派目付 guard" if act != "guard" else "目付只能派在自己的城")
         if not spy and len(faction.spies) >= self.spy_limit(faction):
             raise RuleError(f"細作人數已達上限 {self.spy_limit(faction)}")
+        bases = [c.id for c in self.cities.values() if c.owner == faction.id]
+        if not bases:                                   # 指令依序執行，輪到這一國之前城池可能已經易主
+            raise RuleError("沒有城池可以派出細作")
         if faction.gold < rule[act]:
             raise RuleError("資金不足以派出細作")
         self.pay(faction, rule[act])
@@ -299,7 +302,7 @@ class Intel:
             spy.update(act=act, since=self.day, heard={})
             return
         faction.stats["spies"] += 1
-        start = min(self.distance[c.id][city.id] for c in self.cities.values() if c.owner == faction.id)
+        start = min(self.distance[c][city.id] for c in bases)
         faction.spies[city.id] = {"act": act, "arrive": self.day + 1 + int(start / rule["speed"]), "inside": False, "since": None, "lie": None, "by": None, "heard": {}}
 
     def vigilance(self, faction, city):

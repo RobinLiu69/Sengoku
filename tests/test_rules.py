@@ -706,6 +706,17 @@ class DiplomacyTest(unittest.TestCase):
         match.apply_orders(one, [dict(order, city="gujo")])
         self.assertEqual((one.errors, one.gold), ([], gold - realm.PLOTS["persuade"]["cost"]))
 
+    def test_a_city_won_on_the_day_the_last_one_fell_becomes_the_home(self):
+        match = ready({}, {}, {})
+        two, city = match.factions["F2"], match.cities["kiyosu"]
+        give(match, "F3", "kiyosu")
+        match.capture(match.cities["kofu"], "F1", ["F1", "F2"])
+        match.capture(city, "F2", ["F2", "F3"])
+        self.assertEqual((two.home, match.factions["F3"].home), ("kiyosu", "hamamatsu"))
+        self.assertEqual([e["city"] for e in events(match, "home")], ["kiyosu"])
+        self.assertLess(city.loyalty, realm.PLOTS["persuade"]["loyalty"])
+        self.assertEqual(match.persuasion(match.factions["F1"], city), 0)       # 居城不會投降
+
     def test_prestige_follows_deeds_and_moves_loyalty_and_morale(self):
         match = ready({"build": one_army(dict(SPEAR, soldiers=300)), **FIGHT}, {"build": one_army(dict(SPEAR, soldiers=100)), **HOLD}, {})
         one, two = match.factions["F1"], match.factions["F2"]
@@ -1304,6 +1315,15 @@ class IntelTest(unittest.TestCase):
         self.assertAlmostEqual(match.insider("F1", "kofu", "siege"), realm.MISSIONS["gate"]["effects"]["siege"])    # 要重新經營
         match.apply_orders(one, [{"type": "spy", "city": "kofu", "act": act} for act in ("gate", "scout", "guard")])
         self.assertEqual(len(one.errors), 3)
+
+    def test_a_nation_without_cities_cannot_send_spies(self):
+        match = ready({}, {})
+        one = match.factions["F1"]
+        match.cities["gifu"].owner = None
+        gold = one.gold
+        match.apply_orders(one, [{"type": "spy", "city": "kofu", "act": "scout"}])
+        self.assertIn("沒有城池", one.errors[0])
+        self.assertEqual((one.spies, one.gold), ({}, gold))
 
     def test_friends_inside_make_a_conquered_city_loyal(self):
         calm = {}

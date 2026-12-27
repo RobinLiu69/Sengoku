@@ -840,6 +840,8 @@ class Campaign:
                 army.inside = 0.0
         if loser and loser is not faction and loser.home == city.id:
             self.flee_home(loser)
+        if faction and self.cities[faction.home].owner != faction.id:       # 當天稍早失去最後一座城，現在又有了立足之地
+            self.flee_home(faction)
         city.loyalty = float(loyalty)
         city.rebuild(bonus)
         city.defense = city.max_defense * REALM["captured_defense"]
