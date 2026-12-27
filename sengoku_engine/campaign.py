@@ -207,10 +207,12 @@ class Campaign:
         name = landmark or f"{'—'.join(self.cities[c].name for c in ends)}{ROUTES[kind]['name']}"
         site = Site(name, ROUTES[kind]["terrain"], self.climate.weather[near.region], self.climate.temperature[near.region],
                     road={"ends": ends, "at": round(spot, 2), "length": length, "kind": kind})
+        halted = set()
 
         def halt(army):
             """在交會處停下來打仗：把部隊放回路上，離交會點略退一點，隔天前進時會再次遭遇。"""
             old = places[army.id]
+            halted.add(army.id)
             if army.at_sea and kind != "sea":
                 self.disembark(army)
             if kind == "sea" and not army.at_sea:   # 今天已上岸，回到船上迎戰
@@ -223,10 +225,9 @@ class Campaign:
         everyone = [army for group in present.values() for army in group]
         self.encounter(site, present, halt)
         for army in everyone:       # 打贏的部隊用今天剩下的時間繼續趕路；只是趕走小股敵軍就幾乎沒有耽擱
-            spent = self.fought.get(army.id)
-            if spent is None or not army.squads or army.retreating:
+            if army.id not in halted or not army.squads or army.retreating:         # 沒在這裡交戰的部隊不在這段路上，不能動它的位置
                 continue
-            goal, old = planned[army.id], places[army.id]
+            spent, goal, old = self.fought[army.id], planned[army.id], places[army.id]
             if spent > RULES["brush_off"]:
                 army.road["done"] += (old["done"] - army.road["done"]) * (1 - spent) * 0.98
             elif goal:

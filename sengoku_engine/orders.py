@@ -60,9 +60,9 @@ class Orders:
             army.destination, army.route = None if target == army.city else target, route
             return
         road = army.road
-        ahead = road["length"] - road["done"] + distance[road["to"]].get(target, 1e9)
-        back = road["done"] + distance[road["from"]].get(target, 1e9)
-        if min(ahead, back) >= 1e9:
+        ahead = road["length"] - road["done"] + distance[road["to"]].get(target, float("inf"))
+        back = road["done"] + distance[road["from"]].get(target, float("inf"))
+        if min(ahead, back) == float("inf"):
             raise RuleError(f"沒有通往 {target} 的陸路")
         if back < ahead:
             army.road = self.reverse(road)

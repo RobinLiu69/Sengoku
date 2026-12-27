@@ -1804,6 +1804,34 @@ class CampaignTest(unittest.TestCase):
         self.assertGreater(progress[10], 0.9 * progress[0])
         self.assertLess(progress[300], 0.6 * progress[0])
 
+    def test_a_skirmish_does_not_move_an_army_on_another_road(self):
+        """同一天在一段路上趕走小股敵軍、又在另一段路上與人對峙，位置仍要落在所在的那段路上。"""
+        picky = {"engage": lambda state: {a["faction"]: "attack" if a["faction"] == "F2" else "hold" for a in state["enemy_armies"]}}
+        for seed in range(1, 9):                    # 兩段路的結算順序由亂數決定
+            match = ready({"build": one_army(dict(RIDER, soldiers=900)), **picky}, {"build": one_army(SPEAR), **HOLD},
+                          {"build": one_army(dict(SPEAR, soldiers=600)), **HOLD}, homes=("yoshida", "kofu", "ueda"), seed=seed)
+            give(match, "F1", "kiyosu", "okazaki")
+            army, scouts, watchers = (match.factions[f].armies[0] for f in ("F1", "F2", "F3"))
+            army.pace = "forced"
+            on_road(match, scouts, "yoshida", "okazaki", 0.5)
+            on_road(match, watchers, "okazaki", "kiyosu", 1)
+            on_road(match, army, "kiyosu", "okazaki", 0.5)
+            army.destination = "hamamatsu"
+            match.play_day()
+            self.assertIn(army.id, match.fought)
+            self.assertLessEqual(army.road["done"], army.road["length"])
+
+    def test_no_land_route_across_the_sea_even_past_the_end_of_a_road(self):
+        match = ready({"build": one_army(SPEAR)}, {})
+        one = match.factions["F1"]
+        army = one.armies[0]
+        for done in (-1, 0, 2, 4, 5):
+            on_road(match, army, "kiyosu", "okazaki", done)
+            army.destination, one.errors = "okazaki", []
+            match.apply_orders(one, [{"type": "move", "army": army.id, "to": "toba", "route": "land"}])
+            self.assertIn("陸路", one.errors[0])
+            self.assertEqual(army.destination, "okazaki")
+
     def test_skirmishers_on_the_road_do_not_delay_an_army(self):
         done = {}
         for men in (10, 300):
